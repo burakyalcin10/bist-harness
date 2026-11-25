@@ -304,3 +304,455 @@ def test_cli_refuses_unknown_scenarios(capsys):
     from bist_harness.reports.__main__ import main
 
     assert main(["9"]) == 2
+
+
+# --- Scenario 2: weekday and multi-day patterns ------------------------------------------
+
+
+def _scenario2_inputs():
+    from bist_harness.reports import scenario2
+
+    sectors = {
+        "Alpha": PeerGroup("Alpha", ("THYAO", "AAA", "AAB"), ("AAR",)),
+        "Beta": PeerGroup("Beta", ("BBA",), ("BBR",)),
+    }
+    histories, closes, groups = {}, {}, {}
+    for seed, group in enumerate(sectors.values(), start=1):
+        for offset, member in enumerate(group.members):
+            frame = ohlcv(DAYS, seed=10 * seed + offset)
+            closes[member] = frame["Close"]
+            if member in group.universe:
+                histories[member] = frame
+        groups.update({ticker: group for ticker in group.universe})
+    return scenario2.Inputs(
+        histories=histories, closes=closes, groups=groups, benchmark=ohlcv(DAYS, seed=99)["Close"]
+    )
+
+
+def _recorded_scenario2_rows():
+    def numbers(p, p_bonf, edge):
+        return {
+            "occurrences": 100,
+            "p_value": p,
+            "p_value_bonferroni": p_bonf,
+            "edge_pct": edge,
+            "best_weekday": None,
+        }
+
+    return [
+        {  # significant after the correction, sign flipped in the test period
+            "ticker": "AAA",
+            "pattern": "MON_WEAK_FRI_STRONG",
+            "preregistered": True,
+            "discovery": numbers(0.001, 0.005, 0.30),
+            "test": numbers(0.5, 1.0, -0.10),
+            "supported": False,
+        },
+        {  # significant after the correction and kept its sign: supported
+            "ticker": "BBA",
+            "pattern": "POST_LARGE_DOWN_REVERSION",
+            "preregistered": True,
+            "discovery": numbers(0.002, 0.01, 0.50),
+            "test": numbers(0.2, 1.0, 0.40),
+            "supported": True,
+        },
+        {  # significant only before the correction, sign flipped
+            "ticker": "AAB",
+            "pattern": "THREE_DOWN_TWO_UP",
+            "preregistered": True,
+            "discovery": numbers(0.03, 0.15, 0.20),
+            "test": numbers(0.6, 1.0, -0.30),
+            "supported": False,
+        },
+        {  # never significant
+            "ticker": "THYAO",
+            "pattern": "END_OF_WEEK_CONTINUATION",
+            "preregistered": False,
+            "discovery": numbers(0.4, 1.0, 0.05),
+            "test": numbers(0.7, 1.0, -0.02),
+            "supported": False,
+        },
+    ]
+
+
+@pytest.fixture(scope="module")
+def scenario2_built():
+    from bist_harness.reports import scenario2
+
+    inputs = _scenario2_inputs()
+    preregistered = scenarios.calendar_study(
+        inputs.histories, discovery=("2020-01-01", "2024-12-31")
+    )
+    rows = _recorded_scenario2_rows()
+    test_numbers = {
+        "source": "runs/study-test-20261117-211858.json",
+        "period": ("2025-01-01", "2026-11-13"),
+        "numbers": {
+            "rows": rows,
+            "counts": scenarios.pattern_counts(rows, stocks=4),
+            "supported": [
+                {"ticker": "BBA", "pattern": "POST_LARGE_DOWN_REVERSION", "preregistered": True}
+            ],
+        },
+    }
+    report = scenario2.build(inputs, preregistered=preregistered, test_numbers=test_numbers)
+    return inputs, report
+
+
+def test_scenario2_reports_the_number_of_tests_and_expected_false_passes(scenario2_built):
+    from bist_harness.reports import scenario2
+    from bist_harness.tools.calendar_patterns import PATTERNS
+
+    inputs, report = scenario2_built
+    stocks, sectors = len(inputs.histories), len({g.name for g in inputs.groups.values()})
+    counted = scenario2.multiple_testing(stocks=stocks, sectors=sectors)
+    tests = len(PATTERNS) * (stocks + sectors)
+    assert counted["tests"] == tests
+    assert counted["expected_before"] == pytest.approx(tests * 0.05)
+    assert counted["expected_after"] == pytest.approx(tests * 0.05 / len(PATTERNS))
+    text = report.render()
+    assert re.search(r"^## \d+\. Multiple testing", text, flags=re.MULTILINE)
+    assert f"{tests} pattern tests" in text
+    assert f"{tests * 0.05:.1f} would pass at 5% by chance alone" in text
+    assert f"{tests * 0.05 / len(PATTERNS):.1f} after the correction" in text
+    assert validator.advice_language(text) == []
+
+
+def test_scenario2_marks_patterns_lost_out_of_sample(scenario2_built):
+    from bist_harness.reports import scenario2
+
+    lost = scenario2.lost_out_of_sample(_recorded_scenario2_rows())
+    assert [(r["ticker"], r["pattern"], r["level"]) for r in lost] == [
+        ("AAA", "MON_WEAK_FRI_STRONG", "after the correction"),
+        ("AAB", "THREE_DOWN_TWO_UP", "before the correction only"),
+    ]
+    _, report = scenario2_built
+    text = report.render()
+    section = text[text.index("Seen in discovery, lost in the test period") :]
+    section = section[: section.index("\n## ")]
+    lost_part, kept_part = section.split("Kept their sign")
+    assert "| AAA | MON_WEAK_FRI_STRONG |" in lost_part
+    assert "| AAB | THREE_DOWN_TWO_UP |" in lost_part
+    assert "BBA" not in lost_part  # the supported row is not called lost
+    assert "| BBA | POST_LARGE_DOWN_REVERSION |" in kept_part
+
+
+def test_scenario2_layout_and_labels(scenario2_built):
+    _, report = scenario2_built
+    text = report.render()
+    numbers = _section_numbers(text)
+    assert numbers == list(range(1, len(numbers) + 1))
+    windows = [h for h in re.findall(r"^## \d+\. .*$", text, flags=re.MULTILINE) if "Window" in h]
+    assert len(windows) == len(common.WINDOWS)
+    assert all(common.PREREG_NOTE in h for h in windows)
+    assert "K-014" in text and "THYAO" in text
+
+
+# --- Scenario 3: technical reversal events -----------------------------------------------
+
+
+def _scenario3_inputs():
+    from bist_harness.reports import scenario3
+
+    histories = {t: ohlcv(DAYS, seed=s) for t, s in (("ASELS", 3), ("AAA", 4), ("AAB", 5))}
+    return scenario3.Inputs(histories=histories, benchmark=ohlcv(DAYS, seed=99)["Close"])
+
+
+@pytest.fixture(scope="module")
+def scenario3_built():
+    from bist_harness.reports import scenario3
+
+    inputs = _scenario3_inputs()
+    preregistered = scenarios.event_study(
+        inputs.histories, inputs.benchmark, start="2020-01-01", end="2024-12-31"
+    )
+    test_numbers = {
+        "source": "runs/study-test-20261117-211858.json",
+        "period": ("2025-01-01", "2026-11-13"),
+        "numbers": {
+            "BOLLINGER_LOWER_TOUCH:BULLISH": {
+                "events": 40,
+                "evaluated_5d": 40,
+                "bounce_rate_5d_pct": 45.0,
+                "mean_5d_return_pct": -0.2,
+                "median_5d_return_pct": -0.1,
+            }
+        },
+    }
+    report = scenario3.build(inputs, preregistered=preregistered, test_numbers=test_numbers)
+    return inputs, report
+
+
+def _records(directions, five_day):
+    return pd.DataFrame(
+        {
+            "family": "X",
+            "direction": directions,
+            "date": [str(d.date()) for d in pd.bdate_range("2021-01-04", periods=len(five_day))],
+            **{f"forward_{h}d_return_pct": five_day for h in (1, 3, 5, 10)},
+            "reversal_strength_pct": [1.0] * len(five_day),
+        }
+    )
+
+
+def test_scenario3_counts_include_cost_and_out_of_sample_split(scenario3_built):
+    from bist_harness.reports import scenario3
+
+    row = scenario3.family_summary(_records(["BULLISH"] * 3, [1.0, -0.5, 2.0]))
+    assert row["evaluated"] == 3 and row["bounces"] == 2 and row["failures"] == 1
+    assert row["directional_5d_after_cost_pct"] == round((2.5 / 3) - scenario3.COST_PCT, 2)
+    bearish = scenario3.family_summary(_records(["BEARISH"] * 2, [-1.0, 0.5]))
+    assert bearish["bounces"] == 1
+    assert bearish["directional_5d_after_cost_pct"] == round(0.25 - scenario3.COST_PCT, 2)
+    assert scenario3.COST_PCT == 0.1
+
+    days = pd.bdate_range("2020-01-01", "2024-12-31")
+    split = scenario3.split_labels(pd.Series(days), calendar=days)
+    cut = int(len(days) * scenario3.TRAIN_RATIO)
+    assert (split.iloc[:cut] == "in-sample").all()
+    assert (split.iloc[cut:] == "out-of-sample").all()
+
+    _, report = scenario3_built
+    text = report.render()
+    assert "after cost" in text and "0.10" in text
+    assert re.search(r"^## \d+\. Out-of-sample split", text, flags=re.MULTILINE)
+    assert "In-sample bounce rate %" in text and "Out-of-sample bounce rate %" in text
+    assert validator.advice_language(text) == []
+
+
+def test_scenario3_flags_small_samples(scenario3_built):
+    from bist_harness.reports import scenario3
+
+    assert scenario3.SMALL_SAMPLE == 30
+    assert "n < 30" in scenario3.sample_note(29)
+    assert scenario3.sample_note(30) == ""
+    assert scenario3.sample_note(3)  # the very small warning is kept
+    row = scenario3.family_summary(_records(["BULLISH"] * 25, [0.5] * 25))
+    assert "n < 30" in row["sample_note"]
+    _, report = scenario3_built
+    assert "n < 30" in report.render()  # combined events on three stocks are rare
+
+
+def test_scenario3_sign_test_uses_the_unconditional_share():
+    from bist_harness.reports import scenario3
+
+    for successes, trials in ((10, 10), (5, 10), (3, 17), (0, 4)):
+        assert scenario3.binomial_p_value(successes, trials) == pytest.approx(
+            scenario1.binomial_p_value(successes, trials)
+        )
+    # 60 of 100 is far from 50% but exactly the yardstick when 60% of all moves are up
+    assert scenario3.binomial_p_value(60, 100, 0.6) == pytest.approx(1.0)
+    assert scenario3.binomial_p_value(60, 100, 0.5) < 0.06
+    bullish = scenario3.family_summary(
+        _records(["BULLISH"] * 40, [1.0] * 24 + [-1.0] * 16), up_share=60.0
+    )
+    bearish = scenario3.family_summary(
+        _records(["BEARISH"] * 40, [-1.0] * 16 + [1.0] * 24), up_share=60.0
+    )
+    assert bullish["yardstick_pct"] == 60.0 and bearish["yardstick_pct"] == 40.0
+    assert bullish["p_value"] == pytest.approx(1.0) and bearish["p_value"] == pytest.approx(1.0)
+
+
+def test_scenario3_layout_and_labels(scenario3_built):
+    _, report = scenario3_built
+    text = report.render()
+    numbers = _section_numbers(text)
+    assert numbers == list(range(1, len(numbers) + 1))
+    windows = [h for h in re.findall(r"^## \d+\. .*$", text, flags=re.MULTILINE) if "Window" in h]
+    assert len(windows) == len(common.WINDOWS)
+    assert all(common.PREREG_NOTE in h for h in windows)
+    assert "ASELS" in text and "Strong combined reversal" in text
+    assert "runs/study-test-20261117-211858.json" in text
+
+
+# --- Scenario 4: quarterly fundamentals and price reaction -------------------------------
+
+_INDUSTRIAL_FLOWS = {
+    "revenue": 1000.0,
+    "operating_profit": 150.0,
+    "net_profit": 100.0,
+    "parent_net_profit": 90.0,
+    "depreciation": 30.0,
+    "operating_cash_flow": 120.0,
+}
+_INDUSTRIAL_BALANCES = {
+    "current_assets": 2000.0,
+    "cash": 500.0,
+    "short_term_investments": 50.0,
+    "inventories": 400.0,
+    "total_assets": 8000.0,
+    "short_term_liabilities": 1500.0,
+    "short_term_debt": 700.0,
+    "long_term_debt": 1200.0,
+    "equity": 4000.0,
+    "parent_equity": 3800.0,
+    "paid_in_capital": 100.0,
+}
+_BANK_FLOWS = {"revenue": 900.0, "net_profit": 400.0, "parent_net_profit": 400.0}
+_BANK_BALANCES = {
+    "total_assets": 60000.0,
+    "equity": 6000.0,
+    "parent_equity": 6000.0,
+    "paid_in_capital": 500.0,
+}
+
+
+def _fundamentals():
+    from bist_harness.data.fundamentals import Period
+
+    periods = [Period(y, q) for y in (2023, 2024, 2025, 2026) for q in (1, 2, 3, 4)]
+    periods = [p for p in periods if Period(2023, 4) <= p <= Period(2026, 2)]
+    statements, calendar = [], []
+    for ticker, flows, balances, growth in (
+        ("THYAO", _INDUSTRIAL_FLOWS, _INDUSTRIAL_BALANCES, 0.06),
+        ("AKBNK", _BANK_FLOWS, _BANK_BALANCES, 0.04),
+    ):
+        for step, period in enumerate(periods):
+            scale = (1 + growth) ** step
+            for field, base in flows.items():
+                cumulative = base * scale * period.quarter
+                statements.append((ticker, period.year, period.quarter, field, cumulative))
+            for field, base in balances.items():
+                statements.append((ticker, period.year, period.quarter, field, base * scale))
+            known = pd.bdate_range(period.end_date + pd.Timedelta(days=45), periods=1)[0]
+            calendar.append(
+                {
+                    "ticker": ticker,
+                    "year": period.year,
+                    "quarter": period.quarter,
+                    "published_at": known - pd.Timedelta(hours=6),
+                    "known_from": known,
+                    "period_end": period.end_date,
+                }
+            )
+    statements = pd.DataFrame(
+        statements, columns=["ticker", "year", "quarter", "item_code", "value"]
+    ).assign(item_name="")
+    return statements, pd.DataFrame(calendar)
+
+
+def _scenario4_inputs():
+    from bist_harness.reports import scenario4
+
+    statements, calendar = _fundamentals()
+    histories = {"THYAO": ohlcv(DAYS, seed=7), "AKBNK": ohlcv(DAYS, seed=8)}
+    groups = {
+        "THYAO": PeerGroup("Airlines / Transport", ("THYAO",), ("PGSUS",)),
+        "AKBNK": PeerGroup("Banking", ("AKBNK",), ("GARAN",)),
+    }
+    return scenario4.Inputs(
+        statements=statements,
+        calendar=calendar,
+        histories=histories,
+        benchmark=ohlcv(DAYS, seed=99)["Close"],
+        cpi=None,
+        raw_prices={},
+        groups=groups,
+    )
+
+
+def _recorded_reactions(calendar):
+    rows = []
+    trends = ["Improving", "Deteriorating", "Mixed", None]
+    in_test = calendar[calendar["known_from"] >= pd.Timestamp("2025-01-01")]
+    for i, row in enumerate(in_test.itertuples()):
+        event = pd.Timestamp(row.known_from)
+        entry = {
+            "ticker": row.ticker,
+            "event_day": str(event.date()),
+            "base_day": str((event - pd.offsets.BDay(1)).date()),
+            "peers_used": 1,
+            "period": f"{row.year}Q{row.quarter}",
+            "fundamental_trend": trends[i % len(trends)],
+        }
+        for h in (1, 5, 20):
+            entry[f"return_{h}d_pct"] = round(0.3 * ((i % 5) - 2) + h * 0.1, 2)
+            entry[f"abnormal_vs_index_{h}d_pct"] = round(0.2 * ((i % 3) - 1), 2)
+            entry[f"abnormal_vs_peers_{h}d_pct"] = round(0.1 * ((i % 4) - 1.5), 2)
+        rows.append(entry)
+    return rows
+
+
+@pytest.fixture(scope="module")
+def scenario4_built():
+    from bist_harness.reports import scenario4
+
+    inputs = _scenario4_inputs()
+    events = _recorded_reactions(inputs.calendar)
+    test_numbers = {
+        "source": "runs/study-test-20261117-211858.json",
+        "period": ("2025-01-01", "2026-11-13"),
+        "numbers": {
+            "summary": {"events": len(events), "horizons": {}, "by_group": {}},
+            "events": events,
+        },
+    }
+    return inputs, events, scenario4.build(inputs, test_numbers=test_numbers)
+
+
+def test_scenario4_states_sample_size_first(scenario4_built):
+    _, events, report = scenario4_built
+    text = report.render()
+    first = re.search(r"^## 1\. (.*)$", text, flags=re.MULTILINE)
+    assert first and "Sample" in first[1]
+    body = text[first.end() :]
+    body = body[: body.index("\n## ")]
+    first_value = next(line for line in body.splitlines() if line.startswith("- "))
+    assert first_value.startswith("- Disclosures") and f"**{len(events)}**" in first_value
+    assert "sample limit" in body.lower()
+    assert validator.advice_language(text) == []
+
+
+def test_scenario4_bank_ratios_differ_from_industrials(scenario4_built):
+    from bist_harness.reports import scenario4
+
+    industrial = dict(scenario4.metric_columns("industrial"))
+    bank = dict(scenario4.metric_columns("bank"))
+    for key in ("ebitda_margin_pct", "net_debt_to_ebitda", "current_ratio"):
+        assert key in industrial and key not in bank
+    for key in ("roa_pct", "equity_to_assets_pct"):
+        assert key in bank
+    assert "net interest income" in " ".join(bank.values()).lower()
+    inputs, events, report = scenario4_built
+    table = scenario4.event_fundamentals(inputs, events)
+    banks = table[table["financial_group"] == "bank"]
+    assert len(banks) and banks["ebitda_margin_pct"].isna().all()
+    assert banks["equity_to_assets_pct"].notna().all()
+    text = report.render()
+    section = text[text.index("Banks and insurers") :]
+    section = section[: section.index("\n## ")]
+    tables = "\n".join(line for line in section.splitlines() if line.startswith("|"))
+    assert "EBITDA" not in tables and "Current ratio" not in tables
+    assert "Equity / assets" in tables and "ROA" in tables
+
+
+def test_scenario4_extra_breakdowns_are_labelled_descriptive(scenario4_built):
+    from bist_harness.reports import scenario4
+
+    _, _, report = scenario4_built
+    text = report.render()
+    headings = re.findall(r"^## \d+\. (.*)$", text, flags=re.MULTILINE)
+    framing = ("Sample", "Settings", "Pre-registered", "Interpretation")
+    extra = [h for h in headings if not h.startswith(framing)]
+    assert len(extra) >= 7
+    assert all(scenario4.DESCRIPTIVE in h for h in extra), extra
+    assert "not causation" in text.lower()
+    numbers = _section_numbers(text)
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+def test_test_period_numbers_can_read_another_key(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "study-test-20261117-211858.json").write_text(
+        json.dumps({"start": "a", "end": "b", "reactions": {"summary": {"events": 3}}}),
+        encoding="utf-8",
+    )
+    found = common.test_period_numbers(4, runs_dir=runs, key="reactions")
+    assert found["numbers"] == {"summary": {"events": 3}}
+
+
+def test_cli_knows_every_scenario():
+    from bist_harness.reports.__main__ import REPORTS
+
+    assert sorted(REPORTS) == [1, 2, 3, 4]

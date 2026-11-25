@@ -3,7 +3,7 @@
     uv run python -m bist_harness.reports {1,2,3,4,all} [--out docs/reports]
 
 Reads the local price data (``BIST_DATA_DIR``) and the recorded test run; no model, no
-network. A scenario whose report is not built yet is refused.
+network.
 """
 
 from __future__ import annotations
@@ -13,9 +13,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bist_harness.config import REPO_ROOT
-from bist_harness.reports import scenario1
+from bist_harness.reports import scenario1, scenario2, scenario3, scenario4
 
-REPORTS: dict[int, Callable[[Path], Path]] = {1: scenario1.generate}
+REPORTS: dict[int, Callable[[Path], Path]] = {
+    1: scenario1.generate,
+    2: scenario2.generate,
+    3: scenario3.generate,
+    4: scenario4.generate,
+}
 CHOICES = ("1", "2", "3", "4", "all")
 DEFAULT_OUT = REPO_ROOT / "docs" / "reports"
 USAGE = "usage: python -m bist_harness.reports {1,2,3,4,all} [--out docs/reports]"

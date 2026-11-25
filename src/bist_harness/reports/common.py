@@ -110,11 +110,14 @@ def window_note(start: str, end: str) -> str:
     return PREREG_NOTE if overlaps else ""
 
 
-def test_period_numbers(scenario: int, *, runs_dir: Path = RUNS_DIR) -> dict:
+def test_period_numbers(
+    scenario: int, *, runs_dir: Path = RUNS_DIR, key: str | None = None
+) -> dict:
     """Scenario ``scenario``'s numbers from the recorded pre-registered test run.
 
     Reads ``runs/study-test-*.json`` (found by ``study._recorded_test_run``); nothing is
-    computed. Without the file the result only points to the results document.
+    computed. ``key`` names another entry of the run (Scenario 4's study is stored as
+    ``reactions``). Without the file the result only points to the results document.
     """
     # The results document is not the run itself: look past it to the run's JSON.
     found = _recorded_test_run(runs_dir / TEST_RESULTS_FILE.name, runs_dir)
@@ -124,5 +127,5 @@ def test_period_numbers(scenario: int, *, runs_dir: Path = RUNS_DIR) -> dict:
     return {
         "source": f"runs/{found.name}",
         "period": (run.get("start"), run.get("end")),
-        "numbers": run.get(f"scenario_{scenario}"),
+        "numbers": run.get(key or f"scenario_{scenario}"),
     }
