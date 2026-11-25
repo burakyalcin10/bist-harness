@@ -263,3 +263,70 @@ def test_only_experiment_e_runs_with_memory(monkeypatch, conn):
                 memory=conn,
             )
     assert seen == {0: (False, None), 1: (True, conn)}
+
+
+BACKTEST_OUTPUT = {
+    "strategy": "A_TECHNICAL",
+    "start": "2025-01-02",
+    "end": "2025-06-30",
+    "trades": 12,
+    "win_rate_pct": 41.67,
+    "cumulative_return_pct": -3.2,
+    "max_drawdown_pct": -8.5,
+}
+
+
+def add_backtest(conn, analysis, output=None, *, allowed=True):
+    """Store a ``run_backtest`` call on an already analysed question (replaces the rows)."""
+    analysis.tool_calls.append(
+        session.ToolCallRecord(
+            seq=len(analysis.tool_calls) + 1,
+            state="RUN_BACKTEST",
+            tool="run_backtest",
+            arguments={"strategy": "A_TECHNICAL", "universe": ["ASELS"], **FIRST},
+            output=BACKTEST_OUTPUT if output is None else output,
+            result_id=None,
+            allowed=allowed,
+            source="harness",
+        )
+    )
+    session.save(analysis, conn)
+
+
+def test_recall_carries_the_backtest_summary(conn):
+    first, _ = analyse(FIRST, conn, memory_on=True)
+    add_backtest(conn, first)
+    (episode,) = memory.recall(conn, ticker="ASELS", as_of="2025-07-01")
+    assert episode.backtest == "A_TECHNICAL: 12 trades, win rate 41.67%, cumulative -3.20%"
+
+
+def test_recall_without_backtest_has_none(conn):
+    first, _ = analyse(FIRST, conn, memory_on=True)
+    (episode,) = memory.recall(conn, ticker="ASELS", as_of="2025-07-01")
+    assert episode.backtest is None
+    # a call the state refused, or one that returned an error, is no result
+    add_backtest(conn, first, allowed=False)
+    add_backtest(conn, first, {"error": {"code": "DATA_UNAVAILABLE", "message": "x"}})
+    (episode,) = memory.recall(conn, ticker="ASELS", as_of="2025-07-01")
+    assert episode.backtest is None
+
+
+def test_memory_item_numbers_come_from_the_backtest_output(conn):
+    from bist_harness.eval.number_check import extract_numbers, find_unsupported_numbers
+
+    first, _ = analyse(FIRST, conn, memory_on=True)
+    add_backtest(conn, first)
+    episodes = memory.recall(conn, ticker="ASELS", as_of="2025-07-01")
+    for language in ("en", "tr"):
+        (item,) = memory.memory_items(episodes, language=language)
+        assert "A_TECHNICAL: 12 trades, win rate 41.67%, cumulative -3.20%" in item.sentence
+        assert extract_numbers(item.sentence) == [12.0, 41.67, -3.2]
+        assert find_unsupported_numbers(item.sentence, [BACKTEST_OUTPUT]) == []
+
+
+def test_backtest_summary_does_not_break_the_no_future_rule(conn):
+    later, _ = analyse(SECOND, conn, memory_on=True)
+    add_backtest(conn, later)
+    earlier, _ = analyse(FIRST, conn, memory_on=True)
+    assert memory.recall(conn, ticker="ASELS", as_of="2025-06-30") == []
+    assert memory.items_of(earlier, language="en") == []

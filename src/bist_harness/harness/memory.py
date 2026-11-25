@@ -31,6 +31,7 @@ _SENTENCES = {
     "tr": "{as_of}: {scenario}, etiket {action}; insan kararı: {decision}.",
     "en": "{as_of}: {scenario}, label {action}; human decision: {decision}.",
 }
+_BACKTEST = {"tr": " Geri test: {backtest}.", "en": " Backtest: {backtest}."}
 _NO_DECISION = {"tr": "yok", "en": "none yet"}
 MEMORY_TOOL = "memory"
 
@@ -45,6 +46,7 @@ class Episode:
     human_result: str | None
     reason: str | None
     reviewed_at: str | None
+    backtest: str | None = None
 
 
 def _scenario(intent_json: str | None) -> str:
@@ -52,6 +54,32 @@ def _scenario(intent_json: str | None) -> str:
         return str((json.loads(intent_json or "{}") or {}).get("scenario") or "unknown")
     except ValueError:
         return "unknown"
+
+
+def _backtest_summary(conn: sqlite3.Connection, analysis_id: str) -> str | None:
+    """One line from the analysis's last executed ``run_backtest`` call, else ``None``.
+
+    The numbers are the call's own (the tools round to two decimals); a call the state
+    refused or that returned an error is no result.
+    """
+    rows = conn.execute(
+        "SELECT output_json FROM tool_calls WHERE analysis_id = ? AND tool = 'run_backtest' "
+        "AND allowed = 1 ORDER BY seq DESC",
+        (analysis_id,),
+    ).fetchall()
+    for (output_json,) in rows:
+        try:
+            out = json.loads(output_json)
+            if "error" in out:
+                continue
+            return (
+                f"{out['strategy']}: {int(out['trades'])} trades, "
+                f"win rate {float(out['win_rate_pct']):.2f}%, "
+                f"cumulative {float(out['cumulative_return_pct']):.2f}%"
+            )
+        except (ValueError, KeyError, TypeError):
+            continue
+    return None
 
 
 def recall(
@@ -103,6 +131,7 @@ def recall(
                 human,
                 reason,
                 reviewed_at,
+                _backtest_summary(conn, analysis_id),
             )
         )
     return episodes
@@ -135,6 +164,8 @@ def memory_items(episodes: Sequence[Episode], *, language: str) -> list[Evidence
             action=episode.action or episode.outcome,
             decision=episode.human_result or _NO_DECISION[language],
         )
+        if episode.backtest:
+            sentence += _BACKTEST[language].format(backtest=episode.backtest)
         items.append(
             Evidence(
                 label=f"M{number}",
