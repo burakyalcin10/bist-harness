@@ -22,7 +22,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from bist_harness.backtest import engine, strategies
-from bist_harness.backtest.periods import DISCOVERY, TEST
+from bist_harness.backtest.periods import DISCOVERY, REGIME_WINDOW, TEST
 from bist_harness.backtest.runner import EXECUTION, VariantRun, run_variant_detail
 from bist_harness.backtest.strategies import FEATURE_FILTERS, RULES, StrategyContext
 from bist_harness.data import peers, snapshot
@@ -41,7 +41,8 @@ FILENAME = "backtest-benchmark-comparison.md"
 IMAGE = "img/backtest-discovery-equity.png"
 COSTS = (0.0, 0.0015, 0.0030)  # one way, as a fraction
 MAIN_COST = engine.COST
-FUNDAMENTAL_START = "2023-01-01"  # the fundamental layer starts with the 2022Q4 reports
+# Earliest day a C or D window may start; the real first usable day comes from the data (K-108).
+FUNDAMENTAL_START = "2023-01-01"
 NO_COUNTERPART = "no discovery counterpart"
 LABEL = {
     "A_TECHNICAL": "A technical",
@@ -282,12 +283,14 @@ def build(
     # 1. settings and rules
     report.section("Settings and rules")
     report.value(
-        "Holding period (trading days)", engine.HOLDING_DAYS, "exit at the close of day t+10"
+        "Holding period (trading days)",
+        engine.HOLDING_DAYS,
+        f"exit at the close of day t+{engine.HOLDING_DAYS}",
     )
     report.value(
         "Cost per side (%)",
         MAIN_COST * 100,
-        "commission 0.10% plus slippage 0.05%, on entry and on exit",
+        "commission and slippage together (engine cost), paid on entry and on exit",
     )
     report.value(
         "Discovery period", f"{DISCOVERY[0]} to {DISCOVERY[1]}", "definitions may be compared here"
@@ -298,7 +301,8 @@ def build(
     report.line(EXECUTION.split(" Sharpe")[0])
     report.line()
     report.line(
-        "Equal weight, the 10-day holding period and zero-return cash are pre-registered "
+        f"Equal weight, the {engine.HOLDING_DAYS}-day holding period and zero-return cash are "
+        "pre-registered "
         "choices. They were not optimised on any result, and none is changed here."
     )
 
@@ -353,7 +357,8 @@ def build(
             ],
         )
         report.line(
-            "Sharpe uses daily returns, 252 days a year and a zero rate for cash. "
+            f"Sharpe uses daily returns, {engine.TRADING_DAYS_PER_YEAR} days a year and a "
+            "zero rate for cash. "
             "Sector peers do not apply to A."
         )
     else:
@@ -394,14 +399,18 @@ def build(
     if rows:
         report.line(
             "Only the days on which the fundamental layer exists are used; the window starts "
-            "with its first usable day (not before 2023-01-01) and ends on 2024-12-31."
+            f"with its first usable day (not before {FUNDAMENTAL_START}) and ends on "
+            f"{DISCOVERY[1]}."
         )
         report.line()
         report.table(rows, DISCOVERY_COLUMNS)
+        window = discovery_window("C_TECH_SECTOR_FUND", coverage) or (None, DISCOVERY[1])
         report.line(
-            "Statements before the 2024 year-end are not inflation-adjusted under TMS 29 "
-            "(pre-registration section 1), so a fundamental trend across the 2024 boundary "
-            "compares different bases. Read these rows as exploratory."
+            f"The window runs {window[0]} to {window[1]}. Statements are inflation-adjusted "
+            "under TMS 29 only from the 2024 year-end on (pre-registration section 1), and a "
+            "report for that period is public only in 2025. Every statement behind these rows "
+            "therefore describes a period before the adjustment began; the test period reads "
+            "adjusted statements, a different basis. Read these rows as exploratory."
         )
 
     # 6. E
@@ -466,8 +475,8 @@ def build(
     report.line(f"Label: {EXPLORATORY_NOTE}.")
     report.line()
     report.line(
-        "Regime on the signal day: XU100 above (Uptrend) or below (Downtrend) its 200-day "
-        "average; days before 200 closes exist are Undefined."
+        "Regime on the signal day: XU100 above (Uptrend) or below (Downtrend) its "
+        f"{REGIME_WINDOW}-day average; days before {REGIME_WINDOW} closes exist are Undefined."
     )
     report.line()
     rows = []

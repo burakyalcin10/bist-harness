@@ -6,7 +6,7 @@
 ## 1. Settings and rules
 
 - Holding period (trading days): **10** — exit at the close of day t+10
-- Cost per side (%): **0.15** — commission 0.10% plus slippage 0.05%, on entry and on exit
+- Cost per side (%): **0.15** — commission and slippage together (engine cost), paid on entry and on exit
 - Discovery period: **2020-01-01 to 2024-12-31** — definitions may be compared here
 - Test period: **2025-01-01 to 2026-11-13** — run once, quoted only
 
@@ -62,7 +62,7 @@ Only the days on which the fundamental layer exists are used; the window starts 
 | C + fundamentals | 2024-02-02 to 2024-12-31 | 13 | -9.72 | -10.73 | -0.53 | -19.27 | 38.46 | -0.63 | 26.33 | 13.70 | 23.85 | NEGATIVE_AFTER_COST, UNDERPERFORMS_BUY_AND_HOLD, UNDERPERFORMS_XU100, UNDERPERFORMS_SECTOR_PEERS |
 | D + macro | 2024-02-02 to 2024-12-31 | 13 | -9.72 | -10.73 | -0.53 | -19.27 | 38.46 | -0.63 | 26.33 | 13.70 | 23.85 | NEGATIVE_AFTER_COST, UNDERPERFORMS_BUY_AND_HOLD, UNDERPERFORMS_XU100, UNDERPERFORMS_SECTOR_PEERS |
 
-Statements before the 2024 year-end are not inflation-adjusted under TMS 29 (pre-registration section 1), so a fundamental trend across the 2024 boundary compares different bases. Read these rows as exploratory.
+The window runs 2024-02-02 to 2024-12-31. Statements are inflation-adjusted under TMS 29 only from the 2024 year-end on (pre-registration section 1), and a report for that period is public only in 2025. Every statement behind these rows therefore describes a period before the adjustment began; the test period reads adjusted statements, a different basis. Read these rows as exploratory.
 
 ## 6. Variant E on the discovery period
 
