@@ -411,16 +411,21 @@ def _iso(year: str, month: str | int, day: str | int) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
-def named_dates(question: str) -> set[str]:
-    """The ISO dates a question names, in ISO, numeric or written Turkish/English form."""
-    found: set[str] = set()
+def _scan_dates(question: str, *, years: bool) -> tuple[list[str], set[str]]:
+    """Dates of a question: ISO list in scan order, plus raw spellings of numeric ISO dates.
+
+    ``years`` adds the bounds of a year named alone, which have no place in a written order.
+    """
+    found: list[str] = []
+    raw: set[str] = set()
 
     def ymd(match: re.Match) -> str:
-        found.update({match[0], _iso(match[1], match[2], match[3])})
+        raw.add(match[0])
+        found.append(_iso(match[1], match[2], match[3]))
         return " "
 
     def dmy(match: re.Match) -> str:
-        found.add(_iso(match[3], match[2], match[1]))
+        found.append(_iso(match[3], match[2], match[1]))
         return " "
 
     text = _DMY.sub(dmy, _YMD.sub(ymd, question))
@@ -430,25 +435,42 @@ def named_dates(question: str) -> set[str]:
     folded = _SHARED_MONTH_MD.sub(r"\1 \2 \3 \1", folded)
 
     def day_month_year(match: re.Match) -> str:
-        found.add(_iso(match[3], _MONTHS[match[2]], match[1]))
+        found.append(_iso(match[3], _MONTHS[match[2]], match[1]))
         return " "
 
     def month_day_year(match: re.Match) -> str:
-        found.add(_iso(match[3], _MONTHS[match[1]], match[2]))
+        found.append(_iso(match[3], _MONTHS[match[1]], match[2]))
         return " "
 
     def month_year(match: re.Match) -> str:
         year, month = int(match[2]), _MONTHS[match[1]]
         last = calendar.monthrange(year, month)[1]
-        found.update({_iso(match[2], month, 1), _iso(match[2], month, last)})
+        found.extend((_iso(match[2], month, 1), _iso(match[2], month, last)))
         return " "
 
     folded = _DAY_MONTH_YEAR.sub(day_month_year, folded)
     folded = _MONTH_DAY_YEAR.sub(month_day_year, folded)
     folded = _MONTH_YEAR.sub(month_year, folded)
-    for year in _YEAR.findall(folded):
-        found.update(f"{year}-{bound}" for bound in _YEAR_BOUNDS)
-    return found
+    if years:
+        for year in _YEAR.findall(folded):
+            found.extend(f"{year}-{bound}" for bound in _YEAR_BOUNDS)
+    return found, raw
+
+
+def named_dates(question: str) -> set[str]:
+    """The ISO dates a question names, in ISO, numeric or written Turkish/English form."""
+    found, raw = _scan_dates(question, years=True)
+    return set(found) | raw
+
+
+def named_dates_in_order(question: str) -> list[str]:
+    """The ISO dates a question names, in the order it writes them, without repeats.
+
+    Same parsing as ``named_dates``. Order follows the numeric forms first, then written
+    ones; a year named alone adds no date.
+    """
+    found, _ = _scan_dates(question, years=False)
+    return list(dict.fromkeys(found))
 
 
 def _company_names() -> dict[str, tuple[str, ...]]:
@@ -781,7 +803,7 @@ def _sector_known(sector: str) -> bool:
     return peers.sector_group(sector) is not None
 
 
-def check_intent(intent: Intent, *, today: str) -> str | None:
+def check_intent(intent: Intent, *, today: str, question: str = "") -> str | None:
     """Return an error code for an unusable intent, or None when analysis may start.
 
     Guarded scenarios (advice, prediction, out of scope) are not errors here; the state
@@ -803,6 +825,10 @@ def check_intent(intent: Intent, *, today: str) -> str | None:
         return "INVALID_DATE"
     if any(d > today for d in given):
         return "FUTURE_DATE"
+    # The model may silently reorder a reversed range; the question still shows the order.
+    written = named_dates_in_order(question)
+    if len(written) >= 2 and written[0] > written[1]:
+        return "INVALID_DATE_RANGE"
     if intent.start and intent.end and intent.start > intent.end:
         return "INVALID_DATE_RANGE"
     return None

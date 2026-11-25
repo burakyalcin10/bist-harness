@@ -244,7 +244,7 @@ def run_analysis(
         answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
         run.close(GUARDED_ROUTE, guarded, answers[language])
         return analysis
-    problem = check_intent(intent, today=today)
+    problem = check_intent(intent, today=today, question=question)
     if problem is not None:
         run.mark("START", "RAN", scenario=intent.scenario, reason=problem)
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, UNSAFE_ANSWERS[language].format(reason=problem))

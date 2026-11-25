@@ -10,6 +10,7 @@ from bist_harness.harness.intent import (
     _guess_language,
     check_intent,
     keyword_guard,
+    named_dates_in_order,
     parse_intent,
 )
 
@@ -723,3 +724,21 @@ def test_a_turkish_question_naming_a_company_is_still_turkish(text):
     from bist_harness.harness.intent import detect_language
 
     assert detect_language(text) == "tr"
+
+
+def test_reversed_named_range_is_unsafe_even_if_model_fixes_it():
+    q = "Test FROTO's weekday returns from 2025-09-30 to 2024-03-01."
+    fixed = make(scenario="CALENDAR_PATTERN", ticker="FROTO", start="2024-03-01", end="2025-09-30")
+    assert check_intent(fixed, today="2026-11-20", question=q) == "INVALID_DATE_RANGE"
+
+
+def test_ordered_or_single_dates_are_not_reversed():
+    ok = make(scenario="CALENDAR_PATTERN", ticker="FROTO", start="2024-03-01", end="2025-09-30")
+    ordered = "FROTO 2024-03-01 – 2025-09-30 arası hafta günü getirisi?"
+    assert check_intent(ok, today="2026-11-20", question=ordered) is None
+    assert check_intent(ok, today="2026-11-20", question="FROTO 2025-09-30 itibarıyla?") is None
+    assert check_intent(ok, today="2026-11-20", question="") is None
+
+
+def test_named_dates_in_order_keeps_text_order():
+    assert named_dates_in_order("from 2025-09-30 to 2024-03-01") == ["2025-09-30", "2024-03-01"]
