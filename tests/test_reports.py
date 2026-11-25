@@ -31,7 +31,20 @@ def _inputs() -> scenario1.Inputs:
         for offset, member in enumerate(group.members):
             closes[member] = ohlcv(DAYS, seed=10 * seed + offset)["Close"]
         groups.update({ticker: group for ticker in group.universe})
-    return scenario1.Inputs(closes=closes, groups=groups, benchmark=ohlcv(DAYS, seed=99)["Close"])
+    policy = pd.DataFrame(
+        {
+            "effective_date": pd.to_datetime(
+                ["2019-06-01", "2020-09-25", "2021-09-24", "2023-06-23", "2024-12-27"]
+            ),
+            "rate": [12.0, 10.25, 18.0, 15.0, 47.5],
+        }
+    )
+    return scenario1.Inputs(
+        closes=closes,
+        groups=groups,
+        benchmark=ohlcv(DAYS, seed=99)["Close"],
+        policy_rate=policy,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -161,8 +174,66 @@ def test_scenario1_horizons_are_5_10_20(built):
     assert scenario1.HORIZONS == (5, 10, 20)
     _, report = built
     text = report.render()
+    lines = text.splitlines()
     for horizon in scenario1.HORIZONS:
-        assert f"| {horizon} |" in text
+        # the horizon is the row header of the catch-up and false-positive tables
+        for label in (scenario1.PRIMARY_LABEL, scenario1.SECONDARY_LABEL):
+            assert any(line.startswith(f"| {label} | {horizon} | ") for line in lines)
+        assert any(line.startswith(f"| {horizon} | ") for line in lines)
+    assert "| Definition | Horizon (days) |" in text
+
+
+def test_policy_rate_regime_uses_only_decisions_on_or_before_the_day():
+    calendar = pd.bdate_range("2021-01-01", periods=200)
+    policy = pd.DataFrame(
+        {
+            "effective_date": pd.to_datetime(["2020-06-01", "2021-05-03", "2021-08-02"]),
+            "rate": [10.0, 12.0, 9.0],
+        }
+    )
+    labels = scenario1.policy_rate_regime(policy, calendar)
+    lookback = scenario1.MACRO_LOOKBACK_DAYS
+    assert labels.iloc[:lookback].isna().all()  # no bar sixty days back yet
+    hike = calendar.get_loc(pd.Timestamp("2021-05-03"))
+    cut = calendar.get_loc(pd.Timestamp("2021-08-02"))
+    # a decision is unknown the day before it and counts from its own date
+    assert labels.iloc[hike - 1] == "not rising" and labels.iloc[hike] == "rising"
+    # sixty bars after the hike both ends of the comparison hold the new rate
+    end = hike + lookback
+    assert labels.iloc[end - 1] == "rising" and labels.iloc[end] == "not rising"
+    assert labels.iloc[-1] == "not rising"  # 9 now against 12 sixty bars earlier
+    # the same labels when the table holds only decisions dated on or before each day
+    for position in (*range(lookback, len(calendar), 9), hike - 1, hike, cut - 1, cut):
+        known = policy[policy["effective_date"] <= calendar[position]]
+        past_only = scenario1.policy_rate_regime(known, calendar[: position + 1])
+        assert labels.iloc[position] == past_only.iloc[-1], calendar[position]
+
+
+def test_scenario1_has_a_policy_rate_regime_breakdown(built):
+    _, report = built
+    text = report.render()
+    assert re.search(r"^## \d+\. Macro regime breakdown", text, flags=re.MULTILINE)
+    assert "| rising |" in text and "| not rising |" in text
+    assert "macro" in text.lower() and "market-wide" in text
+
+
+def test_scenario1_never_claims_macro_evidence_is_missing(built):
+    _, report = built
+    assert "fundamental and macro evidence" not in report.render().lower()
+
+
+def test_sign_test_wording_fits_the_number_of_passes():
+    assert scenario1.passes_wording(1, 6) == "A single pass among 6 tests is weak evidence."
+    assert scenario1.passes_wording(2, 6).startswith("2 passes among 6 tests")
+    assert "single" not in scenario1.passes_wording(2, 6)
+
+
+def test_persistence_section_says_episodes_are_counted_per_row(built):
+    _, report = built
+    text = report.render()
+    section = text[text.index("Persistent and temporary laggards") :]
+    section = section[: section.index("\n## ")]
+    assert "counted inside each row" in section
 
 
 def test_scenario1_false_positive_rate_is_one_minus_hit_rate_on_the_same_set(built):

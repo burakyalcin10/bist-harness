@@ -25,7 +25,7 @@ import pandas as pd
 from bist_harness.backtest import scenarios, study
 from bist_harness.backtest.periods import DISCOVERY, TEST
 from bist_harness.backtest.scenarios import EPISODE_GAP_DAYS, LAG_PRIMARY, OUTCOME_DAYS
-from bist_harness.data import peers, snapshot
+from bist_harness.data import macro, peers, snapshot
 from bist_harness.data.peers import MIN_PEERS, PeerGroup
 from bist_harness.errors import DataUnavailableError
 from bist_harness.reports.common import (
@@ -38,6 +38,7 @@ from bist_harness.reports.common import (
     window_note,
 )
 from bist_harness.tools.events import sample_warning
+from bist_harness.tools.macro import _in_effect
 from bist_harness.tools.sector import lag_score_series, rank_sector_relative_strength
 from bist_harness.universe import load_universe
 
@@ -45,6 +46,7 @@ FILENAME = "scenario-1-sector-laggards.md"
 HORIZONS = (5, 10, 20)
 LAG_DAYS = 20  # the lag score's window, as in study.scenario_1
 PERSISTENT_AFTER_DAYS = 60  # a lag running longer than this many trading days is persistent
+MACRO_LOOKBACK_DAYS = 60  # policy rate now against its level this many XU100 bars earlier
 ALPHA = 0.05
 BREAKDOWN_HORIZON = OUTCOME_DAYS
 _LEFT_OUT = re.compile(r"^(NO_DATA|STALE_DATA|PRICE_JUMP): (\S+) ")
@@ -64,6 +66,7 @@ class Inputs:
     closes: dict[str, pd.Series]
     groups: dict[str, PeerGroup]  # universe ticker -> its peer group
     benchmark: pd.Series
+    policy_rate: pd.DataFrame | None = None  # TCMB decisions: effective_date, rate
 
 
 def load_inputs() -> Inputs:
@@ -80,7 +83,27 @@ def load_inputs() -> Inputs:
                 closes[member] = snapshot.load_history(member)["Close"]
             except DataUnavailableError:
                 continue
-    return Inputs(closes, groups, snapshot.load_history("XU100")["Close"])
+    try:
+        policy_rate = macro.load_macro("policy_rate")
+    except DataUnavailableError:
+        policy_rate = None
+    return Inputs(closes, groups, snapshot.load_history("XU100")["Close"], policy_rate)
+
+
+def policy_rate_regime(policy_rate: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.Series:
+    """ "rising" when the policy rate in effect on a day is above the one in effect
+    ``MACRO_LOOKBACK_DAYS`` bars earlier, else "not rising"; empty without both.
+
+    A decision counts from its effective date, as in ``tools/macro`` (``_in_effect``), so
+    each label uses only decisions dated on or before its own day.
+    """
+    labels = pd.Series(None, index=calendar, dtype=object)
+    for position in range(MACRO_LOOKBACK_DAYS, len(calendar)):
+        now = _in_effect(policy_rate, calendar[position])
+        before = _in_effect(policy_rate, calendar[position - MACRO_LOOKBACK_DAYS])
+        if now is not None and before is not None:
+            labels.iloc[position] = "rising" if now["rate"] > before["rate"] else "not rising"
+    return labels
 
 
 def laggard_frames(inputs: Inputs) -> tuple[dict, dict, dict]:
@@ -220,6 +243,16 @@ def horizon_summary(obs: pd.DataFrame, horizon: int, *, primary: bool = True) ->
     }
 
 
+def passes_wording(passes: int, tests: int) -> str:
+    """How to read ``passes`` sign tests passing at 5% among ``tests``."""
+    if passes == 1:
+        return f"A single pass among {tests} tests is weak evidence."
+    return (
+        f"{passes} passes among {tests} tests, against {tests * ALPHA:.1f} expected by chance; "
+        "they share laggard days and are not independent, so they remain weak evidence."
+    )
+
+
 def format_p(p_value: float | None) -> str:
     """A p-value with three decimals, so 0.047 and 0.053 are not both shown as 0.05."""
     return "n/a" if p_value is None else f"{p_value:.3f}"
@@ -290,7 +323,11 @@ def _window_section(report: Report, inputs: Inputs, window: tuple, data_end: str
     report.section(f"{title} — {note}" if note else title)
     bars = inputs.benchmark.dropna().loc[start:end]
     horizon = max(len(bars) - 1, 1)
-    report.value("Trading days in the window", horizon, "XU100 bars from the window start")
+    report.value(
+        "Trading days in the window",
+        horizon,
+        "XU100 bars after the window's first bar: the length of each return",
+    )
     report.line(
         "Descriptive statistics only: no rule is evaluated here. A stock's lag is its return "
         "over the window minus the median return of its peer group (reference stocks "
@@ -364,6 +401,9 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
     frames = laggard_frames(inputs)
     sectors = {ticker: group.name for ticker, group in inputs.groups.items()}
     obs = laggard_observations(*frames, start=start, end=end, sectors=sectors)
+    if inputs.policy_rate is not None and not inputs.policy_rate.empty:
+        regime = policy_rate_regime(inputs.policy_rate, inputs.benchmark.dropna().index)
+        obs["policy_regime"] = obs["date"].map(regime).fillna("unknown")
     data_end = str(inputs.benchmark.dropna().index.max().date())
     primary = {h: horizon_summary(obs, h, primary=True) for h in HORIZONS}
     secondary = {h: horizon_summary(obs, h, primary=False) for h in HORIZONS}
@@ -492,9 +532,10 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         report.line(
             f"- Passing: {label} at {row['horizon']} days (episode-start hit rate "
             f"{row['episode_hit_rate_pct']}%, p = {format_p(row['p_value'])}, median catch-up "
-            f"{row['median_catch_up_pct']} pp). A single pass among {len(tested)} tests is "
-            "weak evidence."
+            f"{row['median_catch_up_pct']} pp)."
         )
+    if passed:
+        report.line("- " + passes_wording(len(passed), len(tested)))
     report.line()
 
     report.section("Pre-registered 10-day study on the discovery period")
@@ -565,9 +606,13 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         f"Criterion (price only): a laggard day is persistent when the stock's 20-day lag "
         f"score has been below 0 for more than {PERSISTENT_AFTER_DAYS} trading days in a "
         "row up to that day, and temporary otherwise. It looks only at past days, so it does "
-        "not peek at the outcome. Fundamental and macro evidence that would separate a "
-        "structural lag from a temporary one is unavailable for this split: the "
-        "point-in-time fundamental layer covers the test period, not discovery (K-055)."
+        "not peek at the outcome. Fundamental evidence for a structural lag is unavailable "
+        "here: the point-in-time fundamental layer starts with the test period, not "
+        "discovery (K-055). Macro series (TCMB policy rate, CPI) do cover discovery, but "
+        "they are market-wide: they describe the regime every stock faced on a day, not "
+        "why one stock lagged, so they enter as a regime breakdown in the next section. "
+        "Episodes are counted inside each row, so temporary and persistent episodes can add "
+        "up to more than the totals of the catch-up table."
     )
     report.line()
     persistence_rows = []
@@ -588,6 +633,23 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
                 }
             )
     report.table(persistence_rows, list(persistence_rows[0].keys()))
+
+    report.section("Macro regime breakdown: policy rate (discovery)")
+    if inputs.policy_rate is None or inputs.policy_rate.empty:
+        report.line("The policy-rate series is not in the data snapshot; no regime breakdown.")
+        report.line()
+    else:
+        report.line(
+            f"Regime on the laggard day: 'rising' when the TCMB policy rate in effect that day "
+            f"is above the rate in effect {MACRO_LOOKBACK_DAYS} XU100 bars earlier, 'not "
+            "rising' otherwise. A decision counts from its effective date, so the label uses "
+            "only decisions known on or before the day. The regime is market-wide: it "
+            "describes the setting of every laggard on that day, not a stock's own reasons. "
+            f"'unknown' marks days with fewer than {MACRO_LOOKBACK_DAYS} earlier XU100 bars "
+            "in the data (the price history starts in January 2020). " + breakdown_note
+        )
+        report.line()
+        report.table(_breakdown(obs, "policy_regime", BREAKDOWN_HORIZON), BREAKDOWN_COLUMNS)
 
     report.section("Test period (quoted from the pre-registered run)")
     if test_numbers.get("source"):

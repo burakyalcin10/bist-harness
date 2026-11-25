@@ -49,7 +49,7 @@ Reference stocks are outside the 30-stock universe: they enter the sector median
 
 ## 3. Window since 2020: stock return minus sector median (2020-01-01 to 2026-11-16) — descriptive window, not the pre-registered test
 
-- Trading days in the window: **1,715** — XU100 bars from the window start
+- Trading days in the window: **1,715** — XU100 bars after the window's first bar: the length of each return
 
 Descriptive statistics only: no rule is evaluated here. A stock's lag is its return over the window minus the median return of its peer group (reference stocks included); stocks with a daily move above the corporate-action limit or without a full window are left out by the sector tool.
 
@@ -117,7 +117,7 @@ Left out by the sector tool: AYGAZ (price jump); HEKTS (price jump); INFO (price
 
 ## 4. Window last 2 years: stock return minus sector median (2024-11-16 to 2026-11-16) — descriptive window, not the pre-registered test
 
-- Trading days in the window: **498** — XU100 bars from the window start
+- Trading days in the window: **498** — XU100 bars after the window's first bar: the length of each return
 
 Descriptive statistics only: no rule is evaluated here. A stock's lag is its return over the window minus the median return of its peer group (reference stocks included); stocks with a daily move above the corporate-action limit or without a full window are left out by the sector tool.
 
@@ -185,7 +185,7 @@ Left out by the sector tool: TATGD (price jump).
 
 ## 5. Window last 1 year: stock return minus sector median (2025-11-16 to 2026-11-16) — descriptive window, not the pre-registered test
 
-- Trading days in the window: **249** — XU100 bars from the window start
+- Trading days in the window: **249** — XU100 bars after the window's first bar: the length of each return
 
 Descriptive statistics only: no rule is evaluated here. A stock's lag is its return over the window minus the median return of its peer group (reference stocks included); stocks with a daily move above the corporate-action limit or without a full window are left out by the sector tool.
 
@@ -273,7 +273,8 @@ Outcome: the stock's return over the next h trading days minus the median return
 - 10 days: statistically weak. The episode-start sign test gives p = 0.780 on 461 episodes, so the hit rate cannot be told apart from a coin flip.
 - 20 days: statistically weak. The episode-start sign test gives p = 0.225 on 459 episodes, so the hit rate cannot be told apart from a coin flip.
 - 6 sign tests (two definitions, three horizons) were run; 1 passed at the 5% level, against 0.3 expected by chance alone if laggards had no tendency either way.
-- Passing: lag < 0 at 20 days (episode-start hit rate 54.02%, p = 0.049, median catch-up 0.51 pp). A single pass among 6 tests is weak evidence.
+- Passing: lag < 0 at 20 days (episode-start hit rate 54.02%, p = 0.049, median catch-up 0.51 pp).
+- A single pass among 6 tests is weak evidence.
 
 ## 7. Pre-registered 10-day study on the discovery period
 
@@ -336,7 +337,7 @@ A false positive is a laggard day (lag ≤ −5 pp) after which the stock did no
 
 ## 11. Persistent and temporary laggards (discovery)
 
-Criterion (price only): a laggard day is persistent when the stock's 20-day lag score has been below 0 for more than 60 trading days in a row up to that day, and temporary otherwise. It looks only at past days, so it does not peek at the outcome. Fundamental and macro evidence that would separate a structural lag from a temporary one is unavailable for this split: the point-in-time fundamental layer covers the test period, not discovery (K-055).
+Criterion (price only): a laggard day is persistent when the stock's 20-day lag score has been below 0 for more than 60 trading days in a row up to that day, and temporary otherwise. It looks only at past days, so it does not peek at the outcome. Fundamental evidence for a structural lag is unavailable here: the point-in-time fundamental layer starts with the test period, not discovery (K-055). Macro series (TCMB policy rate, CPI) do cover discovery, but they are market-wide: they describe the regime every stock faced on a day, not why one stock lagged, so they enter as a regime breakdown in the next section. Episodes are counted inside each row, so temporary and persistent episodes can add up to more than the totals of the catch-up table.
 
 | Horizon (days) | Kind | Laggard days | Episodes | Hit rate % | Median catch-up (pp) | False positives % | Sign test p | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -347,7 +348,17 @@ Criterion (price only): a laggard day is persistent when the stock's 20-day lag 
 | 20 | temporary | 4,002 | 459 | 51.37 | 0.45 | 48.63 | 0.263 | statistically weak |
 | 20 | persistent | 70 | 7 | 35.71 | -5.04 | 64.29 | 1.000 | statistically weak |
 
-## 12. Test period (quoted from the pre-registered run)
+## 12. Macro regime breakdown: policy rate (discovery)
+
+Regime on the laggard day: 'rising' when the TCMB policy rate in effect that day is above the rate in effect 60 XU100 bars earlier, 'not rising' otherwise. A decision counts from its effective date, so the label uses only decisions known on or before the day. The regime is market-wide: it describes the setting of every laggard on that day, not a stock's own reasons. 'unknown' marks days with fewer than 60 earlier XU100 bars in the data (the price history starts in January 2020). 10-day outcome, lag ≤ −5 pp; episodes are counted inside each row. No cell is significance-tested: with this many cells some look strong or weak by chance alone, and cells with fewer than 20 episodes carry a sample warning.
+
+| Group | Laggard days | Episodes | Hit rate % | Median catch-up (pp) | False positives % | Sample warning |
+| --- | --- | --- | --- | --- | --- | --- |
+| not rising | 2,406 | 292 | 52.24 | 0.43 | 47.76 |  |
+| rising | 1,521 | 170 | 50.16 | 0.02 | 49.84 |  |
+| unknown | 162 | 33 | 47.53 | -0.33 | 52.47 |  |
+
+## 13. Test period (quoted from the pre-registered run)
 
 Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the one pre-registered test run; nothing here is recomputed (K-064). Full results: docs/results/2026-11-17-test-period.md.
 
@@ -358,7 +369,7 @@ Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the
 
 - Test-period hit rate, 10 days, lag ≤ −5 pp: **54.97** — percent of laggard days that beat the peer median; quoted, 50% is a coin flip
 
-## 13. Interpretation and limits
+## 14. Interpretation and limits
 
 - In the discovery period the catch-up of laggards in strong sectors is statistically weak at every horizon: the hit rates stay close to a coin flip.
 - The pre-registered 10-day hit rate is 51.28% with a median catch-up of 0.21 pp before any transaction cost; outcomes are gross relative returns.
