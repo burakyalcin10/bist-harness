@@ -330,3 +330,54 @@ def test_backtest_summary_does_not_break_the_no_future_rule(conn):
     earlier, _ = analyse(FIRST, conn, memory_on=True)
     assert memory.recall(conn, ticker="ASELS", as_of="2025-06-30") == []
     assert memory.items_of(earlier, language="en") == []
+
+
+# --- review items T5 (Sprint 6 triage) --------------------------------------------------------
+def test_asking_drops_rows_stored_after_the_asking_analysis(conn):
+    """Review T5: ``asking`` was tested only through timing. Here ``known_at`` lets every
+    row through, so only the rowid filter can keep a later-stored analysis out."""
+    first, _ = analyse(FIRST, conn, memory_on=False)  # as_of 2025-06-30
+    later, _ = analyse({"start": "2025-01-02", "end": "2025-07-31"}, conn, memory_on=False)
+    both = memory.recall(conn, ticker="ASELS", as_of="2025-10-01", known_at=FAR_FUTURE)
+    assert [e.analysis_id for e in both] == [later.analysis_id, first.analysis_id]
+    asked_by_first = memory.recall(
+        conn, ticker="ASELS", as_of="2025-10-01", known_at=FAR_FUTURE, asking=first.analysis_id
+    )
+    assert asked_by_first == []  # ``later`` was stored after ``first``; ``first`` is itself
+    asked_by_later = memory.recall(
+        conn, ticker="ASELS", as_of="2025-10-01", known_at=FAR_FUTURE, asking=later.analysis_id
+    )
+    assert [e.analysis_id for e in asked_by_later] == [first.analysis_id]
+
+
+def test_memory_changes_no_prompt_of_a_route_with_a_backtest(conn):
+    """Review T5: the prompt pin covered PRICE_SUMMARY only. TECHNICAL_REVERSAL asks the
+    model in states after BUILD_EVIDENCE (where the recall is made), RUN_BACKTEST too."""
+    first, _ = analyse(FIRST, conn, memory_on=False)
+    decide(conn, first)
+
+    def run(memory_on):
+        # no tool call from the model: the harness falls back to its own calls in every
+        # state; two unreadable explanation replies end in the harness's own answer
+        client = ScriptedClient(
+            intent(ticker="ASELS", scenario="TECHNICAL_REVERSAL", **SECOND), *[""] * 12
+        )
+        analysis = machine.run_analysis(
+            question_for(SECOND),
+            client,
+            call_tool=real_tools,
+            today=TODAY,
+            conn=conn,
+            explain_fn=generate_explanation,
+            memory=memory_on,
+        )
+        return analysis, client
+
+    off, client_off = run(False)
+    on, client_on = run(True)
+    assert len(memory.episodes_of(session.load(on.analysis_id, conn))) == 1
+    messages_on = [r["messages"] for r in client_on.requests]
+    assert messages_on == [r["messages"] for r in client_off.requests]
+    asked = [m[0]["content"] for m in messages_on]
+    assert any("RUN_BACKTEST" in text for text in asked)  # a state after BUILD_EVIDENCE
+    assert "Earlier analyses" not in json.dumps(messages_on)

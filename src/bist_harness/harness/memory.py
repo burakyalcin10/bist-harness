@@ -108,6 +108,9 @@ def recall(
         query += " AND a.created_at <= ?"
         args.append(known_at)
     if asking is not None:
+        # rowid is the storing order: ``session.save`` updates a stored analysis in place
+        # (ON CONFLICT DO UPDATE keeps its rowid), no code deletes analyses rows and the
+        # store is never VACUUMed. Two analyses stored in the same second differ only here.
         query += " AND a.rowid < (SELECT rowid FROM analyses WHERE analysis_id = ?)"
         args.append(asking)
     query += " ORDER BY COALESCE(a.as_of, a.period_end) DESC, a.rowid DESC LIMIT ?"

@@ -499,6 +499,14 @@ def summarize_records(
     return result
 
 
+def _today_label(questions: Sequence[dict], today: str) -> str:
+    """The day the summary names: ``today``, unless questions carry their own (``run_one``)."""
+    own = sum(1 for q in questions if q.get("today"))
+    if not own:
+        return today
+    return "per question" if own == len(questions) else f"{today} or the question's own"
+
+
 def run_eval(
     questions: Sequence[dict],
     client,
@@ -524,6 +532,8 @@ def run_eval(
     metrics (slow, so off by default)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC).isoformat(timespec="seconds")
+    # E's episodic memory starts empty: the command line writes to a new timestamped
+    # folder. A caller that reuses ``out_dir`` carries the earlier run's analyses over.
     memory = db.connect(out_dir / "memory.sqlite") if "E" in experiments else None
     records: list[dict] = []
     try:
@@ -559,7 +569,7 @@ def run_eval(
             "endpoint": endpoint,
             "experiments": list(experiments),
             "repeats": repeats,
-            "today": today,
+            "today": _today_label(questions, today),
             "max_attempts": max_attempts,
             "question_set_sha256": question_set_sha256 or question_set.recorded_sha256(),
             "questions": [q["id"] for q in questions],

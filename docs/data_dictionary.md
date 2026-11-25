@@ -371,3 +371,6 @@ Episodic memory is shown to the user (the answer, the review screen, the decisio
 `memory` items `M1..Mn`; it is never in a prompt and never citable. It recalls only analyses
 of the same stock with an as-of date strictly before the new analysis's, stored before it, and
 a human decision only if it was made strictly before the new analysis was created.
+An analysis the risk gate blocks (`ANALYSIS_UNSAFE`) or whose model server fails
+(`MODEL_UNAVAILABLE`) shows no memory section: its answer is the fixed one. If the run got
+as far as `BUILD_EVIDENCE`, the recalled episodes are still stored in that step of its trail.

@@ -409,3 +409,42 @@ def test_e_validates_the_model_text_without_the_harness_memory_section(tmp_path)
     assert stripped != later["answer"]  # and its section was appended to the shown answer
     assert later["answer_by"] == "model"
     assert later["validation"] == []
+
+
+# --- review items T3 and T6 (Sprint 6 triage) ------------------------------------------------
+def _small_run(chosen, tmp_path, **kwargs):
+    question = chosen[0]
+    kwargs.setdefault("today", TODAY)
+    return run_eval.run_eval(
+        [kwargs.pop("question", question)],
+        RuleClient({question["question"]: INTENTS[question["id"]]}),
+        experiments=("D",),
+        call_tool=GoldenTools(),
+        repeats=1,
+        out_dir=tmp_path / "run",
+        replay_options={"verify": lambda snapshot_id: []},
+        **kwargs,
+    )
+
+
+def test_the_summary_does_not_claim_the_cli_today_for_questions_with_their_own(chosen, tmp_path):
+    """Review T3: a ``--questions-file`` question runs on its own ``today``; the summary
+    showed the command line's value as if every question had run on it."""
+    own = {**chosen[0], "today": TODAY}
+    summary = _small_run(chosen, tmp_path, question=own, today="1999-01-01")
+    assert summary["config"]["today"] == "per question"
+    plain = _small_run(chosen, tmp_path / "plain")
+    assert plain["config"]["today"] == TODAY
+
+
+def test_backtest_accuracy_is_off_unless_asked_in_run_eval_itself(chosen, tmp_path, monkeypatch):
+    """Review T6: default-off was checked on ``summarize_records`` only."""
+    asked = []
+    monkeypatch.setattr(
+        run_eval.metrics, "backtest_check", lambda records, call_tool: asked.append(1) or {}
+    )
+    summary = _small_run(chosen, tmp_path)
+    assert asked == []
+    assert "backtest_accuracy" not in summary["metrics"]["D"]
+    on = _small_run(chosen, tmp_path / "on", backtest_accuracy=True)
+    assert asked == [1] and "backtest_accuracy" in on["metrics"]["D"]
