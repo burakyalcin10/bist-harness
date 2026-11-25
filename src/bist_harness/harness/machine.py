@@ -34,6 +34,7 @@ from bist_harness.data import peers
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.harness import memory as episodic
 from bist_harness.harness import session
+from bist_harness.harness.constrain import JSON_DIRECTIVE, parse_constrained, tool_call_schema
 from bist_harness.harness.evidence import MINIMUM, build_evidence, missing_requirements
 from bist_harness.harness.gate import quality_gate
 from bist_harness.harness.intent import (
@@ -46,6 +47,7 @@ from bist_harness.harness.intent import (
 )
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.harness.validator import generate_explanation
+from bist_harness.llm.client import ToolCall
 from bist_harness.tools.events import SINGLE_DIRECTION
 from bist_harness.tools.schemas import (
     REVERSAL_EVENT_TYPES,
@@ -211,6 +213,7 @@ def run_analysis(
     gate_fn: GateFn = quality_gate,
     explain_fn: ExplainFn = default_explanation,
     memory: bool = False,
+    constrained_tools: bool = False,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -223,6 +226,9 @@ def run_analysis(
     stock at BUILD_EVIDENCE: they are kept in that state's trail record and appended to the
     shown answer after it was validated. No prompt and no evidence given to the gate or the
     explanation step changes (``harness.memory``).
+
+    ``constrained_tools=True`` (EC-056) makes every tool turn a JSON content turn under the
+    intent-bound schema of ``harness.constrain``; off, the requests are unchanged.
     """
     today = today or date.today().isoformat()
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
@@ -313,7 +319,16 @@ def run_analysis(
             run.mark(state, "SKIPPED", reason=MODEL_UNAVAILABLE)
         else:
             try:
-                _model_state(run, client, call_tool, state, intent, question, max_attempts)
+                _model_state(
+                    run,
+                    client,
+                    call_tool,
+                    state,
+                    intent,
+                    question,
+                    max_attempts,
+                    constrained=constrained_tools,
+                )
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
                 run.mark(state, "FAILED", **failure)
@@ -536,7 +551,7 @@ def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[t
 TOOL_STATE_PROMPT = "You are the tool-calling step of an educational BIST 100 analysis harness."
 
 
-def _state_prompt(state: str, intent: Intent) -> str:
+def _state_prompt(state: str, intent: Intent, *, constrained: bool = False) -> str:
     lines = [
         TOOL_STATE_PROMPT,
         f"Current state: {state}. Call one or more of these tools: "
@@ -546,6 +561,8 @@ def _state_prompt(state: str, intent: Intent) -> str:
         f"end={intent.end}, as_of={intent.as_of or intent.end}.",
         "Answer with tool calls only, never with text.",
     ]
+    if constrained:
+        lines.append(JSON_DIRECTIVE)
     if state == "RUN_BACKTEST":
         lines.append(f"Strategy variants: {', '.join(STRATEGY_VARIANTS)}.")
     return "\n".join(lines)
@@ -559,11 +576,19 @@ def _model_state(
     intent: Intent,
     question: str,
     max_attempts: int,
+    *,
+    constrained: bool = False,
 ) -> None:
-    """One model turn in a tool state: propose, check and execute; retry, then fall back."""
+    """One model turn in a tool state: propose, check and execute; retry, then fall back.
+
+    ``constrained``: the turn is a JSON content turn under ``tool_call_schema`` with no
+    tool list (Ollama gives no native call when a schema is set). A reply that does not
+    fit the schema counts as a malformed call; a parsed call is checked like a native one.
+    """
     tools = to_ollama_tools(ALLOWED_TOOLS[state])
+    schema = tool_call_schema(state, intent, tools) if constrained else None
     messages = [
-        {"role": "system", "content": _state_prompt(state, intent)},
+        {"role": "system", "content": _state_prompt(state, intent, constrained=constrained)},
         {"role": "user", "content": question},
     ]
     allowed = ", ".join(ALLOWED_TOOLS[state])
@@ -571,11 +596,23 @@ def _model_state(
     executed = False
     while attempts < max_attempts and not executed:
         attempts += 1
-        result = client.chat(
-            messages, tools=tools, temperature=session.TEMPERATURE, seed=session.SEED
-        )
+        if schema is None:
+            result = client.chat(
+                messages, tools=tools, temperature=session.TEMPERATURE, seed=session.SEED
+            )
+            proposals, malformed = result.tool_calls, result.malformed_tool_call
+        else:
+            result = client.chat(
+                messages,
+                response_format=schema,
+                temperature=session.TEMPERATURE,
+                seed=session.SEED,
+            )
+            parsed = parse_constrained(result.content, schema)
+            proposals = () if parsed is None else (ToolCall(*parsed),)
+            malformed = parsed is None
         errors: list[str] = []
-        if result.malformed_tool_call:
+        if malformed:
             # A call attempt that could not be parsed counts as a wrong tool call.
             message = f"The tool call could not be parsed; call one of: {allowed}."
             run.record(
@@ -588,10 +625,10 @@ def _model_state(
             )
             rejected += 1
             errors.append(message)
-        elif not result.tool_calls:
+        elif not proposals:
             text_replies += 1
             errors.append(f"A text answer is not accepted in {state}; call one of: {allowed}.")
-        for proposal in result.tool_calls:
+        for proposal in proposals:
             arguments = dict(proposal.arguments)
             problem = check_call(
                 state,

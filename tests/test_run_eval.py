@@ -84,6 +84,16 @@ class RuleClient:
             fields.update(self.by_question[messages[1]["content"]])
             self.scenario = fields["scenario"]
             return reply(json.dumps(fields))
+        if "tool" in properties and "Current state:" in system:  # a constrained tool state
+            found = _STATE.search(system)
+            state, ticker, sector, start, end, as_of = found.groups()
+            intent = Intent(
+                self.scenario, _none(ticker), _none(sector), start, end, _none(as_of), "en"
+            )
+            calls = machine.canonical_calls(state, intent)
+            if not calls:
+                return reply("none")
+            return reply(json.dumps({"tool": calls[0][0], "arguments": calls[0][1]}))
         if tools and "Current state:" in system:  # a machine tool state
             found = _STATE.search(system)
             state, ticker, sector, start, end, as_of = found.groups()
@@ -448,3 +458,75 @@ def test_backtest_accuracy_is_off_unless_asked_in_run_eval_itself(chosen, tmp_pa
     assert "backtest_accuracy" not in summary["metrics"]["D"]
     on = _small_run(chosen, tmp_path / "on", backtest_accuracy=True)
     assert asked == [1] and "backtest_accuracy" in on["metrics"]["D"]
+
+
+# --- EC-056: the constrained tool turn behind --constrained-tools ----------------------------
+def _records(out_dir):
+    lines = (out_dir / "records.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def test_constrained_tools_reach_the_machine_and_the_records(chosen, tmp_path):
+    question = chosen[0]
+    client = RuleClient({question["question"]: INTENTS[question["id"]]})
+    summary = run_eval.run_eval(
+        [question],
+        client,
+        experiments=("C", "D"),
+        call_tool=GoldenTools(),
+        today=TODAY,
+        repeats=1,
+        out_dir=tmp_path / "on",
+        replay_options={"verify": lambda snapshot_id: []},
+        constrained_tools=True,
+    )
+    records = _records(tmp_path / "on")
+    assert [r["experiment"] for r in records] == ["C", "D"]
+    assert all(r["params"] == {"constrained_tools": True} for r in records)
+    assert summary["config"]["constrained_tools"] is True
+    turns = [r for r in client.requests if "Current state:" in r["messages"][0]["content"]]
+    assert turns
+    for turn in turns:
+        assert turn["tools"] is None
+        assert "tool" in turn["response_format"]["properties"]
+    for record in records:  # the parsed JSON calls ran as the model's calls
+        model = [c for c in record["tool_calls"] if c["source"] == "model"]
+        assert model and all(c["allowed"] for c in model)
+
+
+def test_constrained_tools_are_off_by_default_and_leave_the_records_unchanged(chosen, tmp_path):
+    question = chosen[0]
+    client = RuleClient({question["question"]: INTENTS[question["id"]]})
+    summary = _small_run(chosen, tmp_path)
+    records = _records(tmp_path / "run")
+    assert all("params" not in r for r in records)
+    assert "constrained_tools" not in summary["config"]
+    record = run_eval.run_one(
+        "D",
+        question,
+        0,
+        client,
+        call_tool=GoldenTools(),
+        today=TODAY,
+        constrained_tools=False,
+    )
+    assert "params" not in record
+    turns = [r for r in client.requests if "Current state:" in r["messages"][0]["content"]]
+    assert turns and all(t["tools"] and "response_format" not in t for t in turns)
+
+
+def test_the_command_line_has_an_opt_in_constrained_tools_flag(monkeypatch, tmp_path):
+    parser = run_eval.build_parser()
+    assert parser.parse_args([]).constrained_tools is False
+    assert parser.parse_args(["--constrained-tools"]).constrained_tools is True
+    seen = {}
+
+    def fake_run_eval(questions, client, **kwargs):
+        seen.update(kwargs)
+        return {"metrics": {}}
+
+    monkeypatch.setattr(run_eval, "run_eval", fake_run_eval)
+    run_eval.main(["--limit", "1", "--out", str(tmp_path), "--constrained-tools"])
+    assert seen["constrained_tools"] is True
+    run_eval.main(["--limit", "1", "--out", str(tmp_path)])
+    assert seen["constrained_tools"] is False

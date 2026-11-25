@@ -16,6 +16,7 @@ from bist_harness.harness import machine, session
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.llm.client import ChatResult, ToolCall
 from bist_harness.storage import db
+from bist_harness.tools.schemas import to_ollama_tools
 
 TODAY = "2026-11-17"
 MALFORMED = object()  # a reply that tries to call a tool but cannot be parsed
@@ -1226,3 +1227,143 @@ def test_a_turkish_question_labelled_english_is_answered_in_turkish():
     assert analysis.answer == machine.REFUSAL_ANSWERS["tr"]
     assert analysis.intent["language"] == "tr"
     assert analysis.intent["grounded"]["language"] == ["en", "tr"]
+
+
+# --- EC-056: the intent-bound constrained tool turn (flag, default off) --------------------
+MARKET_PROMPT = (
+    "You are the tool-calling step of an educational BIST 100 analysis harness.\n"
+    "Current state: LOAD_MARKET_DATA. Call one or more of these tools: "
+    "get_stock_history, get_index_history.\n"
+    "Use exactly these values from the question's intent: ticker=THYAO, sector=None, "
+    "start=2025-01-02, end=2025-06-30, as_of=2025-06-30.\n"
+    "Answer with tool calls only, never with text."
+)
+
+
+def test_flag_off_keeps_the_request_unchanged():
+    question = "How did THYAO do from 2025-01-02 to 2025-06-30?"
+    script = (intent(), "no call", *price_summary_script()[1:])
+    default = ScriptedClient(*script)
+    machine.run_analysis(question, default, call_tool=FakeTools(), today=TODAY)
+    off = ScriptedClient(*script)
+    machine.run_analysis(question, off, call_tool=FakeTools(), today=TODAY, constrained_tools=False)
+    assert off.requests == default.requests
+    turns = off.tool_turns()
+    assert len(turns) == 3  # a text reply, the retry, then the technicals turn
+    first, retry = turns[0], turns[1]
+    assert set(first) == {"messages", "tools", "temperature", "seed"}
+    assert first["tools"] == to_ollama_tools(ALLOWED_TOOLS["LOAD_MARKET_DATA"])
+    assert (first["temperature"], first["seed"]) == (0.0, 42)
+    assert first["messages"] == [
+        {"role": "system", "content": MARKET_PROMPT},
+        {"role": "user", "content": question},
+    ]
+    assert retry["messages"][:2] == first["messages"]
+    assert retry["messages"][2:] == [
+        {"role": "assistant", "content": "no call"},
+        {
+            "role": "user",
+            "content": "Rejected: A text answer is not accepted in LOAD_MARKET_DATA; "
+            "call one of: get_stock_history, get_index_history.",
+        },
+    ]
+    assert all("response_format" not in r for r in turns)
+
+
+FR_PERIOD = {"start": "2025-05-02", "end": "2025-11-10"}
+
+
+class StateClient(ScriptedClient):
+    """Answers the intent turn with ``intent_json`` and each tool turn from the script of
+    its state; a state without (more) replies gets ``"not json"``."""
+
+    def __init__(self, intent_json, **by_state):
+        super().__init__()
+        self.intent_json = intent_json
+        self.by_state = {state: list(replies) for state, replies in by_state.items()}
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.requests.append({"messages": [dict(m) for m in messages], "tools": tools, **kwargs})
+        system = messages[0]["content"]
+        if not system.startswith(machine.TOOL_STATE_PROMPT):
+            return reply(self.intent_json)
+        state = system.splitlines()[1].split()[2].rstrip(".")
+        replies = self.by_state.get(state) or []
+        return reply(replies.pop(0) if replies else "not json")
+
+    def constrained_turns(self) -> list[dict]:
+        return [
+            r
+            for r in self.requests
+            if r["messages"][0]["content"].startswith(machine.TOOL_STATE_PROMPT)
+        ]
+
+
+def test_unparseable_constrained_reply_falls_back_to_top_up():
+    metrics_call = {
+        "tool": "get_fundamental_metrics",
+        "arguments": {"ticker": "TUPRS", "as_of": FR_PERIOD["end"]},
+    }
+    other_stock = {
+        "tool": "find_support_resistance",
+        "arguments": {"ticker": "ASELS", **FR_PERIOD},
+    }
+    client = StateClient(
+        intent(scenario="FUNDAMENTAL_REACTION", ticker="TUPRS", **FR_PERIOD),
+        LOAD_FUNDAMENTALS=["{}", json.dumps(metrics_call)],
+        # schema-shaped but another stock: the schema pins the ticker, so it is unparseable
+        CALCULATE_TECHNICALS=[json.dumps(other_stock), ""],
+    )
+    tools = FakeTools()
+    analysis = machine.run_analysis(
+        "How did TUPRS's price react to its quarterly results from 2025-05-02 to 2025-11-10?",
+        client,
+        call_tool=tools,
+        today=TODAY,
+        constrained_tools=True,
+    )
+    assert analysis.outcome not in (machine.MODEL_UNAVAILABLE, machine.ANALYSIS_UNSAFE)
+    # every tool turn is a JSON content turn: the intent-bound schema, no tool list
+    turns = client.constrained_turns()
+    assert turns
+    for turn in turns:
+        assert turn["tools"] is None
+        state = turn["messages"][0]["content"].splitlines()[1].split()[2].rstrip(".")
+        schema = turn["response_format"]
+        assert schema["properties"]["tool"]["enum"] == list(ALLOWED_TOOLS[state])
+        assert '{"tool"' in turn["messages"][0]["content"]  # the one-line JSON directive
+        assert (turn["temperature"], turn["seed"]) == (0.0, 42)
+    # an unparseable reply is a wrong call, asked again; the valid one runs and is topped up
+    funds = [c for c in analysis.tool_calls if c.state == "LOAD_FUNDAMENTALS"]
+    assert [(c.tool, c.source, c.allowed) for c in funds] == [
+        (machine.MALFORMED_TOOL, "model", False),
+        ("get_fundamental_metrics", "model", True),
+        ("calculate_fundamental_change", "harness", True),
+    ]
+    assert funds[0].output["error"]["code"] == "MALFORMED_CALL"
+    assert funds[1].arguments == metrics_call["arguments"]
+    detail = record_of(analysis, "LOAD_FUNDAMENTALS").detail
+    assert detail == {
+        "attempts": 2,
+        "rejected": 1,
+        "text_replies": 0,
+        "fallback": False,
+        "topped_up": ["calculate_fundamental_change"],
+    }
+    # a state that never gets a parseable reply ends in the harness's canonical calls
+    market = [c for c in analysis.tool_calls if c.state == "LOAD_MARKET_DATA"]
+    assert [(c.tool, c.source, c.allowed) for c in market] == [
+        (machine.MALFORMED_TOOL, "model", False),
+        (machine.MALFORMED_TOOL, "model", False),
+        ("get_stock_history", "harness", True),
+        ("get_index_history", "harness", True),
+    ]
+    assert record_of(analysis, "LOAD_MARKET_DATA").detail["fallback"] is True
+    technicals = [c for c in analysis.tool_calls if c.state == "CALCULATE_TECHNICALS"]
+    assert [(c.tool, c.source, c.allowed) for c in technicals] == [
+        (machine.MALFORMED_TOOL, "model", False),
+        (machine.MALFORMED_TOOL, "model", False),
+        ("calculate_indicators", "harness", True),
+        ("find_support_resistance", "harness", True),
+    ]
+    assert all(c.arguments.get("ticker") != "ASELS" for c in analysis.tool_calls)
