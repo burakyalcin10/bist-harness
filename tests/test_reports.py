@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -437,6 +438,45 @@ def test_scenario2_marks_patterns_lost_out_of_sample(scenario2_built):
     assert "| BBA | POST_LARGE_DOWN_REVERSION |" in kept_part
 
 
+def test_scenario2_discovery_tables_ignore_bars_after_discovery(scenario2_built):
+    from bist_harness.reports import scenario2
+
+    inputs, _ = scenario2_built
+    report = scenario2.build(
+        inputs,
+        preregistered=scenarios.calendar_study(
+            inputs.histories, discovery=("2020-01-01", "2024-12-31")
+        ),
+        test_numbers={"source": None},
+    )
+    histories = {t: _with_extreme_bars_after_discovery(h) for t, h in inputs.histories.items()}
+    closes = {
+        m: _with_extreme_bars_after_discovery(s.to_frame("Close"))["Close"]
+        for m, s in inputs.closes.items()
+    }
+    benchmark = _with_extreme_bars_after_discovery(inputs.benchmark.to_frame("Close"))["Close"]
+    changed = scenario2.Inputs(histories, closes, inputs.groups, benchmark)
+    again = scenario2.build(
+        changed,
+        preregistered=scenarios.calendar_study(histories, discovery=("2020-01-01", "2024-12-31")),
+        test_numbers={"source": None},
+    )
+    before, after = _discovery_sections(report.render()), _discovery_sections(again.render())
+    assert len(before) >= 5 and before == after
+
+
+def test_scenario2_sector_index_needs_the_day_before():
+    from bist_harness.reports._calendar import sector_frame
+
+    days = pd.bdate_range("2021-01-04", periods=5)
+    a = pd.Series([100.0, 110.0, 121.0, 133.1, 146.41], index=days)  # +10% a day
+    b = pd.Series([100.0, None, 100.0, 100.0, 100.0], index=days).dropna()  # gap on day 2
+    index = sector_frame({"A": a, "B": b}, PeerGroup("G", ("A",), ("B",)))["Close"]
+    returns = (index / index.shift(1) - 1).dropna().round(4).tolist()
+    # day 3: B has no close on day 2, so only the +10% of A counts (no 2-day return of B)
+    assert returns == [0.1, 0.05, 0.05]
+
+
 def test_scenario2_layout_and_labels(scenario2_built):
     _, report = scenario2_built
     text = report.render()
@@ -553,6 +593,63 @@ def test_scenario3_sign_test_uses_the_unconditional_share():
     assert bullish["p_value"] == pytest.approx(1.0) and bearish["p_value"] == pytest.approx(1.0)
 
 
+def test_scenario3_trend_regime_is_unknown_during_the_warm_up():
+    from bist_harness.reports import scenario3
+    from bist_harness.reports._reversals import trend_regime
+
+    close = ohlcv(400, seed=5)["Close"]
+    labels = trend_regime(close)
+    assert (labels.iloc[:199] == "unknown").all()
+    assert labels.iloc[199:].isin(["XU100 above 200-day", "XU100 below 200-day"]).all()
+    table, _ = scenario3.event_table(_scenario3_inputs(), start="2020-01-01", end="2024-12-31")
+    early = pd.to_datetime(table["date"]) < pd.Timestamp("2020-10-01")
+    assert early.any() and (table.loc[early, "trend_regime"] == "unknown").all()
+
+
+def test_scenario3_has_no_kama_price_cross_family(scenario3_built):
+    from bist_harness.reports import scenario3
+
+    frame = scenario3.add_all_indicators(ohlcv(300, seed=3))
+    assert not any(k.startswith("KAMA_PRICE_CROSS") for k in scenario3.family_masks(frame))
+    _, report = scenario3_built
+    assert "KAMA_PRICE_CROSS" not in report.render()
+
+
+def _with_extreme_bars_after_discovery(frame):
+    """The same data with wild prices after 2024-12-31."""
+    out = frame.copy()
+    later = out.index > pd.Timestamp("2024-12-31")
+    factor = np.where(np.arange(later.sum()) % 2 == 0, 3.0, 0.2)
+    for column in ("Open", "High", "Low", "Close"):
+        if column in out:
+            out.loc[later, column] = out.loc[later, column].to_numpy() * factor
+    return out
+
+
+def _discovery_sections(text: str) -> list[str]:
+    parts = re.split(r"(?m)^## \d+\. ", text)
+    return [p for p in parts if p.split("\n", 1)[0].rstrip().endswith("(discovery)")]
+
+
+def test_scenario3_discovery_tables_ignore_bars_after_discovery(scenario3_built):
+    from bist_harness.reports import scenario3
+
+    inputs, report = scenario3_built
+    changed = scenario3.Inputs(
+        histories={t: _with_extreme_bars_after_discovery(h) for t, h in inputs.histories.items()},
+        benchmark=_with_extreme_bars_after_discovery(inputs.benchmark.to_frame("Close"))["Close"],
+    )
+    again = scenario3.build(
+        changed,
+        preregistered=scenarios.event_study(
+            changed.histories, changed.benchmark, start="2020-01-01", end="2024-12-31"
+        ),
+        test_numbers={"source": None},
+    )
+    before, after = _discovery_sections(report.render()), _discovery_sections(again.render())
+    assert len(before) >= 10 and before == after
+
+
 def test_scenario3_layout_and_labels(scenario3_built):
     _, report = scenario3_built
     text = report.render()
@@ -601,7 +698,8 @@ def _fundamentals():
     from bist_harness.data.fundamentals import Period
 
     periods = [Period(y, q) for y in (2023, 2024, 2025, 2026) for q in (1, 2, 3, 4)]
-    periods = [p for p in periods if Period(2023, 4) <= p <= Period(2026, 2)]
+    periods = [p for p in periods if Period(2023, 1) <= p <= Period(2026, 2)]
+    periods = [Period(2022, 4), *periods]
     statements, calendar = [], []
     for ticker, flows, balances, growth in (
         ("THYAO", _INDUSTRIAL_FLOWS, _INDUSTRIAL_BALANCES, 0.06),
@@ -636,6 +734,9 @@ def _scenario4_inputs():
 
     statements, calendar = _fundamentals()
     histories = {"THYAO": ohlcv(DAYS, seed=7), "AKBNK": ohlcv(DAYS, seed=8)}
+    closes = {t: h["Close"] for t, h in histories.items()}
+    closes["PGSUS"] = ohlcv(DAYS, seed=17)["Close"]
+    closes["GARAN"] = ohlcv(DAYS, seed=18)["Close"]
     groups = {
         "THYAO": PeerGroup("Airlines / Transport", ("THYAO",), ("PGSUS",)),
         "AKBNK": PeerGroup("Banking", ("AKBNK",), ("GARAN",)),
@@ -644,6 +745,7 @@ def _scenario4_inputs():
         statements=statements,
         calendar=calendar,
         histories=histories,
+        closes=closes,
         benchmark=ohlcv(DAYS, seed=99)["Close"],
         cpi=None,
         raw_prices={},
@@ -691,14 +793,18 @@ def scenario4_built():
 
 
 def test_scenario4_states_sample_size_first(scenario4_built):
-    _, events, report = scenario4_built
+    inputs, _, report = scenario4_built
+    known = inputs.calendar["known_from"]
+    expected = int(((known >= "2023-01-01") & (known <= "2024-12-31")).sum())
+    assert expected > 0
     text = report.render()
     first = re.search(r"^## 1\. (.*)$", text, flags=re.MULTILINE)
     assert first and "Sample" in first[1]
     body = text[first.end() :]
     body = body[: body.index("\n## ")]
     first_value = next(line for line in body.splitlines() if line.startswith("- "))
-    assert first_value.startswith("- Disclosures") and f"**{len(events)}**" in first_value
+    assert first_value.startswith("- Disclosures in discovery")
+    assert f"**{expected}**" in first_value
     assert "sample limit" in body.lower()
     assert validator.advice_language(text) == []
 
@@ -713,8 +819,8 @@ def test_scenario4_bank_ratios_differ_from_industrials(scenario4_built):
     for key in ("roa_pct", "equity_to_assets_pct"):
         assert key in bank
     assert "net interest income" in " ".join(bank.values()).lower()
-    inputs, events, report = scenario4_built
-    table = scenario4.event_fundamentals(inputs, events)
+    inputs, _, report = scenario4_built
+    table = scenario4.breakdown_table(inputs)
     banks = table[table["financial_group"] == "bank"]
     assert len(banks) and banks["ebitda_margin_pct"].isna().all()
     assert banks["equity_to_assets_pct"].notna().all()
@@ -739,6 +845,28 @@ def test_scenario4_extra_breakdowns_are_labelled_descriptive(scenario4_built):
     assert "not causation" in text.lower()
     numbers = _section_numbers(text)
     assert numbers == list(range(1, len(numbers) + 1))
+
+
+def test_scenario4_breakdowns_use_discovery_reports_only(scenario4_built):
+    from bist_harness.reports import scenario4
+
+    inputs, recorded, report = scenario4_built
+    events = scenario4.discovery_events(inputs)
+    assert events and all("2023-01-01" <= e["event_day"] < "2025-01-01" for e in events)
+    table = scenario4.breakdown_table(inputs)
+    assert len(table) == len(events)
+    assert (pd.to_datetime(table["event_day"]) < pd.Timestamp("2025-01-01")).all()
+    # no horizon reaches past the end of discovery
+    days = pd.bdate_range("2020-01-02", periods=DAYS)
+    for event in events:
+        base = days.get_loc(pd.Timestamp(event["base_day"]))
+        if event["return_20d_pct"] is not None:
+            assert days[base + 21] <= pd.Timestamp("2024-12-31")
+    # the recorded test-period events feed no breakdown: they are only quoted
+    assert not {e["event_day"] for e in recorded} & set(table["event_day"])
+    text = report.render()
+    windows = text[text.index("Window since 2020") :].split("Interpretation and limits")[0]
+    assert "vs XU100" not in windows
 
 
 def test_test_period_numbers_can_read_another_key(tmp_path):

@@ -122,12 +122,24 @@ def _technical_state(frames: dict, ticker: str, day: str) -> str | None:
     return None if known.empty else known["supertrend_state"].iloc[-1]
 
 
-def event_fundamentals(inputs: Inputs, events: Sequence[Mapping]) -> pd.DataFrame:
-    """One row per recorded event: its reaction (quoted from the run), the fundamentals
-    public on its event day, the valuation before and after it and the technical state."""
+def _trend(value) -> str:
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return "No trend"
+    return str(value)
+
+
+def event_fundamentals(
+    inputs: Inputs, events: Sequence[Mapping], *, end: str | None = None
+) -> pd.DataFrame:
+    """One row per event of ``reaction_study``: its reaction, the fundamentals public on its
+    event day, the valuation before and after it and the technical state. Prices after
+    ``end`` are not read (the indicators look back only, so this changes no value)."""
     books: dict[str, Book] = {}
+    last = pd.Timestamp(end) if end is not None else None
     frames = {
-        ticker: state_frame(add_all_indicators(history))
+        ticker: state_frame(
+            add_all_indicators(history if last is None else history[history.index <= last])
+        )
         for ticker, history in inputs.histories.items()
         if ticker in {e["ticker"] for e in events}
     }
@@ -143,7 +155,7 @@ def event_fundamentals(inputs: Inputs, events: Sequence[Mapping]) -> pd.DataFram
             "period": event.get("period"),
             "financial_group": book.group,
             "sector": inputs.groups[ticker].name if ticker in inputs.groups else "",
-            "fundamental_trend": event.get("fundamental_trend") or "No trend",
+            "fundamental_trend": _trend(event.get("fundamental_trend")),
             "technical_state": _technical_state(frames, ticker, event.get("base_day") or day)
             or "unknown",
         }

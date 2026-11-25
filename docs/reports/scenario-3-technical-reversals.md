@@ -36,7 +36,6 @@
 - KAMA_TURN: The one-day slope of KAMA (10, 2, 30) turns from zero or negative to positive (bullish) or from zero or positive to negative (bearish).
 - ICHIMOKU_BREAKOUT: The close moves from inside or below the Ichimoku cloud to above it (bullish) or from inside or above it to below it (bearish). A rejection is a close back at or inside the cloud within the forward window.
 - SUPPORT_RESISTANCE_TOUCH: First day on which the low comes within 1.5% of a known pivot low of the last 250 trading days while yesterday's and today's close stay above it (bullish); mirrored with the high and a pivot high for bearish. A pivot is known 5 trading days after it happened.
-- KAMA_PRICE_CROSS (added, not pre-registered): The close crosses KAMA (10, 2, 30): from at or below it to above it (bullish), or from at or above it to below it (bearish). Added in this report.
 - RSI_TROUGH_VOLUME (RSI trough + volume, the instructor's combined event): An RSI local trough on a day whose volume is above its 20-day mean.
 - TREND_REVERSAL (Trend reversal event, the instructor's combined event): A bullish Supertrend flip, Ichimoku breakout or KAMA turn (any of the three).
 - STRONG_REVERSAL (Strong combined reversal, the instructor's combined event): A lower-band Bollinger reversal, an RSI local trough, volume above its 20-day mean and a trend reversal event, all on the same day.
@@ -65,8 +64,6 @@ Pooled across the stocks. Events: days on which the event occurred; evaluated: t
 | ICHIMOKU_BREAKOUT:BEARISH | 709 | 705 | 311 | 394 | 44.11 | 1.16 | 0.60 | 3.92 | -1.16 | -1.26 |  |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | 2,907 | 2,888 | 1,596 | 1,292 | 55.26 | 0.87 | 0.67 | 5.11 | 0.87 | 0.77 |  |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | 3,957 | 3,941 | 1,671 | 2,270 | 42.40 | 1.26 | 0.96 | 3.71 | -1.26 | -1.36 |  |
-| KAMA_PRICE_CROSS:BULLISH | 2,442 | 2,424 | 1,309 | 1,115 | 54.00 | 1.08 | 0.56 | 5.75 | 1.08 | 0.98 |  |
-| KAMA_PRICE_CROSS:BEARISH | 2,440 | 2,429 | 1,146 | 1,283 | 47.18 | 0.52 | 0.29 | 4.57 | -0.52 | -0.62 |  |
 | RSI_TROUGH_VOLUME:BULLISH | 725 | 725 | 418 | 307 | 57.66 | 1.57 | 1.06 | 6.01 | 1.57 | 1.47 |  |
 | TREND_REVERSAL:BULLISH | 3,424 | 3,400 | 1,861 | 1,539 | 54.74 | 1.18 | 0.63 | 5.74 | 1.18 | 1.08 |  |
 | STRONG_REVERSAL:BULLISH | 23 | 23 | 12 | 11 | 52.17 | 0.06 | 0.58 | 6.27 | 0.06 | -0.04 | Small sample size (n < 30) |
@@ -93,8 +90,6 @@ Mean and median raw forward return at each horizon, and the spread of the 5-day 
 | ICHIMOKU_BREAKOUT:BEARISH | 0.18 | 0.93 | 1.16 | 2.25 | 0.00 | 0.31 | 0.60 | 1.41 | -6.20 | -2.90 | 4.34 | 8.64 |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | 0.11 | 0.43 | 0.87 | 2.08 | 0.00 | 0.38 | 0.67 | 1.69 | -6.24 | -2.76 | 4.39 | 8.27 |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | 0.28 | 0.80 | 1.26 | 2.66 | 0.10 | 0.47 | 0.96 | 2.08 | -5.87 | -2.62 | 4.69 | 8.93 |
-| KAMA_PRICE_CROSS:BULLISH | 0.23 | 0.62 | 1.08 | 2.02 | 0.00 | 0.31 | 0.56 | 1.36 | -6.13 | -2.89 | 4.55 | 8.99 |
-| KAMA_PRICE_CROSS:BEARISH | 0.00 | 0.40 | 0.52 | 1.62 | 0.08 | 0.29 | 0.29 | 1.22 | -7.02 | -3.39 | 4.12 | 8.38 |
 | RSI_TROUGH_VOLUME:BULLISH | 0.10 | 0.70 | 1.57 | 3.06 | 0.00 | 0.61 | 1.06 | 2.38 | -6.14 | -2.39 | 5.29 | 9.50 |
 | TREND_REVERSAL:BULLISH | 0.24 | 0.64 | 1.18 | 2.24 | 0.00 | 0.30 | 0.63 | 1.54 | -6.01 | -2.82 | 4.64 | 9.18 |
 | STRONG_REVERSAL:BULLISH | -0.89 | -0.17 | 0.06 | 1.83 | -0.60 | -0.69 | 0.58 | 1.36 | -9.26 | -3.42 | 5.96 | 8.35 |
@@ -127,16 +122,14 @@ Success here is continuation: the 5-day return goes the way of the new Supertren
 | Flip to bullish | SUPERTREND_FLIP:BULLISH | 500 | 290 | 210 | 58.00 | 1.58 | 1.07 | 6.18 |  |
 | Flip to bearish | SUPERTREND_FLIP:BEARISH | 516 | 222 | 294 | 43.02 | 1.07 | 1.12 | 5.19 |  |
 
-## 8. KAMA turns and price crosses (discovery)
+## 8. KAMA turns (discovery)
 
-A KAMA turn is a change of sign of the one-day KAMA slope; a price cross (added, not pre-registered) is the close crossing KAMA itself.
+A KAMA turn is a change of sign of the one-day KAMA slope. A price cross (the close crossing KAMA) is not a separate event: KAMA moves a share of the gap between the close and its previous value, so the slope has the sign of the close minus the previous KAMA, and a cross and a turn fall on almost the same days.
 
 | Event | Family | Evaluated | Success | Failure | Success rate % | Mean 5d % | Median 5d % | Mean strength % | Sample warning |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Slope turns up | KAMA_TURN:BULLISH | 2,408 | 1,299 | 1,109 | 53.95 | 1.07 | 0.56 | 5.76 |  |
 | Slope turns down | KAMA_TURN:BEARISH | 2,417 | 1,144 | 1,273 | 47.33 | 0.51 | 0.27 | 4.59 |  |
-| Close crosses above KAMA | KAMA_PRICE_CROSS:BULLISH | 2,424 | 1,309 | 1,115 | 54.00 | 1.08 | 0.56 | 5.75 |  |
-| Close crosses below KAMA | KAMA_PRICE_CROSS:BEARISH | 2,429 | 1,146 | 1,283 | 47.18 | 0.52 | 0.29 | 4.57 |  |
 
 ## 9. Ichimoku breakouts and rejections (discovery)
 
@@ -152,29 +145,29 @@ A rejection is a breakout followed, within five days, by a close back at or insi
 
 ## 10. Regimes: XU100 trend and volatility (discovery)
 
-Bounce rate (5-day success) by the regime on the event day: XU100 above or below its 200-day average, and XU100's 20-day volatility above (high) or below (low) its trailing 250-day median. Untested: no cell carries a p-value; regime stability means the bounce rate stays on the same side of the yardstick in both regimes.
+Bounce rate (5-day success) by the regime on the event day: XU100 above or below its 200-day average, and XU100's 20-day volatility above (high) or below (low) its trailing 250-day median. Untested: no cell carries a p-value; regime stability means the bounce rate stays on the same side of the yardstick in both regimes. Events on days whose regime is not yet known (fewer than 200 XU100 closes, or fewer than 270 for the volatility regime; the price history starts in January 2020) are left out of the tables and counted below.
 
 | Family | n, XU100 above 200-day | Bounce %, XU100 above 200-day | n, XU100 below 200-day | Bounce %, XU100 below 200-day |
 | --- | --- | --- | --- | --- |
-| BOLLINGER_LOWER_TOUCH:BULLISH | 486 | 55.35 | 223 | 49.78 |
-| BOLLINGER_MIDDLE_TEST:BULLISH | 1,470 | 52.65 | 367 | 64.85 |
-| BOLLINGER_MIDDLE_TEST:BEARISH | 1,214 | 44.56 | 459 | 45.32 |
-| BOLLINGER_UPPER_TOUCH:BEARISH | 1,207 | 42.83 | 278 | 39.57 |
-| RSI_LOCAL_TROUGH:BULLISH | 1,134 | 54.50 | 613 | 53.34 |
-| RSI_LOCAL_PEAK:BEARISH | 3,284 | 42.75 | 685 | 36.93 |
-| SUPERTREND_FLIP:BULLISH | 381 | 58.79 | 119 | 55.46 |
-| SUPERTREND_FLIP:BEARISH | 398 | 41.71 | 118 | 47.46 |
-| KAMA_TURN:BULLISH | 1,814 | 54.91 | 594 | 51.01 |
-| KAMA_TURN:BEARISH | 1,835 | 49.37 | 582 | 40.89 |
-| ICHIMOKU_BREAKOUT:BULLISH | 704 | 54.83 | 151 | 59.60 |
-| ICHIMOKU_BREAKOUT:BEARISH | 540 | 45.93 | 165 | 38.18 |
-| SUPPORT_RESISTANCE_TOUCH:BULLISH | 2,131 | 54.25 | 757 | 58.12 |
-| SUPPORT_RESISTANCE_TOUCH:BEARISH | 3,050 | 42.52 | 891 | 41.98 |
-| KAMA_PRICE_CROSS:BULLISH | 1,814 | 54.91 | 610 | 51.31 |
-| KAMA_PRICE_CROSS:BEARISH | 1,835 | 49.37 | 594 | 40.40 |
-| RSI_TROUGH_VOLUME:BULLISH | 450 | 57.78 | 275 | 57.45 |
-| TREND_REVERSAL:BULLISH | 2,606 | 55.26 | 794 | 53.02 |
-| STRONG_REVERSAL:BULLISH | 20 | 55.00 | 3 | 33.33 |
+| BOLLINGER_LOWER_TOUCH:BULLISH | 486 | 55.35 | 84 | 55.95 |
+| BOLLINGER_MIDDLE_TEST:BULLISH | 1,470 | 52.65 | 110 | 64.55 |
+| BOLLINGER_MIDDLE_TEST:BEARISH | 1,214 | 44.56 | 201 | 40.30 |
+| BOLLINGER_UPPER_TOUCH:BEARISH | 1,207 | 42.83 | 88 | 30.68 |
+| RSI_LOCAL_TROUGH:BULLISH | 1,134 | 54.50 | 286 | 54.90 |
+| RSI_LOCAL_PEAK:BEARISH | 3,284 | 42.75 | 178 | 32.02 |
+| SUPERTREND_FLIP:BULLISH | 381 | 58.79 | 48 | 68.75 |
+| SUPERTREND_FLIP:BEARISH | 398 | 41.71 | 48 | 39.58 |
+| KAMA_TURN:BULLISH | 1,814 | 54.91 | 201 | 61.69 |
+| KAMA_TURN:BEARISH | 1,835 | 49.37 | 197 | 40.10 |
+| ICHIMOKU_BREAKOUT:BULLISH | 704 | 54.83 | 66 | 63.64 |
+| ICHIMOKU_BREAKOUT:BEARISH | 540 | 45.93 | 92 | 40.22 |
+| SUPPORT_RESISTANCE_TOUCH:BULLISH | 2,131 | 54.25 | 382 | 62.83 |
+| SUPPORT_RESISTANCE_TOUCH:BEARISH | 3,050 | 42.52 | 334 | 39.22 |
+| RSI_TROUGH_VOLUME:BULLISH | 450 | 57.78 | 120 | 60.00 |
+| TREND_REVERSAL:BULLISH | 2,606 | 55.26 | 282 | 63.12 |
+| STRONG_REVERSAL:BULLISH | 20 | 55.00 | 0 | n/a |
+
+- Events with an unknown trend regime: **4,381** — of 29,932 events; left out of the table above
 
 | Family | n, high | Bounce %, high | n, low | Bounce %, low |
 | --- | --- | --- | --- | --- |
@@ -192,11 +185,11 @@ Bounce rate (5-day success) by the regime on the event day: XU100 above or below
 | ICHIMOKU_BREAKOUT:BEARISH | 336 | 44.35 | 265 | 47.55 |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | 1,250 | 55.76 | 1,126 | 54.44 |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | 1,648 | 42.11 | 1,505 | 43.26 |
-| KAMA_PRICE_CROSS:BULLISH | 1,090 | 54.22 | 805 | 56.15 |
-| KAMA_PRICE_CROSS:BEARISH | 988 | 50.40 | 901 | 48.17 |
 | RSI_TROUGH_VOLUME:BULLISH | 341 | 60.70 | 216 | 51.85 |
 | TREND_REVERSAL:BULLISH | 1,559 | 55.87 | 1,164 | 55.67 |
 | STRONG_REVERSAL:BULLISH | 11 | 54.55 | 7 | 42.86 |
+
+- Events with an unknown volatility regime: **6,023** — of 29,932 events; left out of the table above
 
 ## 11. Single and combined events: ASELS and all stocks (discovery)
 
@@ -215,7 +208,7 @@ The instructor's comparison table. Adding filters makes an event rarer; it does 
 
 ## 12. Out-of-sample split (70/30 inside discovery)
 
-The instructor's time split: events before the first day of the last 30% of the discovery bars are in-sample, the rest out-of-sample. Stable: both parts on the same side of 50%. A 5-day window of a late in-sample event can reach into the out-of-sample part.
+The instructor's time split: events before the first day of the last 30% of the discovery bars are in-sample, the rest out-of-sample. Stable: both parts on the same side of 50%. 50% is the instructor's reading, not the right yardstick: the market drifted up (56.84% of all 5-day returns were positive), so bullish families tend to sit above 50% and bearish ones below it whatever the event. A 5-day window of a late in-sample event can reach into the out-of-sample part.
 
 | Family | In-sample n | In-sample bounce rate % | In-sample after cost % | Out-of-sample n | Out-of-sample bounce rate % | Out-of-sample after cost % | Stable | Sample warning |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -233,29 +226,25 @@ The instructor's time split: events before the first day of the last 30% of the 
 | ICHIMOKU_BREAKOUT:BEARISH | 494 | 41.50 | -1.73 | 211 | 50.24 | -0.15 | no |  |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | 1,894 | 56.34 | 0.91 | 994 | 53.22 | 0.51 | yes |  |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | 2,636 | 41.01 | -1.64 | 1,305 | 45.21 | -0.80 | yes |  |
-| KAMA_PRICE_CROSS:BULLISH | 1,724 | 54.41 | 1.12 | 700 | 53.00 | 0.63 | yes |  |
-| KAMA_PRICE_CROSS:BEARISH | 1,706 | 47.25 | -0.55 | 723 | 47.03 | -0.77 | yes |  |
 | RSI_TROUGH_VOLUME:BULLISH | 507 | 59.76 | 1.81 | 218 | 52.75 | 0.67 | yes |  |
 | TREND_REVERSAL:BULLISH | 2,429 | 55.58 | 1.29 | 971 | 52.63 | 0.53 | yes |  |
 | STRONG_REVERSAL:BULLISH | 19 | 52.63 | 1.39 | 4 | 50.00 | -6.87 | no | Very small sample size (n < 30) |
 
-- Families that changed side of 50%: **3** — of 19: BOLLINGER_MIDDLE_TEST:BEARISH, ICHIMOKU_BREAKOUT:BEARISH, STRONG_REVERSAL:BULLISH
+- Families that changed side of 50%: **3** — of 17: BOLLINGER_MIDDLE_TEST:BEARISH, ICHIMOKU_BREAKOUT:BEARISH, STRONG_REVERSAL:BULLISH
 
 ## 13. Sign tests against chance (discovery)
 
 Exact two-sided binomial test of each family's bounce rate against the unconditional share of 5-day moves in its direction: 56.84% for bullish families (positive returns) and its complement for bearish ones. 50% would be the wrong yardstick: the market rose over discovery, so a bullish label alone starts above 50% and a bearish one below. Events of different stocks fall on the same days, so the p-values are optimistic.
 
-- Families tested: **19** — single, added and combined families
-- Expected to pass by chance: **1.00** — at 5%, if none had an effect
-- Passing at 5%: **6** — bounce rate differs from the yardstick
+- Families tested: **17** — single and combined families
+- Expected to pass by chance: **0.90** — at 5%, if none had an effect
+- Passing at 5%: **4** — bounce rate differs from the yardstick
 - RSI_LOCAL_TROUGH:BULLISH: bounce rate 54.09%, below the yardstick of 56.84%, on 1,747 events, p = 0.022, directional 5d after cost 1.13%.
 - KAMA_TURN:BULLISH: bounce rate 53.95%, below the yardstick of 56.84%, on 2,408 events, p = 0.004, directional 5d after cost 0.97%.
 - KAMA_TURN:BEARISH: bounce rate 47.33%, above the yardstick of 43.16%, on 2,417 events, p = 0.000, directional 5d after cost -0.61%.
-- KAMA_PRICE_CROSS:BULLISH: bounce rate 54.0%, below the yardstick of 56.84%, on 2,424 events, p = 0.005, directional 5d after cost 0.98%.
-- KAMA_PRICE_CROSS:BEARISH: bounce rate 47.18%, above the yardstick of 43.16%, on 2,429 events, p = 0.000, directional 5d after cost -0.62%.
 - TREND_REVERSAL:BULLISH: bounce rate 54.74%, below the yardstick of 56.84%, on 3,400 events, p = 0.014, directional 5d after cost 1.08%.
-- 4 of the 6 passes lie below the yardstick: after those events a move in the event's direction was rarer than on an ordinary day.
-- 6 passes among 19 tests, against 1.0 expected by chance; families overlap (a combined event is also a single one) and share market days, so the count overstates the independent evidence.
+- 3 of the 4 passes lie below the yardstick: after those events a move in the event's direction was rarer than on an ordinary day.
+- 4 passes among 17 tests, against 0.9 expected by chance; families overlap (a combined event is also a single one) and share market days, so the count overstates the independent evidence.
 
 ## 14. Pre-registered event study on the discovery period
 
@@ -304,8 +293,6 @@ Descriptive statistics only: how often each event occurred in the window. No for
 | ICHIMOKU_BREAKOUT:BEARISH | single | 42 |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | single | 142 |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | single | 173 |
-| KAMA_PRICE_CROSS:BULLISH | added | 122 |
-| KAMA_PRICE_CROSS:BEARISH | added | 122 |
 | RSI_TROUGH_VOLUME:BULLISH | combined | 26 |
 | TREND_REVERSAL:BULLISH | combined | 167 |
 | STRONG_REVERSAL:BULLISH | combined | 3 |
@@ -334,8 +321,6 @@ Descriptive statistics only: how often each event occurred in the window. No for
 | ICHIMOKU_BREAKOUT:BEARISH | single | 8 |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | single | 44 |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | single | 42 |
-| KAMA_PRICE_CROSS:BULLISH | added | 41 |
-| KAMA_PRICE_CROSS:BEARISH | added | 42 |
 | RSI_TROUGH_VOLUME:BULLISH | combined | 9 |
 | TREND_REVERSAL:BULLISH | combined | 51 |
 | STRONG_REVERSAL:BULLISH | combined | 2 |
@@ -364,15 +349,13 @@ Descriptive statistics only: how often each event occurred in the window. No for
 | ICHIMOKU_BREAKOUT:BEARISH | single | 7 |
 | SUPPORT_RESISTANCE_TOUCH:BULLISH | single | 31 |
 | SUPPORT_RESISTANCE_TOUCH:BEARISH | single | 26 |
-| KAMA_PRICE_CROSS:BULLISH | added | 21 |
-| KAMA_PRICE_CROSS:BEARISH | added | 21 |
 | RSI_TROUGH_VOLUME:BULLISH | combined | 8 |
 | TREND_REVERSAL:BULLISH | combined | 28 |
 | STRONG_REVERSAL:BULLISH | combined | 2 |
 
 ## 18. Test period (quoted from the pre-registered run)
 
-Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the one pre-registered test run; nothing here is recomputed (K-064). The discovery column is this report's. A family 'crossed 50%' when its bounce rate is on different sides of 50% in the two periods. Added and combined families were not part of the run.
+Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the one pre-registered test run; nothing here is recomputed (K-064). The discovery column is this report's. A family 'crossed 50%' when its bounce rate is on different sides of 50% in the two periods; as in the results document, 50% is not the right yardstick when the market drifts, so a crossing can reflect a change of drift between the periods rather than of the event. Combined families were not part of the run.
 
 | Family | Test events | Test evaluated | Test bounce rate % | Test mean 5d % | Test median 5d % | Discovery bounce rate % | Crossed 50% | Sample warning |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -395,7 +378,7 @@ Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the
 
 ## 19. Interpretation and limits
 
-- 6 of 19 families have a bounce rate that differs from the unconditional share at 5%, against 1.0 expected by chance; the shared days make that comparison generous.
-- 3 of 19 families changed side of 50% between the first 70% and the last 30% of discovery.
+- 4 of 17 families have a bounce rate that differs from the unconditional share at 5%, against 0.9 expected by chance; the shared days make that comparison generous.
+- 3 of 17 families changed side of 50% between the first 70% and the last 30% of discovery.
 - The directional return after a 0.10% cost is the size that matters; a bounce rate above 50% with a near-zero directional return describes frequent small moves.
 - Combined events are rare: the strong combined reversal carries a small-sample warning, so no conclusion is drawn from it. Regime cells are untested; the windows count events and evaluate none (K-094).

@@ -147,6 +147,19 @@ def volatility_regime(benchmark: pd.Series) -> pd.Series:
     return label.astype(object)
 
 
+ABOVE, BELOW, UNKNOWN = "XU100 above 200-day", "XU100 below 200-day", "unknown"
+
+
+def trend_regime(benchmark: pd.Series) -> pd.Series:
+    """XU100 above or below its 200-day average on each day, "unknown" until 200 closes
+    exist (as ``periods.market_regime``). Uses closes up to each day only."""
+    close = benchmark.dropna()
+    average = close.rolling(REGIME_DAYS).mean()
+    label = pd.Series(np.where(close > average, ABOVE, BELOW), index=close.index)
+    label[average.isna()] = UNKNOWN
+    return label.astype(object)
+
+
 def family_masks(frame: pd.DataFrame) -> dict[str, tuple[str, str, str, pd.Series]]:
     """Every family of one stock: key -> (kind, event, direction, mask)."""
     out: dict[str, tuple[str, str, str, pd.Series]] = {}
@@ -156,11 +169,6 @@ def family_masks(frame: pd.DataFrame) -> dict[str, tuple[str, str, str, pd.Serie
             key = f"{event_type}:{actual}"
             if key not in out:
                 out[key] = ("single", event_type, actual, counted_mask(frame, event_type, actual))
-    close, kama = frame["Close"], frame["KAMA"]
-    up = (close.shift(1) <= kama.shift(1)) & (close > kama)
-    down = (close.shift(1) >= kama.shift(1)) & (close < kama)
-    out["KAMA_PRICE_CROSS:BULLISH"] = ("added", "KAMA_PRICE_CROSS", "BULLISH", up.fillna(False))
-    out["KAMA_PRICE_CROSS:BEARISH"] = ("added", "KAMA_PRICE_CROSS", "BEARISH", down.fillna(False))
     volume = frame["Volume_Rise"].fillna(False).astype(bool)
     trough = out["RSI_LOCAL_TROUGH:BULLISH"][3]
     trend = (
@@ -183,10 +191,7 @@ def event_table(inputs: Inputs, *, start: str, end: str) -> tuple[pd.DataFrame, 
     Ichimoku rejection counts per direction."""
     last = pd.Timestamp(end)
     index = inputs.benchmark[inputs.benchmark.index <= last].dropna()
-    above = {
-        str(day.date()): bool(value)
-        for day, value in (index > index.rolling(REGIME_DAYS).mean()).items()
-    }
+    trend = {str(day.date()): label for day, label in trend_regime(index).items()}
     volatility = {str(day.date()): label for day, label in volatility_regime(index).items()}
     calendar = index.loc[pd.Timestamp(start) :].index
     parts, rejections = [], {"BULLISH": 0, "BEARISH": 0}
@@ -216,10 +221,7 @@ def event_table(inputs: Inputs, *, start: str, end: str) -> tuple[pd.DataFrame, 
     if not parts:
         return pd.DataFrame(), rejections
     table = pd.concat(parts, ignore_index=True)
-    table["trend_regime"] = [
-        "XU100 above 200-day" if above.get(d, False) else "XU100 below 200-day"
-        for d in table["date"]
-    ]
+    table["trend_regime"] = [trend.get(d, UNKNOWN) for d in table["date"]]
     table["volatility_regime"] = [volatility.get(d, "unknown") for d in table["date"]]
     table["split"] = split_labels(table["date"], calendar=calendar).to_numpy()
     return table, rejections

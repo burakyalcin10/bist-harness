@@ -69,7 +69,7 @@ In-sample and out-of-sample columns show the edge (pp) of each part; for weekday
 
 ## 5. Window since 2020: THYAO weekday statistics (2020-01-01 to 2026-11-16) — descriptive window, not the pre-registered test
 
-Descriptive statistics only: the weekday returns of the window and how often each condition occurred. No pattern outcome is measured here, so no rule is evaluated on the test period; the pre-registered test-period result is quoted further down.
+Descriptive statistics only: THYAO's mean daily return by weekday in the window and how often each pattern's condition occurred. This is not a pre-registered test: no p-value, no edge and no outcome after a pattern is computed here; the pre-registered test-period result is quoted further down.
 
 - Daily observations: **1,718** — daily returns in the window
 
@@ -89,7 +89,7 @@ Descriptive statistics only: the weekday returns of the window and how often eac
 
 ## 6. Window last 2 years: THYAO weekday statistics (2024-11-16 to 2026-11-16) — descriptive window, not the pre-registered test
 
-Descriptive statistics only: the weekday returns of the window and how often each condition occurred. No pattern outcome is measured here, so no rule is evaluated on the test period; the pre-registered test-period result is quoted further down.
+Descriptive statistics only: THYAO's mean daily return by weekday in the window and how often each pattern's condition occurred. This is not a pre-registered test: no p-value, no edge and no outcome after a pattern is computed here; the pre-registered test-period result is quoted further down.
 
 - Daily observations: **500** — daily returns in the window
 
@@ -109,7 +109,7 @@ Descriptive statistics only: the weekday returns of the window and how often eac
 
 ## 7. Window last 1 year: THYAO weekday statistics (2025-11-16 to 2026-11-16) — descriptive window, not the pre-registered test
 
-Descriptive statistics only: the weekday returns of the window and how often each condition occurred. No pattern outcome is measured here, so no rule is evaluated on the test period; the pre-registered test-period result is quoted further down.
+Descriptive statistics only: THYAO's mean daily return by weekday in the window and how often each pattern's condition occurred. This is not a pre-registered test: no p-value, no edge and no outcome after a pattern is computed here; the pre-registered test-period result is quoted further down.
 
 - Daily observations: **250** — daily returns in the window
 
@@ -179,33 +179,33 @@ Per stock: edge in percentage points and, in brackets, the Bonferroni p-value; a
 
 ## 9. Sectors (discovery)
 
-Each sector is an equal-weight index of its peer group (universe and reference stocks with data): each day the mean daily return of the members. The same patterns and tests as for the stocks; a sector index is smoother than its stocks, so its large-drop days are rarer.
+Each sector is an equal-weight index of its peer group (universe and reference stocks with data): each day the mean daily return of the members that traded that day and the day before. The same patterns and tests as for the stocks.
 
 | Pattern | Tested | Pass at 5% | Expected by chance | Pass after correction | Expected after correction | Median edge (pp) | Positive edge | Positive after cost | Unstable 70/30 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WEEKDAY_MEANS | 20 | 6 | 1.00 | 0 | 0.20 | 0.25 | 20 | 20 | 20 |
-| MON_WEAK_FRI_STRONG | 20 | 0 | 1.00 | 0 | 0.20 | -0.02 | 6 | 18 | 15 |
+| MON_WEAK_FRI_STRONG | 20 | 0 | 1.00 | 0 | 0.20 | -0.01 | 7 | 18 | 15 |
 | THREE_DOWN_TWO_UP | 20 | 0 | 1.00 | 0 | 0.20 | 0.30 | 15 | 20 | 10 |
 | POST_LARGE_DOWN_REVERSION | 20 | 0 | 1.00 | 0 | 0.20 | 0.77 | 14 | 15 | 7 |
 | END_OF_WEEK_CONTINUATION | 20 | 0 | 1.00 | 0 | 0.20 | 0.06 | 14 | 6 | 8 |
 
 | Name | Group | WEEKDAY_MEANS | MON_WEAK_FRI_STRONG | THREE_DOWN_TWO_UP | POST_LARGE_DOWN_REVERSION | END_OF_WEEK_CONTINUATION |
 | --- | --- | --- | --- | --- | --- | --- |
-| Airlines / Transport | THYAO, PGSUS, TAVHL, CLEBI | +0.23 (1.000) | -0.04 (1.000) | +0.69 (1.000) | +1.26 (1.000) | +0.07 (1.000) |
-| Automotive | FROTO, TOASO, DOAS | +0.20 (1.000) | +0.22 (0.817) | +0.23 (1.000) | +0.82 (1.000) | +0.01 (1.000) |
+| Airlines / Transport | THYAO, PGSUS, TAVHL, CLEBI | +0.24 (1.000) | -0.03 (1.000) | +0.69 (1.000) | +1.29 (1.000) | +0.07 (1.000) |
+| Automotive | FROTO, TOASO, DOAS | +0.20 (1.000) | +0.20 (0.985) | +0.23 (1.000) | +0.82 (1.000) | +0.01 (1.000) |
 | Banking | AKBNK, GARAN, ISCTR, YKBNK, HALKB, VAKBN | +0.22 (1.000) | -0.02 (1.000) | -0.41 (1.000) | -1.17 (0.395) | +0.17 (1.000) |
 | Brokerage | ISMEN, GEDIK, INFO, OSMEN | +0.25 (0.730) | -0.03 (1.000) | +0.38 (1.000) | +1.10 (1.000) | +0.21 (1.000) |
 | Cement | OYAKC, CIMSA, AKCNS, NUHCM, BTCIM | +0.29 (0.160) | -0.06 (1.000) | +0.58 (0.960) | +0.72 (1.000) | -0.06 (1.000) |
-| Chemicals / Fertilizer | SASA, GUBRF, ALKIM, HEKTS, BAGFS | +0.25 (0.443) | +0.16 (1.000) | +0.39 (1.000) | +1.31 (1.000) | +0.15 (1.000) |
-| Construction | ENKAI, TKFEN, ORGE, ANELE | +0.30 (0.253) | -0.03 (1.000) | +0.09 (1.000) | +0.85 (1.000) | -0.02 (1.000) |
-| Defense / Vehicles | ASELS, OTKAR, KATMR, TTRAK | +0.29 (0.087) | +0.11 (1.000) | +0.76 (1.000) | +1.15 (0.980) | +0.03 (1.000) |
+| Chemicals / Fertilizer | SASA, GUBRF, ALKIM, HEKTS, BAGFS | +0.24 (0.440) | +0.16 (1.000) | +0.39 (1.000) | +1.31 (1.000) | +0.17 (1.000) |
+| Construction | ENKAI, TKFEN, ORGE, ANELE | +0.30 (0.255) | +0.01 (1.000) | +0.09 (1.000) | +0.85 (1.000) | -0.02 (1.000) |
+| Defense / Vehicles | ASELS, OTKAR, KATMR, TTRAK | +0.29 (0.085) | +0.11 (1.000) | +0.76 (1.000) | +1.15 (0.980) | +0.03 (1.000) |
 | Durables | ARCLK, VESTL, VESBE | +0.26 (1.000) | -0.09 (1.000) | -0.33 (1.000) | +1.74 (0.497) | -0.11 (1.000) |
 | Electric Utilities | ENJSA, AKSEN, ZOREN, ODAS | +0.17 (1.000) | +0.18 (1.000) | +0.74 (1.000) | +0.97 (0.975) | -0.08 (1.000) |
 | Energy / Petrochemicals | TUPRS, PETKM, AYGAZ, AKSA | +0.22 (1.000) | -0.05 (1.000) | +0.85 (0.605) | +1.19 (1.000) | +0.10 (1.000) |
-| Food & Beverage | CCOLA, AEFES, ULKER, TATGD | +0.27 (0.105) | +0.00 (1.000) | -0.26 (1.000) | -0.27 (1.000) | +0.16 (1.000) |
+| Food & Beverage | CCOLA, AEFES, ULKER, TATGD | +0.27 (0.102) | +0.00 (1.000) | -0.26 (1.000) | -0.28 (1.000) | +0.16 (1.000) |
 | Healthcare / Pharma | MPARK, ECILC, LKMNH, DEVA, SELEC | +0.20 (1.000) | +0.10 (1.000) | +0.60 (1.000) | +1.16 (1.000) | +0.04 (1.000) |
-| Holding | KCHOL, SAHOL, DOHOL, ALARK, AGHOL | +0.26 (0.315) | -0.05 (1.000) | +0.21 (1.000) | +0.48 (1.000) | +0.22 (1.000) |
-| Insurance | TURSG, ANSGR, AKGRT, AGESA, RAYSG | +0.26 (0.622) | -0.02 (1.000) | -0.07 (1.000) | -0.08 (1.000) | +0.10 (1.000) |
+| Holding | KCHOL, SAHOL, DOHOL, ALARK, AGHOL | +0.26 (0.318) | -0.05 (1.000) | +0.21 (1.000) | +0.41 (1.000) | +0.22 (1.000) |
+| Insurance | TURSG, ANSGR, AKGRT, AGESA, RAYSG | +0.26 (0.625) | -0.02 (1.000) | -0.07 (1.000) | -0.08 (1.000) | +0.10 (1.000) |
 | Mining | TRALT, TRMET, TRENJ | +0.39 (0.095) | +0.44 (0.265) | +0.44 (1.000) | -0.63 (1.000) | -0.06 (1.000) |
 | Real Estate | EKGYO, ISGYO, TRGYO, SNGYO, HLGYO | +0.29 (0.138) | -0.05 (1.000) | +0.20 (1.000) | +0.50 (1.000) | +0.03 (1.000) |
 | Retail | BIMAS, MGROS, MAVI, SOKM, VAKKO | +0.15 (1.000) | -0.01 (1.000) | +0.05 (1.000) | -0.22 (1.000) | +0.09 (1.000) |
@@ -239,6 +239,8 @@ Units of the four conditional patterns pooled across the stocks, split by the XU
 | END_OF_WEEK_CONTINUATION | XU100 above 200-day average | 5,140 | 0.04 | 0.33 | 0.04 |
 | END_OF_WEEK_CONTINUATION | XU100 below 200-day average | 535 | 0.24 | 0.33 | 0.24 |
 
+- Units with an unknown regime: **7,284** — of 55,898 units: fewer than 200 XU100 closes before them (the price history starts in January 2020); left out of the table above
+
 Weekday means by regime (the regime of the previous XU100 bar), pooled:
 
 | Weekday | Days, above | Mean %, above | Days, below | Mean %, below |
@@ -248,6 +250,8 @@ Weekday means by regime (the regime of the previous XU100 bar), pooled:
 | Wed | 5,700 | -0.04 | 630 | 0.04 |
 | Thu | 5,700 | 0.60 | 630 | 0.71 |
 | Fri | 5,610 | 0.31 | 600 | 0.40 |
+
+- Stock-days with an unknown regime: **5,970** — the 200-day warm-up of XU100; left out of the table above
 
 ## 12. Test period (quoted from the pre-registered run)
 

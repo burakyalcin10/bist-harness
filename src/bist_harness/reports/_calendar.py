@@ -28,15 +28,15 @@ AFTER, BEFORE_ONLY = "after the correction", "before the correction only"
 
 def sector_frame(closes: Mapping[str, pd.Series], group: PeerGroup) -> pd.DataFrame | None:
     """Equal-weight index of a peer group: each day the mean daily return of the members
-    that traded that day and the day before (universe and reference stocks)."""
-    returns = {}
-    for member in group.members:
-        if member in closes:
-            series = closes[member].dropna()
-            returns[member] = series / series.shift(1) - 1
-    if not returns:
+    that traded that day and the day before (universe and reference stocks). Days are those
+    of the members' joint calendar; a member without a close on the day before has no
+    return that day, so no return spans a gap."""
+    found = {m: closes[m] for m in group.members if m in closes}
+    if not found:
         return None
-    mean = pd.DataFrame(returns).mean(axis=1).dropna()
+    frame = pd.DataFrame(found)
+    returns = frame / frame.shift(1) - 1
+    mean = returns.mean(axis=1).dropna()
     return pd.DataFrame({"Close": 100 * (1 + mean).cumprod()})
 
 
@@ -200,7 +200,9 @@ def _regime_rows(units: pd.DataFrame) -> list[dict]:
 
 def _weekday_regime_rows(
     histories: Mapping[str, pd.DataFrame], benchmark: pd.Series, *, start: str, end: str
-) -> list[dict]:
+) -> tuple[list[dict], int]:
+    """Pooled weekday means by the regime of the previous XU100 bar, and the number of
+    stock-days left out because that regime is not known yet (200-day warm-up)."""
     regime = market_regime(benchmark[benchmark.index <= pd.Timestamp(end)].dropna())
     parts = []
     for history in histories.values():
@@ -225,7 +227,8 @@ def _weekday_regime_rows(
             row[f"Days, {label}"] = int(len(values))
             row[f"Mean %, {label}"] = round(values.mean() * 100, 3) if len(values) else None
         rows.append(row)
-    return rows
+    unknown = int((pooled["regime"] == UNKNOWN).sum()) if len(pooled) else 0
+    return rows, unknown
 
 
 def weekday_rows(prepared: pd.DataFrame) -> list[dict]:

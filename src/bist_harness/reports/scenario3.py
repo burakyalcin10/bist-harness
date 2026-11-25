@@ -5,7 +5,7 @@ and their mirror images) with the script's indicator parameters: Bollinger (20, 
 14 (Wilder), KAMA (10, 2, 30), ATR 10, Supertrend (10, 3.0), Ichimoku 9/26/52, volume
 against its 20-day mean, support and resistance pivots of window 5 with a 1.5% tolerance.
 The script's combined events (RSI trough with volume, any trend reversal, the strong
-combined reversal) and a KAMA price cross are added here; they are not pre-registered.
+combined reversal) are added here; they are not pre-registered.
 
 Every statistic is computed on the discovery period across the 30 stocks; ASELS, the
 instructor's stock, is shown separately. A 0.10% cost is subtracted from the 5-day
@@ -29,13 +29,16 @@ from bist_harness.backtest.periods import DISCOVERY, TEST
 from bist_harness.data import snapshot
 from bist_harness.errors import DataUnavailableError
 from bist_harness.reports._reversals import (  # noqa: F401 - helpers re-exported
+    ABOVE,
     ALPHA,
+    BELOW,
     COST_PCT,
     HORIZONS,
     IN_SAMPLE,
     OUT_OF_SAMPLE,
     PRIMARY,
     SMALL_SAMPLE,
+    UNKNOWN,
     VOLATILITY_DAYS,
     VOLATILITY_LOOKBACK,
     _round,
@@ -48,6 +51,7 @@ from bist_harness.reports._reversals import (  # noqa: F401 - helpers re-exporte
     sample_note,
     sign_test_wording,
     split_labels,
+    trend_regime,
 )
 from bist_harness.reports.common import (
     EDUCATIONAL_NOTE,
@@ -72,12 +76,6 @@ from bist_harness.universe import load_universe
 FILENAME = "scenario-3-technical-reversals.md"
 SHOWN = "ASELS"  # the instructor's stock
 
-ADDED = {
-    "KAMA_PRICE_CROSS": (
-        "The close crosses KAMA (10, 2, 30): from at or below it to above it (bullish), or "
-        "from at or above it to below it (bearish). Added in this report."
-    ),
-}
 COMBINED = {
     "RSI_TROUGH_VOLUME": (
         "RSI trough + volume",
@@ -313,8 +311,6 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
     report.section("Event definitions")
     for event in EVENT_TYPES:
         report.line(f"- {event}: {DEFINITIONS[event]}")
-    for event, text in ADDED.items():
-        report.line(f"- {event} (added, not pre-registered): {text}")
     for event, (label, text) in COMBINED.items():
         report.line(f"- {event} ({label}, the instructor's combined event): {text}")
     report.line(
@@ -421,10 +417,12 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         ),
     )
 
-    report.section("KAMA turns and price crosses (discovery)")
+    report.section("KAMA turns (discovery)")
     report.line(
-        "A KAMA turn is a change of sign of the one-day KAMA slope; a price cross (added, not "
-        "pre-registered) is the close crossing KAMA itself."
+        "A KAMA turn is a change of sign of the one-day KAMA slope. A price cross (the close "
+        "crossing KAMA) is not a separate event: KAMA moves a share of the gap between the "
+        "close and its previous value, so the slope has the sign of the close minus the "
+        "previous KAMA, and a cross and a turn fall on almost the same days."
     )
     report.line()
     _focus(
@@ -433,8 +431,6 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         (
             ("Slope turns up", "KAMA_TURN:BULLISH"),
             ("Slope turns down", "KAMA_TURN:BEARISH"),
-            ("Close crosses above KAMA", "KAMA_PRICE_CROSS:BULLISH"),
-            ("Close crosses below KAMA", "KAMA_PRICE_CROSS:BEARISH"),
         ),
     )
 
@@ -466,15 +462,27 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         f"its 200-day average, and XU100's {VOLATILITY_DAYS}-day volatility above (high) or "
         f"below (low) its trailing {VOLATILITY_LOOKBACK}-day median. Untested: no cell carries "
         "a p-value; regime stability means the bounce rate stays on the same side of the "
-        "yardstick in both regimes."
+        "yardstick in both regimes. Events on days whose regime is not yet known (fewer than "
+        f"200 XU100 closes, or fewer than {VOLATILITY_DAYS + VOLATILITY_LOOKBACK} for the "
+        "volatility regime; the price history starts in January 2020) are left out of the "
+        "tables and counted below."
     )
     report.line()
     if len(table):
-        trend_labels = ["XU100 above 200-day", "XU100 below 200-day"]
-        rows = _regime_rows(table, "trend_regime", trend_labels)
+        rows = _regime_rows(table, "trend_regime", [ABOVE, BELOW])
         report.table(rows, list(rows[0].keys()))
+        report.value(
+            "Events with an unknown trend regime",
+            int((table["trend_regime"] == UNKNOWN).sum()),
+            f"of {len(table):,} events; left out of the table above",
+        )
         rows = _regime_rows(table, "volatility_regime", ["high", "low"])
         report.table(rows, list(rows[0].keys()))
+        report.value(
+            "Events with an unknown volatility regime",
+            int((table["volatility_regime"] == UNKNOWN).sum()),
+            f"of {len(table):,} events; left out of the table above",
+        )
 
     report.section(f"Single and combined events: {SHOWN} and all stocks (discovery)")
     report.line(
@@ -506,8 +514,10 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
     report.line(
         "The instructor's time split: events before the first day of the last 30% of the "
         "discovery bars are in-sample, the rest out-of-sample. Stable: both parts on the same "
-        "side of 50%. A 5-day window of a late in-sample event can reach into the "
-        "out-of-sample part."
+        "side of 50%. 50% is the instructor's reading, not the right yardstick: the market "
+        f"drifted up ({up_share}% of all 5-day returns were positive), so bullish families "
+        "tend to sit above 50% and bearish ones below it whatever the event. A 5-day window "
+        "of a late in-sample event can reach into the out-of-sample part."
     )
     report.line()
     split_rows = []
@@ -549,7 +559,7 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         "optimistic."
     )
     report.line()
-    report.value("Families tested", len(tested), "single, added and combined families")
+    report.value("Families tested", len(tested), "single and combined families")
     report.value(
         "Expected to pass by chance", round(len(tested) * ALPHA, 1), "at 5%, if none had an effect"
     )
@@ -612,7 +622,9 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
             f"Quoted from {test_numbers['source']} ({period[0]} to {period[1]}), the one "
             "pre-registered test run; nothing here is recomputed (K-064). The discovery "
             "column is this report's. A family 'crossed 50%' when its bounce rate is on "
-            "different sides of 50% in the two periods. Added and combined families were not "
+            "different sides of 50% in the two periods; as in the results document, 50% is not "
+            "the right yardstick when the market drifts, so a crossing can reflect a change of "
+            "drift between the periods rather than of the event. Combined families were not "
             "part of the run."
         )
         report.line()

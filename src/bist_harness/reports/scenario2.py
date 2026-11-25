@@ -28,6 +28,7 @@ from bist_harness.data import peers, snapshot
 from bist_harness.data.peers import PeerGroup
 from bist_harness.errors import DataUnavailableError
 from bist_harness.reports._calendar import (
+    UNKNOWN,
     _numbers,
     _regime_rows,
     _weekday_regime_rows,
@@ -296,9 +297,10 @@ def _window_section(report: Report, inputs: Inputs, window: tuple, data_end: str
     full = prepare(inputs.histories[SHOWN][inputs.histories[SHOWN].index <= pd.Timestamp(end)])
     prepared = full.loc[pd.Timestamp(start) :]
     report.line(
-        "Descriptive statistics only: the weekday returns of the window and how often each "
-        "condition occurred. No pattern outcome is measured here, so no rule is evaluated "
-        "on the test period; the pre-registered test-period result is quoted further down."
+        f"Descriptive statistics only: {SHOWN}'s mean daily return by weekday in the window "
+        "and how often each pattern's condition occurred. This is not a pre-registered "
+        "test: no p-value, no edge and no outcome after a pattern is computed here; the "
+        "pre-registered test-period result is quoted further down."
     )
     report.line()
     report.value("Daily observations", int(len(prepared)), "daily returns in the window")
@@ -502,9 +504,8 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
     report.section("Sectors (discovery)")
     report.line(
         "Each sector is an equal-weight index of its peer group (universe and reference "
-        "stocks with data): each day the mean daily return of the members. The same "
-        "patterns and tests as for the stocks; a sector index is smoother than its stocks, "
-        "so its large-drop days are rarer."
+        "stocks with data): each day the mean daily return of the members that traded that "
+        "day and the day before. The same patterns and tests as for the stocks."
     )
     report.line()
     report.table(_family_rows(sector_results), FAMILY_COLUMNS)
@@ -565,10 +566,23 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         _regime_rows(units),
         ["Pattern", "Regime", "Occurrences", "Mean outcome %", "All units mean %", "Edge (pp)"],
     )
+    report.value(
+        "Units with an unknown regime",
+        int((units["regime"] == UNKNOWN).sum()),
+        f"of {len(units):,} units: fewer than 200 XU100 closes before them (the price history "
+        "starts in January 2020); left out of the table above",
+    )
     report.line("Weekday means by regime (the regime of the previous XU100 bar), pooled:")
     report.line()
-    weekday_regime = _weekday_regime_rows(inputs.histories, inputs.benchmark, start=start, end=end)
+    weekday_regime, unknown_days = _weekday_regime_rows(
+        inputs.histories, inputs.benchmark, start=start, end=end
+    )
     report.table(weekday_regime, list(weekday_regime[0].keys()))
+    report.value(
+        "Stock-days with an unknown regime",
+        unknown_days,
+        "the 200-day warm-up of XU100; left out of the table above",
+    )
 
     report.section("Test period (quoted from the pre-registered run)")
     if test_numbers.get("source"):

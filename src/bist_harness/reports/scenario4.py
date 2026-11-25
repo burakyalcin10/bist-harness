@@ -1,13 +1,13 @@
 """Scenario 4 report: quarterly fundamentals and the price reaction (EC-035, design 4.6).
 
-The pre-registered study (``tools/disclosure.reaction_study``, run once in the recorded
-test run) is quoted, not recomputed (K-064). Its event rows - the reaction of every
-report that became usable in the test period, against XU100 and the sector peers - are
-the sample of every breakdown here. The fundamental layer covers essentially the test
-period only (TMS 29, K-055), and the protocol treats this scenario as descriptive, so the
-breakdowns are computed on the test period and labelled "descriptive, not pre-registered"
-(K-094); they set no rule. The fundamentals of each event are those public on its event
-day (``tools/fundamentals``). Banks and insurers are not measured with industrial ratios.
+The pre-registered study (``tools/disclosure.reaction_study`` on the test period, run once
+in the recorded test run) is only quoted (K-064). Every breakdown is computed on the
+discovery side of the fundamental layer: the reports that became usable between
+2023-01-01 (the layer starts with the 2022Q4 reports) and 2024-12-31. Their reactions come
+from the same ``reaction_study``, cut at 2024-12-31, so a December 2024 report has no
+20-day horizon. The breakdowns are labelled "descriptive, not pre-registered" (K-094) and
+set no rule. The fundamentals of each event are those public on its event day
+(``tools/fundamentals``). Banks and insurers are not measured with industrial ratios.
 
     uv run python -m bist_harness.reports 4
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from bist_harness.backtest.periods import TEST
+from bist_harness.backtest.periods import DISCOVERY, TEST
 from bist_harness.data import fundamentals, macro, peers, raw_prices, snapshot
 from bist_harness.data.peers import PeerGroup
 from bist_harness.errors import DataUnavailableError
@@ -49,11 +49,13 @@ from bist_harness.reports.common import (
     window_note,
 )
 from bist_harness.reports.scenario3 import SMALL_SAMPLE, sample_note
-from bist_harness.tools.disclosure import HORIZONS
+from bist_harness.tools.disclosure import HORIZONS, reaction_study
 from bist_harness.universe import load_universe
 
 FILENAME = "scenario-4-quarterly-reactions.md"
 DESCRIPTIVE = "descriptive, not pre-registered"
+SAMPLE = ("2023-01-01", DISCOVERY[1])  # the discovery side of the fundamental layer
+SAMPLE_LABEL = "2023–2024"
 GROUPS = ("industrial", "bank", "insurance")
 GROUP_LABEL = {"industrial": "Industrial", "bank": "Bank", "insurance": "Insurer"}
 MARKET_CLOSE_HOUR = 18
@@ -63,12 +65,14 @@ STATES = ("Bullish", "Bearish")
 
 @dataclass(frozen=True)
 class Inputs:
-    """Statements and disclosure calendar, daily bars of the universe, XU100, CPI, the
-    unadjusted closes (for market values) and the peer groups."""
+    """Statements and disclosure calendar, daily bars of the universe, closes of every
+    peer-group member, XU100, CPI, the unadjusted closes (for market values) and the
+    peer groups."""
 
     statements: pd.DataFrame
     calendar: pd.DataFrame
     histories: dict[str, pd.DataFrame]
+    closes: dict[str, pd.Series]
     benchmark: pd.Series
     cpi: pd.Series | None
     raw_prices: dict[str, pd.DataFrame | None]
@@ -77,7 +81,7 @@ class Inputs:
 
 def load_inputs() -> Inputs:
     """The real data (``BIST_DATA_DIR``), loaded as ``study.reactions`` loads it."""
-    histories, raw, groups = {}, {}, {}
+    histories, closes, raw, groups = {}, {}, {}, {}
     for ticker in load_universe()["ticker"]:
         try:
             histories[ticker] = snapshot.load_history(ticker)
@@ -85,6 +89,13 @@ def load_inputs() -> Inputs:
             continue
         raw[ticker] = raw_prices.load_raw(ticker)
         groups[ticker] = peers.peer_group_of(ticker)
+        for member in groups[ticker].members:
+            if member in closes:
+                continue
+            try:
+                closes[member] = snapshot.load_history(member)["Close"]
+            except DataUnavailableError:
+                continue
     try:
         cpi = macro.cpi_index(macro.load_macro("cpi"))
     except DataUnavailableError:
@@ -93,6 +104,7 @@ def load_inputs() -> Inputs:
         fundamentals.load_statements(),
         fundamentals.load_disclosure_calendar(),
         histories,
+        closes,
         snapshot.load_history("XU100")["Close"],
         cpi,
         raw,
@@ -100,52 +112,90 @@ def load_inputs() -> Inputs:
     )
 
 
+def discovery_study(inputs: Inputs) -> dict:
+    """``reaction_study`` on the reports usable in ``SAMPLE``: nothing after its end is used
+    (prices are cut there, so late reports lose their longer horizons)."""
+    closes = {t: h["Close"] for t, h in inputs.histories.items()}
+    peer_closes = {
+        ticker: {
+            m: inputs.closes[m]
+            for m in inputs.groups[ticker].members
+            if m != ticker and m in inputs.closes
+        }
+        for ticker in closes
+        if ticker in inputs.groups
+    }
+    return reaction_study(
+        inputs.statements,
+        inputs.calendar,
+        closes=closes,
+        benchmark=inputs.benchmark,
+        peer_closes=peer_closes,
+        cpi=inputs.cpi,
+        start=SAMPLE[0],
+        end=SAMPLE[1],
+    )
+
+
+def discovery_events(inputs: Inputs) -> list[dict]:
+    """The reaction of every report usable in ``SAMPLE``, one dict per report."""
+    events = discovery_study(inputs)["events"]
+    return events.astype(object).where(events.notna(), None).to_dict("records")
+
+
+def breakdown_table(inputs: Inputs, events: list[dict] | None = None) -> pd.DataFrame:
+    """The sample of every breakdown: discovery reports with their fundamentals."""
+    events = discovery_events(inputs) if events is None else events
+    if not events:
+        return pd.DataFrame()
+    return event_fundamentals(inputs, events, end=SAMPLE[1])
+
+
 def _section(report: Report, title: str) -> None:
-    report.section(f"{title} — {DESCRIPTIVE}")
+    report.section(f"{title} ({SAMPLE_LABEL}) — {DESCRIPTIVE}")
 
 
-def _window_section(
-    report: Report, inputs: Inputs, table: pd.DataFrame, window: tuple, data_end: str
-) -> None:
+def _window_section(report: Report, inputs: Inputs, window: tuple, data_end: str) -> None:
     start, end = window_bounds(window, end=data_end)
     note = window_note(start, end) or "descriptive window"
     report.section(f"Window {window[2]}: disclosures ({start} to {end}) — {DESCRIPTIVE}; {note}")
     first, last = pd.Timestamp(start), pd.Timestamp(end)
     known = pd.to_datetime(inputs.calendar["known_from"])
     inside = inputs.calendar[(known >= first) & (known <= last)]
-    days = pd.to_datetime(table["event_day"]) if len(table) else pd.Series(dtype="datetime64[ns]")
-    recorded = table[(days >= first) & (days <= last)] if len(table) else table
     report.line(
-        "Descriptive only: the reports that became usable in the window and the mean reaction "
-        "of the recorded events in it, by trend. The fundamental layer starts with the reports "
-        "usable from January 2023; reactions exist only for the test-period events of the "
-        "recorded run."
+        "Counts only: how many reports became usable in the window, by statement layout. No "
+        "reaction is shown, because the window overlaps the test period."
     )
     report.line()
     report.value("Disclosures in the layer", int(len(inside)), "reports that became usable here")
-    report.value("Reactions recorded", int(len(recorded)), "test-period events of the recorded run")
-    if len(recorded):
-        report.table(
-            [
-                reaction_row(recorded[recorded["fundamental_trend"] == trend], trend)
-                for trend in (*TRENDS, "No trend")
-                if (recorded["fundamental_trend"] == trend).any()
-            ],
-            _reaction_columns(),
+    layouts = (
+        inside["ticker"].map(lambda t: fundamentals.financial_group(t)).value_counts().to_dict()
+        if len(inside)
+        else {}
+    )
+    for group in GROUPS:
+        report.value(
+            f"{GROUP_LABEL[group]} reports",
+            int(layouts.get(group, 0)),
+            "statement layout of the stock",
         )
 
 
 def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
-    """The Scenario 4 report from the recorded reactions and the point-in-time layer."""
+    """The Scenario 4 report: discovery-side breakdowns and the quoted test-period study."""
     recorded = test_numbers.get("numbers") or {}
-    events = list(recorded.get("events") or [])
-    table = event_fundamentals(inputs, events) if events else pd.DataFrame()
+    events = discovery_events(inputs)
+    table = breakdown_table(inputs, events)
     data_end = str(inputs.benchmark.dropna().index.max().date())
-    first, last = pd.Timestamp(TEST[0]), pd.Timestamp(TEST[1])
+    first, last = pd.Timestamp(SAMPLE[0]), pd.Timestamp(SAMPLE[1])
     known = pd.to_datetime(inputs.calendar["known_from"])
-    before_test = int((known < first).sum())
+    in_sample = inputs.calendar[(known >= first) & (known <= last)].copy()
     by_group = table["financial_group"].value_counts().to_dict() if len(table) else {}
     per_stock = table.groupby("ticker").size() if len(table) else pd.Series(dtype=int)
+    longest = f"abnormal_vs_index_{HORIZONS[-1]}d_pct"
+    no_long = int(table[longest].isna().sum()) if len(table) else 0
+    no_trend = int((table["fundamental_trend"] == "No trend").sum()) if len(table) else 0
+    most = int(per_stock.max()) if len(per_stock) else 0
 
     report = Report(
         "Scenario 4 — Quarterly fundamentals and the price reaction",
@@ -153,10 +203,11 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
             "CSE-481 Engineering Economics, Scenario 4: were improving and deteriorating "
             "quarters followed by different price reactions around the report's publication?",
             EDUCATIONAL_NOTE,
-            "The protocol treats this scenario as descriptive and it has no discovery period: "
-            "the point-in-time fundamental layer covers essentially the test period (TMS 29, "
-            "K-055). The pre-registered study is quoted from its one run (K-064); every other "
-            f"section is labelled '{DESCRIPTIVE}' (K-094) and sets no rule.",
+            "The protocol's Scenario 4 study is a descriptive test-period study; its one run is "
+            "quoted, not recomputed (K-064). Every breakdown here is computed on the discovery "
+            f"side of the fundamental layer: the reports usable from {SAMPLE[0]} to {SAMPLE[1]} "
+            f"(the layer starts with the 2022Q4 reports). The breakdowns are '{DESCRIPTIVE}' "
+            "(K-094) and set no rule.",
             "A report's figures and the price move after it are described side by side; no "
             "section claims that one caused the other.",
         ],
@@ -164,38 +215,68 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
 
     report.section("Sample and its limits")
     report.value(
-        "Disclosures in the test period",
-        len(events),
-        "reports whose reaction the pre-registered run recorded; every breakdown uses these",
+        f"Disclosures in discovery ({SAMPLE_LABEL})",
+        int(len(in_sample)),
+        f"reports that became usable from {SAMPLE[0]} to {SAMPLE[1]}; the breakdown sample",
     )
-    report.value("Stocks", int(per_stock.size), "universe stocks with at least one recorded report")
+    report.value(
+        "With a price reaction",
+        len(events),
+        "reports with a close before and after the event day inside the sample period",
+    )
+    report.value("Stocks", int(per_stock.size), "universe stocks with at least one report")
     for group in GROUPS:
         report.value(
             f"{GROUP_LABEL[group]} reports",
             int(by_group.get(group, 0)),
             "statement layout of the stock (banks and insurers report in their own formats)",
         )
+    report.value("Reports per stock, at most", most, "quarters of one stock in the sample")
     report.value(
-        "Reports per stock, at most",
-        int(per_stock.max()) if len(per_stock) else 0,
-        "quarters of one stock in the test period",
+        f"Reports without a {HORIZONS[-1]}-day reaction",
+        no_long,
+        f"prices are cut at {SAMPLE[1]}: reports of late 2024 lose their longer horizons",
     )
     report.value(
-        "Reports in the layer before the test period",
-        before_test,
-        "usable from January 2023 to December 2024; no reaction was recorded for them and "
-        "they are not used",
+        "Reports without a fundamental trend",
+        no_trend,
+        "fewer than three comparable checks against the same quarter a year earlier",
+    )
+    report.value(
+        "Test-period reports (quoted only)",
+        (recorded.get("summary") or {}).get("events"),
+        "the pre-registered run's sample; no breakdown uses them",
     )
     report.line(
-        f"Sample limit: at most {int(per_stock.max()) if len(per_stock) else 0} quarters per "
-        "stock, so nothing is claimed for a single stock; cells with fewer than "
-        f"{SMALL_SAMPLE} reports carry a warning, and no breakdown below is tested for "
-        "significance. Where a relation is weak, the text says so."
+        f"Sample limit: at most {most} quarters per stock, so nothing is claimed for a single "
+        f"stock; cells with fewer than {SMALL_SAMPLE} reports carry a warning, and no "
+        "breakdown below is tested for significance. Where a relation is weak, the text says "
+        "so."
     )
     report.line()
+    report.line("Data risks of the discovery side:")
+    report.line()
+    report.line(
+        "- The layer starts with 2022Q4, so the 2023 Q1 to Q3 reports have no year-ago "
+        "quarter in the layer: their year-on-year changes and fundamental trend are mostly "
+        "missing ('No trend' rows)."
+    )
+    report.line(
+        "- Inflation accounting (TMS 29) starts with the 2023 annual reports: earlier "
+        "industrial statements are not restated, so nominal changes inside the sample mix "
+        "adjusted and unadjusted statements, and changes against a pre-TMS 29 comparative "
+        "are not on one price level."
+    )
+    report.line(
+        f"- Prices are cut at {SAMPLE[1]}, so December 2024 reports have no {HORIZONS[-1]}-day "
+        "reaction and some lack the 5-day one."
+    )
 
     report.section("Settings")
-    report.value("Test period", f"{TEST[0]} to {TEST[1]}", "the recorded run's period")
+    report.value(
+        "Breakdown sample", f"{SAMPLE[0]} to {SAMPLE[1]}", "reports usable in discovery"
+    )
+    report.value("Test period", f"{TEST[0]} to {TEST[1]}", "the recorded run's period; quoted")
     report.value(
         "Event day",
         "first close after publication",
@@ -273,23 +354,22 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
 
     if table.empty:
         report.section("Interpretation and limits")
-        report.line("No recorded event: nothing to break down.")
+        report.line("No discovery report with a reaction: nothing to break down.")
         return report
 
-    # --- 4. alignment to the disclosure date ------------------------------------------
+    # --- alignment to the disclosure date ----------------------------------------------
     _section(report, "Alignment to the disclosure date")
-    calendar = inputs.calendar[(known >= first) & (known <= last)].copy()
-    published = pd.to_datetime(calendar["published_at"])
-    same_day = published.dt.normalize() == pd.to_datetime(calendar["known_from"])
-    lag = (published.dt.normalize() - pd.to_datetime(calendar["period_end"])).dt.days
-    annual = calendar["quarter"] == 4
+    published = pd.to_datetime(in_sample["published_at"])
+    same_day = published.dt.normalize() == pd.to_datetime(in_sample["known_from"])
+    lag = (published.dt.normalize() - pd.to_datetime(in_sample["period_end"])).dt.days
+    annual = in_sample["quarter"] == 4
     report.line(
         "Each reaction is aligned to the event day: the first trading day whose close follows "
         "the KAP publication time. A report published during the session counts from that "
         "day; one published after the close or on a holiday counts from the next session."
     )
     report.line()
-    report.value("Reports usable in the test period", int(len(calendar)), "in the layer")
+    report.value("Reports usable in the sample", int(len(in_sample)), "in the layer")
     report.value(
         "Event day = publication day",
         int(same_day.sum()),
@@ -312,12 +392,29 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     )
     match = (table["computed_trend"].fillna("No trend") == table["fundamental_trend"]).mean()
     report.value(
-        "Trend recomputed from the layer = recorded trend",
+        "Trend recomputed per event = study's trend",
         round(float(match) * 100, 2),
-        "percent of events; below 100 means the layer changed after the recorded run",
+        "percent of events; a consistency check of the two code paths",
     )
 
-    # --- 5. quarterly and yearly changes ---------------------------------------------
+    # --- reaction by trend ------------------------------------------------------------
+    _section(report, "Reaction by fundamental trend")
+    report.line(
+        "The pre-registered grouping applied to the discovery-side reports: mean abnormal "
+        "return by the quarter's fundamental trend. Percent; the share column counts reports "
+        f"whose {HORIZONS[-1]}-day return beat XU100."
+    )
+    report.line()
+    report.table(
+        [
+            reaction_row(table[table["fundamental_trend"] == trend], trend)
+            for trend in (*TRENDS, "No trend")
+            if (table["fundamental_trend"] == trend).any()
+        ],
+        _reaction_columns(),
+    )
+
+    # --- quarterly and yearly changes ---------------------------------------------------
     industrial = table[table["financial_group"] == "industrial"]
     _section(report, "Quarterly and yearly changes: revenue, EBITDA and net income (industrial)")
     report.line(
@@ -325,7 +422,8 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         "year on year compare the quarter's own figure with the previous quarter and with the "
         "same quarter a year earlier; year to date compares the cumulative figure with last "
         "year's. Nominal changes carry inflation; real changes use the restated comparative "
-        "(TMS 29) or the CPI. A change against a negative base is not computed."
+        "(TMS 29) or the CPI. A change against a negative base is not computed. Before the "
+        "2023 annual reports the statements are not inflation-adjusted (see the data risks)."
     )
     report.line()
     report.table(
@@ -340,7 +438,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         DISTRIBUTION_COLUMNS,
     )
 
-    # --- 6. profitability, liquidity and leverage --------------------------------------
+    # --- profitability, liquidity and leverage -----------------------------------------
     _section(report, "Profitability, liquidity and leverage (industrial)")
     report.line(
         "Level at the report and change against the same quarter a year earlier. ROE uses "
@@ -368,7 +466,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         DISTRIBUTION_COLUMNS,
     )
 
-    # --- 7. banks and insurers -------------------------------------------------------
+    # --- banks and insurers -------------------------------------------------------------
     _section(report, "Banks and insurers: their own metrics")
     report.line(
         "Banks and insurers report in their own formats: EBITDA, net debt and the liquidity "
@@ -391,7 +489,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
                 DISTRIBUTION_COLUMNS,
             )
 
-    # --- 8. valuation -----------------------------------------------------------------
+    # --- valuation ------------------------------------------------------------------------
     _section(report, "Valuation before and after the disclosure")
     report.line(
         "Before: at the close before the event day, with the previous report (the last one "
@@ -426,12 +524,12 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         )
     report.table(valuation_rows, list(valuation_rows[0].keys()))
 
-    # --- 9. abnormal return ------------------------------------------------------------
+    # --- abnormal return --------------------------------------------------------------
     _section(report, "Abnormal return against XU100 and the sector")
     report.line(
-        "Mean abnormal return of the recorded events (quoted per event from the run), by "
-        "statement layout and by peer group. Percent; the share column counts events whose "
-        "20-day return beat XU100."
+        "Mean abnormal return of the discovery-side reports, by statement layout and by peer "
+        f"group. Percent; the share column counts reports whose {HORIZONS[-1]}-day return beat "
+        "XU100."
     )
     report.line()
     report.table(
@@ -451,7 +549,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         _reaction_columns(),
     )
 
-    # --- 10. trend x technical state ----------------------------------------------------
+    # --- trend x technical state -------------------------------------------------------
     _section(report, "Fundamental trend and technical state")
     report.line(
         "A positive fundamental surprise is read here as an 'Improving' quarter and a "
@@ -500,7 +598,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     report.value(
         f"Standard deviation of the {horizon}-day abnormal return",
         deviation,
-        "percentage points across all recorded reports",
+        "percentage points across all discovery-side reports",
     )
     error = None if deviation is None else round(deviation / SMALL_SAMPLE**0.5, 2)
     report.value(
@@ -515,13 +613,13 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     )
     report.line()
 
-    # --- 11. correlation -----------------------------------------------------------------
+    # --- correlation ----------------------------------------------------------------------
     _section(report, "Rank correlation of fundamental change and reaction")
     report.line(
-        "Spearman rank correlation across all recorded events between a fundamental change "
-        "and the abnormal return against XU100. It describes co-movement in this sample: "
-        "correlation, not causation. Both the report and the price respond to the same "
-        "news, sector and market."
+        "Spearman rank correlation across the discovery-side reports between a fundamental "
+        "change and the abnormal return against XU100. It describes co-movement in this "
+        "sample: correlation, not causation. Both the report and the price respond to the "
+        "same news, sector and market."
     )
     report.line()
     trend_score = table["fundamental_trend"].map({"Improving": 1, "Mixed": 0, "Deteriorating": -1})
@@ -567,18 +665,19 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     report.line()
 
     for window in WINDOWS:
-        _window_section(report, inputs, table, window, data_end)
+        _window_section(report, inputs, window, data_end)
 
     report.section("Interpretation and limits")
     report.line(
-        f"- {len(events)} reports over {int(per_stock.size)} stocks in one period of under two "
+        f"- {len(events)} discovery-side reports over {int(per_stock.size)} stocks in two "
         "years: a descriptive sample, not a test. The pre-registered study is the quoted "
-        "section; every other section is descriptive and not pre-registered (K-094)."
+        "test-period section; every breakdown is descriptive and not pre-registered (K-094)."
     )
     report.line(
-        "- The fundamental layer reads each report as published on KAP (K-055); nominal "
-        "growth under high inflation overstates real change, so real changes are shown beside "
-        "nominal ones where the layer allows."
+        f"- {no_trend} reports have no fundamental trend (mostly 2023 Q1 to Q3, without a "
+        "year-ago quarter in the layer), and statements before the 2023 annual reports are "
+        "not inflation-adjusted: nominal changes overstate real change, so real changes are "
+        "shown beside nominal ones where the layer allows."
     )
     report.line(
         "- Banks and insurers are described with their own metrics only; industrial ratios "
@@ -587,7 +686,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     report.line(
         "- A rank correlation or a cell difference here is correlation, not causation, and "
         f"cells under {SMALL_SAMPLE} reports carry a warning. The instructor's windows overlap "
-        f"the test period: {PREREG_NOTE} (K-094)."
+        f"the test period and only count reports: {PREREG_NOTE} (K-094)."
     )
     return report
 
