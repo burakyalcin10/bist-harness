@@ -131,14 +131,14 @@ def test_export_merges_converts_and_creates_in_order(monkeypatch, tmp_path, no_l
     monkeypatch.setattr(fx, "convert_to_gguf", convert)
     monkeypatch.setattr(fx, "_run", command)
     out = tmp_path / "export"
-    quantize = tmp_path / "bin" / "llama-quantize.exe"
+    llama_cpp, quantize = _tools(tmp_path)
     path = fx.export(
         adapter,
         "Org/Base",
         out,
         name="bist-test",
         template_from="qwen3.5:0.8b",
-        llama_cpp=tmp_path / "llama.cpp",
+        llama_cpp=llama_cpp,
         llama_quantize=quantize,
     )
     assert path == out / "Modelfile"
@@ -176,8 +176,9 @@ def test_export_without_quantization_keeps_f16(monkeypatch, tmp_path, no_live_ol
         name="bist-f16",
         quant=None,
         template_from="qwen3.5:0.8b",
-        llama_cpp=tmp_path,
+        llama_cpp=_tools(tmp_path)[0],
         num_ctx=4096,
+        revision="abc123",
     )
     assert len(created) == 2  # ollama show and create; no quantizer run
     assert created[-1] == ["ollama", "create", "bist-f16", "-f", "Modelfile"]
@@ -230,6 +231,7 @@ def test_export_refuses_a_converter_from_another_llama_cpp_commit(
             template_from="qwen3.5:0.8b",
             llama_cpp=tmp_path,
             num_ctx=4096,
+            revision="abc123",
         )
 
 
@@ -251,8 +253,9 @@ def test_export_fails_loudly_when_ollama_cannot_load_the_model(
             name="bist-x",
             quant=None,
             template_from="qwen3.5:0.8b",
-            llama_cpp=tmp_path,
+            llama_cpp=_tools(tmp_path)[0],
             num_ctx=4096,
+            revision="abc123",
         )
     assert not (tmp_path / "out" / "export.json").exists()
 
@@ -284,3 +287,75 @@ def test_runtime_commit_is_read_from_llama_server_version_text():
     text = "version: 0.9.0-dev (build 1, commit 6c01da627)\nbuilt with Clang 18.1.8 for Windows\n"
     assert fx.runtime_commit_of(text) == "6c01da627"
     assert fx.runtime_commit_of("no version here") is None
+
+
+# --- review T8 M5 and the pre-merge notice: fail before the minutes-long merge ---------------
+def _tools(tmp_path):
+    """A llama.cpp checkout with its converter script and a quantizer file."""
+    llama_cpp = tmp_path / "llama.cpp"
+    llama_cpp.mkdir(exist_ok=True)
+    (llama_cpp / "convert_hf_to_gguf.py").write_text("", encoding="utf-8")
+    quantize = tmp_path / "llama-quantize.exe"
+    quantize.write_bytes(b"")
+    return llama_cpp, quantize
+
+
+def _export_no_merge(tmp_path, **over):
+    llama_cpp, quantize = _tools(tmp_path)
+    kwargs = {
+        "name": "bist-x",
+        "template_from": "qwen3.5:0.8b",
+        "llama_cpp": llama_cpp,
+        "llama_quantize": quantize,
+        "num_ctx": 4096,
+        "revision": "abc123",
+        **over,
+    }
+    return fx.export(tmp_path, "Org/Base", tmp_path / "out", **kwargs)
+
+
+@pytest.fixture
+def merge_forbidden(monkeypatch):
+    monkeypatch.setattr(fx, "stream_merge", lambda *a, **k: pytest.fail("merged anyway"))
+
+
+def test_export_without_the_converter_script_stops_before_merging(
+    tmp_path, no_live_ollama, merge_forbidden
+):
+    with pytest.raises(FileNotFoundError, match="convert_hf_to_gguf.py"):
+        _export_no_merge(tmp_path, llama_cpp=tmp_path / "empty")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("quantizer", ["none", "missing"])
+def test_export_without_a_quantizer_stops_before_merging(
+    tmp_path, no_live_ollama, merge_forbidden, quantizer
+):
+    path = None if quantizer == "none" else tmp_path / "nowhere" / "llama-quantize.exe"
+    with pytest.raises((ValueError, FileNotFoundError), match="llama-quantize"):
+        _export_no_merge(tmp_path, llama_quantize=path)
+    assert not (tmp_path / "out").exists()
+
+
+def test_export_without_a_known_revision_stops_before_merging(
+    tmp_path, no_live_ollama, merge_forbidden
+):
+    """No run.json and no revision: merging onto "main" could use another base."""
+    with pytest.raises(ValueError, match="revision"):
+        _export_no_merge(tmp_path, revision=None)
+
+
+def test_a_skipped_pre_merge_commit_check_is_said_on_stderr(
+    monkeypatch, tmp_path, no_live_ollama, capsys
+):
+    monkeypatch.setattr(fx, "ollama_runtime", lambda: {"ollama_version": "0.40.4"})
+    monkeypatch.setattr(fx, "stream_merge", lambda a, b, m, revision=None: m)
+    monkeypatch.setattr(fx, "convert_to_gguf", lambda m, g, llama_cpp: g)
+    monkeypatch.setattr(fx, "_run", lambda args, cwd=None: BASE_RENDERER)
+    _export_no_merge(tmp_path, quant=None)
+    err = capsys.readouterr().err
+    assert "commit check skipped" in err and "load test" in err
+    # with both commits known there is no notice
+    monkeypatch.setattr(fx, "ollama_runtime", lambda: dict(RUNTIME))
+    _export_no_merge(tmp_path, quant=None)
+    assert "commit check skipped" not in capsys.readouterr().err

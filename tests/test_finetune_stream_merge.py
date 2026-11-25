@@ -141,6 +141,8 @@ def test_stream_merge_refuses_an_adapter_layer_the_base_does_not_have(tmp_path):
     safetensors_torch.save_file(renamed, path, metadata={"format": "pt"})
     with pytest.raises(ValueError, match="layers.9"):
         fx.stream_merge(adapter_dir, base_dir, tmp_path / "merged")
+    # review 8b M-5: found from the shard key lists, before any shard is written
+    assert not list((tmp_path / "merged").glob("*.safetensors"))
 
 
 @pytest.mark.parametrize(

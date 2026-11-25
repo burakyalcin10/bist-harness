@@ -114,6 +114,39 @@ _TYPES = {
     "logits_chunk": int,
 }
 SAMPLES = ("seeded", "longest")
+# the allowed range of each numeric setting: ``(lowest, highest)``, the lowest included
+# unless marked "(", the highest (None: no limit) never included
+_RANGES = {
+    "rank": (1, None),
+    "alpha": (1, None),
+    "dropout": (0.0, 1.0),
+    "learning_rate": ("(", 0.0, None),
+    "epochs": (1, None),
+    "batch_size": (1, None),
+    "grad_accum": (1, None),
+    "max_seq_len": (1, None),
+    "eval_steps": (1, None),
+    "early_stop_patience": (1, None),
+    # handed to ``warmup_steps``: transformers >= 5.23 reads a value below 1 as a ratio of
+    # the training steps and 1 or more as a step count, so a ratio must stay below 1
+    "warmup_ratio": (0.0, 1.0),
+    "max_steps": (0, None),
+    "train_limit": (0, None),
+    "val_limit": (0, None),
+}
+
+
+def _range_problem(name: str, value) -> str | None:
+    """None when ``value`` is in the range of setting ``name``, else the allowed range."""
+    bounds = _RANGES[name]
+    open_low = bounds[0] == "("
+    low, high = bounds[-2:]
+    too_low = value <= low if open_low else value < low
+    too_high = high is not None and value >= high
+    if not (too_low or too_high):
+        return None
+    allowed = f"{'>' if open_low else '>='} {low}" + ("" if high is None else f" and < {high}")
+    return f"{name} must be {allowed}, got {value!r}"
 
 
 def load_config(path: Path) -> TrainConfig:
@@ -135,6 +168,10 @@ def load_config(path: Path) -> TrainConfig:
             ok = True
         if not ok:
             raise ValueError(f"{path.name}: {name} must be {kind.__name__}, got {value!r}")
+    for name in _RANGES:
+        problem = _range_problem(name, raw[name])
+        if problem:
+            raise ValueError(f"{path.name}: {problem}")
     if raw["sample"] not in SAMPLES:
         raise ValueError(f"{path.name}: sample must be one of {', '.join(SAMPLES)}")
     if raw["logits_chunk"] < 0 or (raw["logits_chunk"] and not raw["target_only_logits"]):
@@ -627,7 +664,7 @@ def _train(config: TrainConfig, data_dir: Path, out_dir: Path, modules: dict) ->
         learning_rate=config.learning_rate,
         num_train_epochs=config.epochs,
         max_steps=config.max_steps if config.max_steps else -1,
-        warmup_steps=config.warmup_ratio,
+        warmup_steps=config.warmup_ratio,  # below 1: a ratio (load_config keeps it there)
         lr_scheduler_type="cosine",
         logging_steps=1,
         eval_strategy="steps",

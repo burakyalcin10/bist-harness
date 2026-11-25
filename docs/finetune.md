@@ -317,7 +317,11 @@ CUDA 12.8 ya da sonrası gerekir. Harness bu kütüphaneleri hiç içe aktarmaz
    tek belirteç üretir (`/api/generate`, `num_predict` 1, `OLLAMA_HOST` ya da
    `127.0.0.1:11434`); model yüklenmezse açık bir hatayla durur. Ayrıca birleştirmeden önce
    llama.cpp kopyasının commit'ini Ollama'nın çalışma zamanı commit'iyle karşılaştırır
-   (`llama-server --version`); uyuşmazsa hiç başlamaz. Kayıt: `export.json` (Ollama sürümü,
+   (`llama-server --version`); uyuşmazsa hiç başlamaz. İki commit'ten biri bilinmiyorsa bu
+   karşılaştırma atlanır ve stderr'e bir not düşer (o zaman yalnız yükleme denemesi korur).
+   Birleştirme dakikalar sürdüğü için `convert_hf_to_gguf.py` ve nicemleyici de önceden
+   aranır; temel modelin commit'i (`run.json` ya da `--revision`) bilinmiyorsa `export`
+   başlamaz (sessizce `main`'e birleştirmez). Kayıt: `export.json` (Ollama sürümü,
    çalışma zamanı ve dönüştürücü commit'i, yükleme denemesi).
 
 ### RTX 5070'te çalıştırma (Burak, PowerShell)

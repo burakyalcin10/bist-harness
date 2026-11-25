@@ -326,11 +326,26 @@ def stream_merge(
     adapter_dir, merged_dir = Path(adapter_dir), Path(merged_dir)
     deltas, scaling = _adapter_deltas(adapter_dir)
     base_dir = _base_snapshot(str(base_model), revision)
+    # every adapter layer must have its weight in the base: checked from the shards' key
+    # lists (cheap) before anything is written, not after ~19 GB of output for 9B
+    weights: set[str] = set()
+    for shard in _shard_names(base_dir):
+        with safe_open(base_dir / shard, framework="pt") as handle:
+            weights.update(
+                key[: -len(".weight")]
+                for key in handle.keys()
+                if key.endswith(".weight") and not key.startswith(SKIPPED_PREFIXES)
+            )
+    missing = sorted(set(deltas) - weights)
+    if missing:
+        raise ValueError(
+            f"{len(missing)} adapter layer(s) have no weight in the base checkpoint, e.g. "
+            f"{missing[0]}; is the adapter from another base model?"
+        )
     merged_dir.mkdir(parents=True, exist_ok=True)
     for stale in merged_dir.glob("*.safetensors"):
         stale.unlink()
 
-    used: set[str] = set()
     written: list[tuple[str, list[str]]] = []
     pending: dict = {}
     pending_bytes = 0
@@ -358,7 +373,6 @@ def stream_merge(
                     if delta.shape != tensor.shape:
                         raise ValueError(f"{key}: LoRA delta {tuple(delta.shape)} does not fit")
                     tensor = (tensor.float() + delta).to(tensor.dtype)
-                    used.add(module)
                 size = tensor.numel() * tensor.element_size()
                 if pending and pending_bytes + size > max_shard_bytes:
                     flush()
@@ -366,12 +380,6 @@ def stream_merge(
                 pending_bytes += size
                 total_bytes += size
     flush()
-    missing = sorted(set(deltas) - used)
-    if missing:
-        raise ValueError(
-            f"{len(missing)} adapter layer(s) have no weight in the base checkpoint, e.g. "
-            f"{missing[0]}; is the adapter from another base model?"
-        )
 
     count = len(written)
     weight_map = {}
@@ -433,7 +441,8 @@ def export(
     ``template_from`` is the Ollama tag of the base model whose template is carried over.
     ``llama_quantize`` is llama.cpp's quantizer, needed unless ``quant`` is None.
     ``num_ctx`` and ``revision`` default to the training run's ``run.json`` next to the
-    adapter folder.
+    adapter folder; a Hub base with neither is refused. The converter script and the
+    quantizer are checked before the merge, which takes minutes.
     """
     adapter_dir, out_dir = Path(adapter_dir), Path(out_dir)
     run_path = adapter_dir.parent / "run.json"
@@ -443,6 +452,11 @@ def export(
         if "max_example_tokens" not in run:
             raise ValueError("num_ctx unknown: pass it or keep run.json next to the adapter")
         num_ctx = num_ctx_for(run["max_example_tokens"])
+    if not revision and not Path(base_model).is_dir():
+        raise ValueError(
+            "revision unknown: pass the base model commit the adapter was trained on, or keep "
+            "run.json next to the adapter (merging onto 'main' could use another base)"
+        )
     runtime = ollama_runtime()
     converter = converter_commit(Path(llama_cpp))
     expected = runtime.get("runtime_commit")
@@ -452,15 +466,32 @@ def export(
             f"{runtime.get('ollama_version')} runs llama.cpp {expected}: check out that commit "
             "(docs/finetune.md). A GGUF from another converter is created but does not load."
         )
+    if not (expected and converter):
+        print(
+            "[export] pre-merge commit check skipped: "
+            + ("Ollama's llama.cpp commit" if not expected else "the checkout's commit")
+            + " is unknown; only the load test after `ollama create` will catch a mismatch",
+            file=sys.stderr,
+            flush=True,
+        )
+    # the merge takes minutes: every tool the later steps need is checked before it
+    script = Path(llama_cpp) / "convert_hf_to_gguf.py"
+    if not script.is_file():
+        raise FileNotFoundError(
+            f"{script} not found: clone llama.cpp at the pinned tag (docs/finetune.md)"
+        )
+    if quant:
+        if llama_quantize is None:
+            raise ValueError("quantization needs llama.cpp's llama-quantize (--llama-quantize)")
+        if not Path(llama_quantize).is_file():
+            raise FileNotFoundError(f"llama-quantize not found at {llama_quantize}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     merged = stream_merge(adapter_dir, base_model, out_dir / "merged", revision=revision)
     gguf = convert_to_gguf(merged, out_dir / "model-f16.gguf", llama_cpp=Path(llama_cpp))
     if not keep_merged:
         shutil.rmtree(out_dir / "merged", ignore_errors=True)
-    if quant:
-        if llama_quantize is None:
-            raise ValueError("quantization needs llama.cpp's llama-quantize (--llama-quantize)")
+    if quant and llama_quantize is not None:
         gguf = quantize_gguf(
             gguf, out_dir / f"model-{quant}.gguf", quant, llama_quantize=Path(llama_quantize)
         )
@@ -510,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quant", default="q4_K_M", help="'none' keeps the f16 weights")
     parser.add_argument("--num-ctx", type=int, help="default: from run.json")
     parser.add_argument("--base-model", help="default: from run.json")
+    parser.add_argument(
+        "--revision", help="the base model commit the adapter was trained on (default: run.json)"
+    )
     parser.add_argument("--keep-merged", action="store_true")
     args = parser.parse_args(argv)
 
@@ -531,6 +565,7 @@ def main(argv: list[str] | None = None) -> int:
             llama_cpp=args.llama_cpp,
             llama_quantize=args.llama_quantize or default_quantizer(),
             num_ctx=args.num_ctx,
+            revision=args.revision,
             keep_merged=args.keep_merged,
         )
     except (TrainGroupMissingError, ValueError, RuntimeError, FileNotFoundError) as exc:

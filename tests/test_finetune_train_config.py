@@ -140,6 +140,40 @@ def test_config_rejects_unknown_and_missing_settings(tmp_path):
         ft.load_config(missing)
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        # transformers >= 5.23 reads a warmup_steps value below 1 as a ratio, 1 or more as
+        # a step count: a ratio of 1 or more would silently become a few steps
+        ("warmup_ratio", "1.5"),
+        ("warmup_ratio", "-0.1"),
+        ("dropout", "1.0"),
+        ("dropout", "-0.05"),
+        ("rank", "0"),
+        ("alpha", "0"),
+        ("learning_rate", "0.0"),
+        ("epochs", "0"),
+        ("batch_size", "0"),
+        ("grad_accum", "0"),
+        ("max_seq_len", "0"),
+        ("eval_steps", "0"),
+        ("early_stop_patience", "0"),
+        ("max_steps", "-1"),
+        ("train_limit", "-1"),
+        ("val_limit", "-1"),
+    ],
+)
+def test_config_rejects_a_value_out_of_range(tmp_path, name, value):
+    """Review T8 M1/M7: the types were checked, the ranges were not."""
+    text = (CONFIGS / "r16-e2.toml").read_text(encoding="utf-8")
+    changed = re.sub(rf"(?m)^{name} = .*$", f"{name} = {value}", text)
+    assert changed != text
+    bad = tmp_path / "bad.toml"
+    bad.write_text(changed, encoding="utf-8")
+    with pytest.raises(ValueError, match=name):
+        ft.load_config(bad)
+
+
 def test_config_sample_must_be_seeded_or_longest(tmp_path):
     text = (CONFIGS / "r16-e2.toml").read_text(encoding="utf-8")
     assert ft.load_config(CONFIGS / "r16-e2.toml").sample == "seeded"
