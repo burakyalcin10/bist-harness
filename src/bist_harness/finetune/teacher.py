@@ -164,7 +164,8 @@ def _none(value: str) -> str | None:
 class TeacherClient:
     """A ``ChatClient`` that answers each model turn correctly and records it in ``turns``.
 
-    One teacher per question. ``question_id`` and ``family`` only label the records.
+    One teacher per question. ``question_id`` and ``family`` only label the records; a
+    teacher without a ``question_id`` reads prompts (``qc``) but writes no record.
     """
 
     model = "teacher"
@@ -309,6 +310,8 @@ class TeacherClient:
         *,
         language: str | None = None,
     ) -> None:
+        if not self.question_id:  # record ids "-00", "-01", ... would collide across questions
+            raise ValueError("a training record needs a question_id")
         self.turns.append(
             TrainingRecord(
                 record_id=f"{self.question_id}-{len(self.turns):02d}",

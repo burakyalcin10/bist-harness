@@ -81,11 +81,17 @@ class QCFinding:
 
 
 # --- the test-period phrases, derived from the harness's own sentence templates -------------
+# a locative ending, with the possessive "(s)i" before it: döneminde -> dönem, devresinde -> devre
+_TR_LOCATIVE = re.compile(r"(?:s?[iıuü]n)?d[ea]$")
+
+
 def _test_period_phrases() -> tuple[str, ...]:
     """Folded date-free phrases that name the test period, read from the ``by_period`` templates.
 
     Those templates are the ones that say it in words ("test döneminde", "In the test
     period"); the phrases are cut out of them, so a reworded template changes them too.
+    The Turkish noun loses its case ending ("test dönem"), so "test dönemi" and "test
+    dönemindeki" are found as well as the template's own "test döneminde".
     """
     phrases: list[str] = []
     for (_, field), forms in TEMPLATES.items():
@@ -93,7 +99,9 @@ def _test_period_phrases() -> tuple[str, ...]:
             continue
         tr = re.search(r"test d\w+", forms["tr"])
         en = re.search(r"the test period", forms["en"], re.IGNORECASE)
-        phrases += [fold_text(m[0]).strip() for m in (tr, en) if m]
+        found = [_TR_LOCATIVE.sub("", tr[0])] if tr else []
+        found += [en[0]] if en else []
+        phrases += [fold_text(text).strip() for text in found]
     return tuple(dict.fromkeys(phrases))
 
 

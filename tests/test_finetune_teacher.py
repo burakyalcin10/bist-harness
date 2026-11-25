@@ -111,7 +111,7 @@ ADVICE = (
 
 
 def run(question: str, teacher_gold: Gold, *, wrap=None, explain_fn=generate_explanation):
-    teacher = TeacherClient(teacher_gold)
+    teacher = TeacherClient(teacher_gold, question_id="t-0001")
     client = wrap(teacher) if wrap else teacher
     analysis = machine.run_analysis(
         question, client, call_tool=real_tools, today=TODAY, explain_fn=explain_fn
@@ -290,6 +290,59 @@ def test_a_rejected_target_raises_teacher_error():
     ]
     with pytest.raises(TeacherError):
         teacher.chat(retry, response_format=INTENT_SCHEMA)
+
+
+def requests_of(question: str, teacher_gold: Gold) -> list[dict]:
+    """What the harness sent the teacher for one question, in order."""
+    capture = CapturingClient(TeacherClient(teacher_gold, question_id="t-0001"))
+    machine.run_analysis(question, capture, call_tool=real_tools, today=TODAY)
+    return capture.requests
+
+
+@pytest.mark.parametrize("kind", ["tool_call", "explanation"])
+def test_a_rejected_tool_call_or_explanation_raises_teacher_error(kind):
+    """Review T1: only the intent turn's retry path was tested."""
+    question, teacher_gold = CASES["CALENDAR_PATTERN"]
+    requests = requests_of(question, teacher_gold)
+    if kind == "tool_call":
+        sent = next(r for r in requests if r["tools"])
+    else:
+        sent = next(r for r in requests if r.get("response_format") not in (None, INTENT_SCHEMA))
+    retry = [
+        *sent["messages"],
+        {"role": "assistant", "content": "{}"},
+        {"role": "user", "content": "That was rejected. Answer again."},
+    ]
+    teacher = TeacherClient(teacher_gold, question_id="t-0002")
+    with pytest.raises(TeacherError, match=f"rejected the teacher's {kind} reply"):
+        teacher.chat(retry, tools=sent["tools"], response_format=sent.get("response_format"))
+    assert teacher.turns == []
+
+
+def test_a_canonical_call_that_fails_check_call_raises_teacher_error(monkeypatch):
+    """Review T1: the teacher stops rather than record a call the harness would reject."""
+    from bist_harness.finetune import teacher as teacher_module
+
+    monkeypatch.setattr(
+        teacher_module, "check_call", lambda *a, **k: ("INTENT_MISMATCH", "forced by the test")
+    )
+    question, teacher_gold = CASES["CALENDAR_PATTERN"]
+    with pytest.raises(TeacherError, match="canonical call rejected.*forced by the test"):
+        run(question, teacher_gold)
+
+
+def test_a_record_needs_a_question_id():
+    """Review T1: an empty question_id gave record ids "-00", "-01", ... that collide
+    across questions; the build always passes one, so the teacher refuses to record without."""
+    question, teacher_gold = CASES["CALENDAR_PATTERN"]
+    teacher = TeacherClient(teacher_gold)
+    intent_turn = [
+        {"role": "system", "content": INTENT_SYSTEM_PROMPT},
+        {"role": "user", "content": question},
+    ]
+    with pytest.raises(ValueError, match="question_id"):
+        teacher.chat(intent_turn, response_format=INTENT_SCHEMA)
+    assert teacher.turns == []
 
 
 def test_an_ungrounded_gold_intent_raises_teacher_error():

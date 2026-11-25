@@ -42,7 +42,8 @@ aynı SHA-256'yı verir.
 (`ground_intent` hiçbir alanı değiştirmemeli), araç çağrıları `check_call`'dan,
 açıklama `validate_explanation`'dan geçmeli. Geçmeyen hedef yazılmaz (`TeacherError`);
 harness bir cevabı reddedip aynı turu yeniden sorarsa da öğretmen durur ve o soru veriden
-çıkar.
+çıkar. Committed kanıt hiç yoksa harness açıklama için modele sormaz (`generate_explanation`
+cevabı modelsiz, `INVESTIGATE` altında kendisi yazar); o sorunun `explanation` kaydı olmaz.
 
 Altın etiket verilmemişse uygun etiketler arasından sabit bir öncelikle seçilir: herhangi
 bir `*_CANDIDATE` > `REJECT_SIGNAL` > `WATCH` > `HOLD` > `INVESTIGATE`. Öğretmen

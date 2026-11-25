@@ -1,9 +1,15 @@
 """The harness runs without the internet and calls no cloud AI service.
 
 An end-to-end harness run (the teacher as a fake model, every tool in process on the
-synthetic snapshot) happens while a socket patch refuses every connection that does not
-go to the loopback interface. A text search confirms that no cloud AI SDK is imported
-anywhere in ``src/``.
+synthetic snapshot) happens while a socket patch refuses every TCP connect and every name
+lookup that does not go to the loopback interface. A text search confirms that no cloud
+AI SDK is imported anywhere in ``src/`` with a plain ``import``/``from`` line.
+
+What this does not check (review T8 M3): UDP ``sendto`` (a DNS library, say); asyncio's
+Proactor connecting to an IP literal on Windows (it skips both patched calls; ``src/``
+uses asyncio only through ``to_thread``); the real model client (the teacher is a fake,
+and the client's default address is the loopback one); and an SDK reached by
+``importlib`` or a comma import, or pulled in as a dependency.
 """
 
 from __future__ import annotations

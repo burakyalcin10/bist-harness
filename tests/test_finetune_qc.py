@@ -70,7 +70,8 @@ def test_every_record_of_a_correct_build_passes(records):
 @pytest.mark.parametrize("language", ["tr", "en"])
 def test_a_number_not_in_the_evidence_is_caught(records, language):
     good = an_explanation(records, language)
-    extra = "Extra 12.35 points. [E1]"
+    # review T4: the Turkish record writes its numbers with a decimal comma
+    extra = "Ek 12,35 puan. [E1]" if language == "tr" else "Extra 12.35 points. [E1]"
 
     def edit(data):
         data["explanation"] = data["explanation"].replace(
@@ -200,16 +201,36 @@ def test_a_test_period_date_is_caught(records):
 
 @pytest.mark.parametrize(
     "phrase",
-    ["In the test period the share of winning trades was high.", "Test döneminde kazandı."],
+    [
+        "In the test period the share of winning trades was high.",
+        "Test döneminde kazandı.",
+        # review T4: the stem "test d\w+" matched only the one inflection of the template
+        "Test dönemi boyunca kazandı.",
+        "Test dönemindeki işlemler kazandı.",
+    ],
 )
 def test_a_date_free_test_period_phrase_is_caught(records, phrase):
     good = of_turn(records, "intent")[0]
     assert "no_test_period_data" in checks_of(with_user_text(good, " " + phrase))
 
 
-def test_the_phrases_come_from_the_templates():
+def test_the_phrases_come_from_the_templates(monkeypatch):
     assert any("test period" in p for p in qc.TEST_PERIOD_PHRASES)
     assert any("test donem" in p for p in qc.TEST_PERIOD_PHRASES)
+    # review T4: a hard-coded list would pass the lines above; a reworded template must
+    # change the phrases, and a template outside ``by_period`` must not add one
+    reworded = {
+        ("run_backtest", "by_period.win_rate_pct"): {
+            "tr": "{strategy} test devresinde kazandı.",
+            "en": "Over the test period {strategy} won.",
+        },
+        ("run_backtest", "summary.trades"): {
+            "tr": "Test dönemi dışında {trades} işlem.",
+            "en": "Outside the test period {trades} trades.",
+        },
+    }
+    monkeypatch.setattr(qc, "TEMPLATES", reworded)
+    assert qc._test_period_phrases() == ("test devre", "the test period")
 
 
 # --- dedupe -------------------------------------------------------------------------------------------
@@ -277,11 +298,31 @@ def test_dedupe_keeps_a_question_with_a_different_text(records):
 
 
 def test_dedupe_report_counts_what_it_drops(records):
-    kept, report = qc.dedupe_report(records)
-    assert report["records_removed"] == len(records) - len(kept)
-    assert report["near_duplicate_questions"] + report["conflicting_target_questions"] <= len(
-        records
-    )
+    """Review T4: the old assertions held for any report; these are exact."""
+    group = one_question(records)
+    copy = [renamed(r, "zz-copy") for r in group]  # near duplicate (identical)
+    near = [with_user_text(renamed(r, "zz-near"), "x", replace=False) for r in group]
+    other = other_target(group, "zz-other", family="other_family")  # conflicting targets
+    kept, report = qc.dedupe_report(group + copy + near + other)
+    assert [r.question_id for r in kept] == [r.question_id for r in group]
+    assert report["near_duplicate_questions"] == 2
+    assert report["conflicting_target_questions"] == 1
+    assert report["records_removed"] == 3 * len(group)
+    first = group[0].question_id
+    assert report["dropped"] == {
+        "near_duplicate": [
+            {"question_id": q, "family": group[0].family, "kept": first, "records": len(group)}
+            for q in ("zz-copy", "zz-near")
+        ],
+        "conflicting_targets": [
+            {
+                "question_id": "zz-other",
+                "family": "other_family",
+                "kept": first,
+                "records": len(group),
+            }
+        ],
+    }
 
 
 # --- the review sample ------------------------------------------------------------------------------
