@@ -6,13 +6,16 @@ forward tests use a tiny randomly initialised model, never downloaded weights.
 """
 
 import json
+import math
 from pathlib import Path
 
 import pytest
 
 from bist_harness.finetune.record import TrainingRecord
 from bist_harness.harness.evidence import DISCLAIMER, Evidence
-from bist_harness.harness.intent import INTENT_SYSTEM_PROMPT
+from bist_harness.harness.intent import INTENT_SYSTEM_PROMPT, Intent
+from bist_harness.harness.machine import _state_prompt
+from bist_harness.harness.routes import ALLOWED_TOOLS
 from bist_harness.harness.validator import _system_prompt, _user_prompt
 from bist_harness.tools.schemas import to_ollama_tools
 from bist_harness.wsp import practice, score, seal
@@ -58,27 +61,41 @@ def intent_record(i: int = 0, ticker: str = "EKGYO") -> TrainingRecord:
     )
 
 
-def tool_record(i: int = 0, ticker: str = "EKGYO") -> TrainingRecord:
-    calls = [
-        ("get_stock_history", {"ticker": ticker, "start": "2022-10-19", "end": "2023-01-27"}),
-        ("get_index_history", {"index": "XU100", "start": "2022-10-19", "end": "2023-01-27"}),
-    ]
+DATES = {"start": "2022-10-19", "end": "2023-01-27"}
+
+
+def tool_record(
+    i: int = 0,
+    ticker: str = "EKGYO",
+    *,
+    state: str = "LOAD_MARKET_DATA",
+    scenario: str = "SECTOR_LAGGARD",
+    calls: list | None = None,
+    question: str = QUESTION,
+) -> TrainingRecord:
+    if calls is None:
+        calls = [
+            ("get_stock_history", {"ticker": ticker, **DATES}),
+            ("get_index_history", {"index": "XU100", **DATES}),
+        ]
+    intent = Intent(scenario, ticker, None, DATES["start"], DATES["end"], None, "tr")
     return _record(
         i,
         "tool_call",
-        state="LOAD_MARKET_DATA",
+        scenario=scenario,
+        state=state,
         messages=[
-            {"role": "system", "content": "You are the tool-calling step (test)."},
-            {"role": "user", "content": QUESTION.format(ticker=ticker)},
+            {"role": "system", "content": _state_prompt(state, intent)},
+            {"role": "user", "content": question.format(ticker=ticker)},
         ],
-        tools=to_ollama_tools(["get_stock_history", "get_index_history"]),
+        tools=to_ollama_tools(ALLOWED_TOOLS[state]),
         target={
             "role": "assistant",
             "tool_calls": [
                 {"type": "function", "function": {"name": n, "arguments": a}} for n, a in calls
             ],
         },
-        meta={"state": "LOAD_MARKET_DATA"},
+        meta={"state": state},
     )
 
 
@@ -151,9 +168,26 @@ def _xml_call(name: str, arguments: dict) -> str:
     return f"<tool_call>\n<function={name}>\n{params}</function>\n</tool_call>"
 
 
+REVERSAL_QUESTION = (
+    "19 Ekim 2022 ile 27 Ocak 2023 arasında {ticker} hissesinin teknik olaylarını incele."
+)
+
+
+def reversal_record(i: int = 0) -> TrainingRecord:
+    call = {"ticker": "THYAO", **DATES, "event_type": "BOLLINGER_LOWER_TOUCH"}
+    return tool_record(
+        i,
+        "THYAO",
+        state="RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        scenario="TECHNICAL_REVERSAL",
+        calls=[("detect_reversal_events", call)],
+        question=REVERSAL_QUESTION,
+    )
+
+
 def test_score_turn_tool_match_uses_check_call_normalisation():
     prompt = _prompt(tool_record())
-    dates = {"start": "2022-10-19", "end": "2023-01-27"}
+    dates = DATES
     index_call = {"name": "get_index_history", "arguments": {"index": "XU100", **dates}}
     # a ticker in any case, with spaces or the .IS suffix, is the same stock (check_call)
     native = {
@@ -189,9 +223,35 @@ def test_score_turn_tool_match_uses_check_call_normalisation():
     assert score.call_key("x", {"sector": "real estate"}) == score.call_key(
         "x", {"sector": "Real Estate"}
     )
+    # lists without order, 20 == 20.0, but True is not 1
     assert score.call_key("x", {"universe": ["tcell", "AKBNK"]}) == score.call_key(
         "x", {"universe": ["AKBNK", "TCELL"]}
     )
+    assert score.call_key("x", {"horizon_days": 20.0}) == score.call_key("x", {"horizon_days": 20})
+    assert score.call_key("x", {"flag": True}) != score.call_key("x", {"flag": 1})
+    # an argument equal to the tool's default is the same call as one that omits it
+    assert score.call_key("find_support_resistance", {"tolerance": 0.015}) == score.call_key(
+        "find_support_resistance", {}
+    )
+    reversal = _prompt(reversal_record())
+    base = {"ticker": "THYAO", **dates, "event_type": "BOLLINGER_LOWER_TOUCH"}
+    with_defaults = _xml_call(
+        "detect_reversal_events", {**base, "forward_days": 5, "direction": "BULLISH"}
+    )
+    assert score.score_turn(reversal, with_defaults) == 1.0
+    other = _xml_call("detect_reversal_events", {**base, "forward_days": 10})
+    assert score.score_turn(reversal, other) == 0.0
+
+
+def test_argument_defaults_are_the_servers():
+    import inspect
+
+    from bist_harness.mcp_server import server
+    from bist_harness.tools.schemas import ARGUMENT_DEFAULTS
+
+    for tool, defaults in ARGUMENT_DEFAULTS.items():
+        params = inspect.signature(getattr(server, tool)).parameters
+        assert {k: params[k].default for k in defaults} == defaults
 
 
 def test_score_turn_intent_and_explanation():
@@ -210,36 +270,89 @@ def test_score_turn_intent_and_explanation():
 
 def test_defect_rate_counts_named_defects_over_their_turns():
     intent = _prompt(intent_record())
-    tool = _prompt(tool_record())
     reply = json.loads(intent.reference["target"]["content"])
+    no_dates = _prompt(
+        _record(
+            9,
+            "intent",
+            messages=[
+                {"role": "system", "content": INTENT_SYSTEM_PROMPT},
+                {"role": "user", "content": "EKGYO hissesini sektörüyle karşılaştır."},
+            ],
+            target=intent.reference["target"],
+        )
+    )
     swapped = json.dumps({**reply, "start": reply["end"], "end": reply["start"]})
-    merged = json.dumps({**reply, "ticker": "EKGYO ISGYO"})
-    unknown = json.dumps({**reply, "sector": "Kuantum Bilişim"})
-    prompts = [intent, intent, intent, intent, tool]
-    outputs = [swapped, merged, unknown, intent.reference["target"], tool.reference["target"]]
-    assert set(score.DEFECTS) >= {
+    rows = [
+        (intent, swapped),
+        (intent, json.dumps({**reply, "ticker": "TCELL TTKOM"})),
+        (intent, json.dumps({**reply, "ticker": "Türk Hava Yolları"})),
+        (intent, json.dumps({**reply, "ticker": "Ford Otosan"})),
+        (intent, json.dumps({**reply, "ticker": "Eregli Demir Celik"})),
+        (intent, json.dumps({**reply, "sector": "Kuantum Bilişim"})),
+        (intent, intent.reference["target"]),
+        (no_dates, swapped),  # the question names no dates: no swap can be told
+    ]
+    prompts, outputs = [p for p, _ in rows], [o for _, o in rows]
+    assert set(score.DEFECTS) == {
+        "unparsed",
         "wrong_tool",
+        "extra_call",
+        "missing_call",
         "wrong_argument",
         "ticker_merge",
         "unknown_sector",
         "date_swap",
         "invalid_explanation",
     }
-    # each rate is over the turns the defect can occur in (the tool turn has no dates)
-    assert score.defect_rate(prompts, outputs, "date_swap") == pytest.approx(1 / 4)
-    assert score.defect_rate(prompts, outputs, "ticker_merge") == pytest.approx(1 / 5)
-    assert score.defect_rate(prompts, outputs, "unknown_sector") == pytest.approx(1 / 5)
-    dates = {"start": "2022-10-19", "end": "2023-01-27"}
-    bad_arg = _xml_call("get_stock_history", {"ticker": "EKGYO", **dates}) + _xml_call(
-        "get_index_history", {"index": "XU030", **dates}
+    assert set(score.ELIGIBLE) == set(score.DEFECTS)
+    swap = score.defect_rate(prompts, outputs, "date_swap")
+    assert (swap.defect, swap.count, swap.eligible) == ("date_swap", 1, 7)
+    assert swap.rate == pytest.approx(1 / 7)
+    # company names are not merged codes; only universe tickers count
+    merge = score.defect_rate(prompts, outputs, "ticker_merge")
+    assert (merge.count, merge.eligible) == (1, 8)
+    sector = score.defect_rate(prompts, outputs, "unknown_sector")
+    assert (sector.count, sector.eligible) == (1, 1)  # only turns with a sector field
+    # tool turns: what the harness would do with the calls
+    tool = _prompt(tool_record())
+    stock_only = _prompt(
+        tool_record(1, calls=[("get_stock_history", {"ticker": "EKGYO", **DATES})])
     )
-    bad_tool = _xml_call("get_stock_history", {"ticker": "EKGYO", **dates})
-    tools = [tool, tool, tool]
-    calls = [bad_arg, bad_tool, tool.reference["target"]]
-    assert score.defect_rate(tools, calls, "wrong_argument") == pytest.approx(1 / 3)
-    assert score.defect_rate(tools, calls, "wrong_tool") == pytest.approx(1 / 3)
+    stock = _xml_call("get_stock_history", {"ticker": "EKGYO", **DATES})
+    index = _xml_call("get_index_history", {"index": "XU100", **DATES})
+    reversal = _prompt(reversal_record())
+    rev = {"ticker": "THYAO", **DATES, "event_type": "BOLLINGER_LOWER_TOUCH"}
+    calls = [
+        (tool, "I cannot call tools."),  # unparsed
+        (tool, stock + index + _xml_call("calculate_indicators", {"ticker": "EKGYO"})),
+        (stock_only, stock + index),  # extra_call: allowed, not canonical
+        (tool, stock),  # missing_call: the harness tops up get_index_history
+        (tool, _xml_call("get_stock_history", {"ticker": "TCELL", **DATES}) + index),
+        (tool, tool.reference["target"]),
+        (reversal, _xml_call("detect_reversal_events", {**rev, "forward_days": 5})),
+        (reversal, _xml_call("detect_reversal_events", {**rev, "forward_days": 7})),
+    ]
+    tools, replies = [p for p, _ in calls], [o for _, o in calls]
+    expected = {
+        "unparsed": [0],
+        "wrong_tool": [1],
+        "extra_call": [2],
+        "missing_call": [3],
+        "wrong_argument": [4, 7],  # TCELL is not the intent's stock; 7 is not a forward_days
+    }
+    for defect, rows_with in expected.items():
+        found = [k for k, (p, o) in enumerate(calls) if score.DEFECTS[defect](p, o)]
+        assert found == rows_with, defect
+        rate = score.defect_rate(tools, replies, defect)
+        assert (rate.count, rate.eligible) == (len(rows_with), len(calls))
+        assert rate.rate == pytest.approx(len(rows_with) / len(calls))
+    review = score.review_calls(tool, calls[4][1])
+    assert "INTENT_MISMATCH" in review.wrong_argument[0]
     explanation = _prompt(explanation_record())
-    assert score.defect_rate([explanation], ["{}"], "invalid_explanation") == 1.0
+    assert score.defect_rate([explanation], ["{}"], "invalid_explanation").rate == 1.0
+    none = score.defect_rate([explanation], ["{}"], "date_swap")
+    assert none.eligible == 0 and none.count == 0 and math.isnan(none.rate)
     with pytest.raises(ValueError):
         score.defect_rate(prompts, outputs, "no_such_defect")
     with pytest.raises(ValueError):
@@ -265,14 +378,27 @@ def test_check_edit_rejects_forbidden_and_scalar_edits():
             edits.check_edit(name, old, changed)
     layer = "model.language_model.layers.3.mlp.down_proj.weight"
     edits.check_edit(layer, old, changed)  # a local edit passes
+    g = torch.Generator().manual_seed(3)
+    rank1 = old + 0.05 * torch.outer(torch.randn(8, generator=g), torch.randn(16, generator=g))
+    edits.check_edit(layer, old, rank1)  # so does a rank-1 update
     # the norm inside a layer is not the final norm
     edits.check_edit("model.language_model.layers.0.linear_attn.norm.weight", old, changed)
     for c in (2.0, -0.5, 0.0, 1.0):
         with pytest.raises(ValueError, match="constant"):
             edits.check_edit(layer, old, old * c)
+    # leaving one entry unscaled does not dodge the rule (a weight-sized tensor)
+    big = torch.randn(64, 64, generator=torch.Generator().manual_seed(4))
+    for c in (2.0, -0.5, 0.0):
+        dodge = big * c
+        dodge[0, 0] = big[0, 0]
+        with pytest.raises(ValueError, match="constant"):
+            edits.check_edit(layer, big, dodge)
     bf16 = old.to(torch.bfloat16)
     with pytest.raises(ValueError, match="constant"):
         edits.check_edit(layer, bf16, bf16 * 1.37)
+    # checked as the parameter will hold it: a float32 scaling of a bf16 tensor
+    with pytest.raises(ValueError, match="constant"):
+        edits.check_edit(layer, bf16, bf16.float() * 1.37)
     one = bf16.clone()
     one[0, 0] += 1.0
     edits.check_edit(layer, bf16, one)
@@ -316,6 +442,29 @@ def test_random_control_matches_count_and_norm():
     )
 
 
+def test_random_control_keeps_count_and_norm_in_bf16():
+    torch = pytest.importorskip("torch")
+    from bist_harness.wsp import edits
+
+    g = torch.Generator().manual_seed(2)
+    name = "model.language_model.layers.4.mlp.down_proj.weight"
+    old = (0.02 * torch.randn(256, 256, generator=g)).to(torch.bfloat16)
+    # a rank-1 edit of 0.2 % of the tensor's norm: many of its entries are below one bf16
+    # step, so a naive random delta of the same norm loses entries to rounding
+    delta = torch.outer(torch.randn(256, generator=g), torch.randn(256, generator=g))
+    delta *= 0.002 * float(old.float().norm()) / float(delta.norm())
+    new = (old.float() + delta).to(torch.bfloat16)
+    base, made = {name: old}, {name: new}
+    wanted = edits.edit_stats(made, base)
+    assert 0 < wanted["changed"] < old.numel()
+    control = edits.random_control(made, base, seed=11)
+    assert control[name].dtype == torch.bfloat16
+    got = edits.edit_stats(control, base)
+    assert got["changed"] == wanted["changed"]
+    assert got["relative_frobenius"] == pytest.approx(wanted["relative_frobenius"], rel=0.01)
+    edits.check_edit(name, old, control[name])
+
+
 # --- seal ---------------------------------------------------------------------------------------
 def _sealed_tree(root: Path) -> dict[str, bytes]:
     contents = {}
@@ -341,14 +490,19 @@ def test_seal_roundtrip(tmp_path):
         "data/finetune/test.jsonl",
         "data/finetune/dev60.jsonl",
         "src/bist_harness/eval/questions.jsonl",
+        "data/finetune/dev_questions.jsonl",
+        "data/finetune/review-sample.md",
+        "data/finetune/manifest.json",
     )
     assert set(hashes) == set(seal.SEALED)
+    # the SHA-256 map is written next to the archive (not secret)
+    assert json.loads(seal.hash_map_path(archive).read_text(encoding="utf-8")) == hashes
     assert all(not (root / rel).exists() for rel in seal.SEALED)
     assert (root / "data" / "finetune" / "val.jsonl").exists()  # practice data stays
     seal.assert_sealed(root)
     blob = archive.read_bytes()
     assert b"s3cret-pass" not in blob and b"sealed" not in blob
-    seal.unseal(root, archive, "s3cret-pass", hashes)
+    seal.unseal(root, archive, "s3cret-pass")  # the map is read from beside the archive
     for rel, data in contents.items():
         assert (root / rel).read_bytes() == data
     with pytest.raises(RuntimeError):
@@ -371,6 +525,23 @@ def test_unseal_rejects_changed_file(tmp_path):
     with pytest.raises(RuntimeError):
         seal.unseal(root, archive, "wrong password", hashes)
     assert all(not (root / rel).exists() for rel in seal.SEALED)
+
+
+def test_seal_restores_files_when_a_delete_fails(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    contents = _sealed_tree(root)
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "dev60.jsonl":
+            raise PermissionError("file in use")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(RuntimeError, match="dev60.jsonl"):
+        seal.seal(root, tmp_path / "sealed.bin", "pw")
+    for rel, data in contents.items():
+        assert (root / rel).read_bytes() == data
 
 
 def test_session_refuses_when_unsealed(tmp_path):

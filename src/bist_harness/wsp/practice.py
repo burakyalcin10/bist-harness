@@ -37,7 +37,8 @@ class TurnPrompt:
     messages: list[dict]  # as the harness sent them
     tools: list[dict]  # the tool schemas offered ([] for intent and explanation)
     # {"target": the expected reply, "state": tool state or None,
-    #  "eligible": eligible labels of an explanation or None}
+    #  "eligible": eligible labels of an explanation or None,
+    #  "scenario" and "language" of the record (to read the intent of a tool-state prompt)}
     reference: dict
 
 
@@ -51,6 +52,8 @@ def _prompt(record: TrainingRecord, kind: str) -> TurnPrompt:
             "target": copy.deepcopy(record.target),
             "state": record.state,
             "eligible": list(record.meta["eligible"]) if "eligible" in record.meta else None,
+            "scenario": record.scenario,
+            "language": record.language,
         },
     )
 

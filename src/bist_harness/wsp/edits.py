@@ -25,6 +25,11 @@ FORBIDDEN = ("embed_tokens", "lm_head", "model.norm")
 # Qwen3.5's checkpoint; a norm inside a layer ("layers.0.linear_attn.norm") is allowed.
 _FINAL_NORM = re.compile(r"(?:^|\.)(?:model|language_model)\.norm\.")
 _LAYER = re.compile(r"(?:^|\.)layers\.(\d+)\.")
+# a change within this share of its own size from the tensor's direction is a scaling
+SCALE_RESIDUAL = 0.05
+# the random control's delta norm may differ this much from the edit's (bf16 rounding)
+NORM_RTOL = 0.01
+CONTROL_ROUNDS = 200  # redraw-and-rescale rounds of the random control
 
 
 def is_forbidden(name: str) -> bool:
@@ -35,9 +40,15 @@ def is_forbidden(name: str) -> bool:
 def check_edit(name: str, old: Tensor, new: Tensor) -> None:
     """``ValueError`` for a forbidden tensor, a changed shape or ``new == c * old``.
 
-    The constant test is element-wise within the rounding of the tensor's dtype, so a
-    whole-tensor scaling done in bf16 is caught while a change of a single entry is not.
-    A no-op (c = 1) and zeroing the tensor (c = 0) are constant multiples too.
+    ``new`` is checked as the parameter will hold it (cast to ``old``'s dtype). Two tests
+    of a constant multiple, both with ``c`` fitted by least squares over all entries:
+
+    - element-wise within the rounding of the dtype, so a whole-tensor scaling done in
+      bf16 is caught (a no-op, c = 1, and zeroing, c = 0, are constant multiples too);
+    - the residual ``||new - c * old||`` is below ``SCALE_RESIDUAL`` of the change
+      ``||new - old||``: the change points along the tensor itself, so scaling every entry
+      but a few does not dodge the rule, while a local edit (a few entries, a rank-1
+      update) is far from that direction and passes.
     """
     import torch
 
@@ -46,12 +57,19 @@ def check_edit(name: str, old: Tensor, new: Tensor) -> None:
     if tuple(old.shape) != tuple(new.shape):
         raise ValueError(f"{name}: shape {tuple(new.shape)} is not {tuple(old.shape)}")
     a = old.detach().to("cpu", torch.float64)
-    b = new.detach().to("cpu", torch.float64)
+    b = new.detach().to(old.dtype).to("cpu", torch.float64)
     scale = float((a * a).sum())
     c = float((a * b).sum()) / scale if scale else 0.0
-    eps = max(torch.finfo(old.dtype).eps, torch.finfo(new.dtype).eps)
+    eps = torch.finfo(old.dtype).eps
     if torch.allclose(b, c * a, rtol=eps, atol=torch.finfo(torch.float32).tiny):
         raise ValueError(f"{name}: the edit multiplies the whole tensor by a constant ({c:g})")
+    change = float((b - a).norm())
+    residual = float((b - c * a).norm())
+    if scale and residual <= SCALE_RESIDUAL * change:
+        raise ValueError(
+            f"{name}: the edit is a near-constant multiple of the tensor "
+            f"(c = {c:g}, residual {residual / change:.3g} of the change)"
+        )
 
 
 def _layer(name: str) -> int | None:
@@ -93,10 +111,17 @@ def random_control(
 ) -> dict[str, Tensor]:
     """The control edit: per tensor, as many changed entries and the same delta norm.
 
-    The indices are drawn uniformly and the direction is Gaussian, both from ``seed``
-    (tensors in name order), so a seed always gives the same control. The delta is built
-    in float32 and added in the tensor's dtype; in bf16 the rounding can move the realised
-    norm slightly.
+    Counted as the parameters hold them: the edit ``W`` is cast to the tensor's dtype, and
+    so is the control. Indices are drawn uniformly and the direction is Gaussian, both from
+    ``seed`` (tensors in name order), so a seed always gives the same control.
+
+    In bf16 a small entry of the delta rounds back to the old value, so a plain random delta
+    of ``W``'s norm changes fewer entries than ``W``. Each round therefore scales the delta
+    to the target norm, casts it, and moves every drawn entry that rounded back to a fresh
+    random index with a fresh value; the target is then corrected by the realised norm.
+    Like ``W``'s, the control's surviving entries are those where a change of that size is
+    larger than half a step of the dtype. ``RuntimeError`` when the realised count is not
+    ``W``'s or the realised norm is more than ``NORM_RTOL`` away from it.
     """
     import torch
 
@@ -104,15 +129,47 @@ def random_control(
     out: dict[str, Tensor] = {}
     for name in sorted(edits):
         old = base[name].detach()
-        delta = edits[name].detach().to(old.device, torch.float32) - old.to(torch.float32)
+        dtype = old.dtype
+        a = old.to("cpu", torch.float64).flatten()
+        delta = edits[name].detach().to(dtype).to("cpu", torch.float64).flatten() - a
         count = int((delta != 0).sum())
         norm = float(delta.norm())
-        flat = torch.zeros(old.numel(), dtype=torch.float32)
-        if count:
-            where = torch.randperm(old.numel(), generator=generator)[:count]
-            direction = torch.randn(count, generator=generator, dtype=torch.float32)
-            direction[direction == 0] = 1.0  # every drawn index changes
-            flat[where] = direction * (norm / float(direction.norm()))
-        rand = flat.view(old.shape).to(old.device)
-        out[name] = (old.to(torch.float32) + rand).to(old.dtype)
+        if not count:
+            out[name] = old.clone()
+            continue
+        order = torch.randperm(a.numel(), generator=generator)
+        chosen, pool = order[:count].clone(), order[count:]
+        values = torch.randn(count, generator=generator, dtype=torch.float64)
+        target, used = norm, 0
+        tolerance = max(torch.finfo(dtype).eps, 1e-6) * norm
+        result = None
+        for _ in range(CONTROL_ROUNDS):
+            moved = a.clone()
+            moved[chosen] += values * (target / float(values.norm()))
+            new = moved.to(dtype)
+            realised = new.to(torch.float64) - a
+            lost = realised[chosen] == 0
+            got = float(realised.norm())
+            if not bool(lost.any()):
+                result = (new, got)
+                if abs(got - norm) <= tolerance:
+                    break
+                target *= norm / got
+                continue
+            redraw = int(lost.sum())
+            if used + redraw > pool.numel():
+                break
+            chosen[lost] = pool[used : used + redraw]
+            used += redraw
+            values[lost] = torch.randn(redraw, generator=generator, dtype=torch.float64)
+        if result is None:
+            raise RuntimeError(f"{name}: no control with {count} changed entries was found")
+        new, got = result
+        changed = int((new.to(torch.float64) != a).sum())
+        if changed != count or abs(got - norm) > NORM_RTOL * norm:
+            raise RuntimeError(
+                f"{name}: the control changes {changed} entries with norm {got:.6g}; "
+                f"the edit changes {count} with norm {norm:.6g}"
+            )
+        out[name] = new.view(old.shape).to(old.device)
     return out

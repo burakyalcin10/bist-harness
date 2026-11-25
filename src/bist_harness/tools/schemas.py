@@ -313,6 +313,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
     },
 }
 
+# The value a tool uses for an optional argument the call leaves out (the MCP server's
+# defaults): a call that writes one of these is the same call as one that omits it.
+ARGUMENT_DEFAULTS: dict[str, dict[str, object]] = {
+    "detect_reversal_events": {"forward_days": 5, "direction": "BULLISH"},
+    "find_support_resistance": {"tolerance": 0.015},
+    "calculate_fundamental_change": {"periods": 4},
+}
+
 
 def to_ollama_tools(names: Iterable[str] | None = None) -> list[dict]:
     """Return tool definitions in the shape Ollama's chat API expects.
