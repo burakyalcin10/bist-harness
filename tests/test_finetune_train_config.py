@@ -391,13 +391,32 @@ def test_the_harness_never_imports_training_libraries():
         for path in src.rglob("*.py")
         if TRAINING_IMPORT.search(path.read_text(encoding="utf-8"))
         and not (path.parent.name == "finetune" and path.name in allowed)
+        and path.relative_to(src).parts[0] != "wsp"  # offline weight-editing toolkit
     ]
     assert offenders == []
-    # and the fine-tuning scripts import them only inside functions
-    for name in allowed:
-        text = (src / "finetune" / name).read_text(encoding="utf-8")
+    # and the fine-tuning scripts and the wsp toolkit import them only inside functions or
+    # under TYPE_CHECKING (column-0 import lines only)
+    guarded = [src / "finetune" / name for name in allowed] + sorted((src / "wsp").rglob("*.py"))
+    for path in guarded:
+        text = path.read_text(encoding="utf-8")
         top_level = re.findall(r"^(?:import|from)\s+(\w+)", text, re.M)
-        assert not {"torch", "transformers", "peft", "bitsandbytes"} & set(top_level)
+        assert not {"torch", "transformers", "peft", "bitsandbytes"} & set(top_level), path.name
+
+
+def test_nothing_outside_the_wsp_package_imports_it():
+    src = REPO_ROOT / "src" / "bist_harness"
+    pattern = re.compile(
+        r"^\s*(?:from\s+bist_harness\.wsp|import\s+bist_harness\.wsp|"
+        r"from\s+bist_harness\s+import\s+.*wsp)",
+        re.M,
+    )
+    offenders = [
+        str(path.relative_to(src))
+        for path in src.rglob("*.py")
+        if path.relative_to(src).parts[0] != "wsp"
+        and pattern.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
 
 
 # --- the bundle for the desktop -------------------------------------------------------------
