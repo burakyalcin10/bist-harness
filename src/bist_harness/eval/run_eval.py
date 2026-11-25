@@ -312,6 +312,7 @@ def run_stateful(
     today: str,
     max_attempts=2,
     constrained_tools: bool = False,
+    roles: bool = False,
 ):
     return machine.run_analysis(
         question,
@@ -323,6 +324,7 @@ def run_stateful(
         gate_fn=_no_gate,
         explain_fn=_free_explanation,
         constrained_tools=constrained_tools,
+        roles=roles,
     )
 
 
@@ -450,6 +452,7 @@ def run_one(
     max_attempts: int = 2,
     replay_options: dict | None = None,
     constrained_tools: bool = False,
+    roles: bool = False,
 ) -> dict:
     """Run one question once under one experiment and return its record.
 
@@ -457,8 +460,8 @@ def run_one(
     on that day; any other runs on ``today``.
 
     ``constrained_tools`` (EC-056) reaches the state machine of C, D and E; the record
-    then carries ``params.constrained_tools``. Off, the record is unchanged (no
-    ``params``).
+    then carries ``params.constrained_tools``. ``roles`` (EC-046) does the same for the agent-role
+    prompts (``params.roles``). Off, the record is unchanged (no ``params``).
     """
     text = question["question"]
     today = question.get("today") or today
@@ -476,6 +479,7 @@ def run_one(
             today=today,
             max_attempts=max_attempts,
             constrained_tools=constrained_tools,
+            roles=roles,
         )
     elif experiment in ("D", "E"):
         analysis = machine.run_analysis(
@@ -487,6 +491,7 @@ def run_one(
             conn=memory if experiment == "E" else None,
             memory=experiment == "E",
             constrained_tools=constrained_tools,
+            roles=roles,
         )
     else:
         raise ValueError(f"unknown experiment: {experiment}")
@@ -504,8 +509,12 @@ def run_one(
         replay_status=status,
         attempts=client.attempts,
     )
-    if constrained_tools:
-        record["params"] = {"constrained_tools": True}
+    params = {
+        **({"constrained_tools": True} if constrained_tools else {}),
+        **({"roles": True} if roles else {}),
+    }
+    if params:
+        record["params"] = params
     return record
 
 
@@ -546,6 +555,7 @@ def run_eval(
     question_set_sha256: str | None = None,
     backtest_accuracy: bool = False,
     constrained_tools: bool = False,
+    roles: bool = False,
 ) -> dict:
     """Run every experiment on every question ``repeats`` times; write ``records.jsonl``
     and ``summary.json`` under ``out_dir`` and return the summary.
@@ -555,7 +565,8 @@ def run_eval(
     records after the grading and adds the ``backtest_accuracy`` block to each experiment's
     metrics (slow, so off by default). ``constrained_tools`` (EC-056) runs every tool
     turn under the intent-bound schema; the summary's config and every record then say
-    so, and off they are unchanged."""
+    so, and off they are unchanged. ``roles`` (EC-046) adds the agent-role prompts the same
+    way."""
     out_dir.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC).isoformat(timespec="seconds")
     # E's episodic memory starts empty: the command line writes to a new timestamped
@@ -579,6 +590,7 @@ def run_eval(
                                 max_attempts=max_attempts,
                                 replay_options=replay_options,
                                 constrained_tools=constrained_tools,
+                                roles=roles,
                             )
                         except Exception as exc:  # one broken run must not stop the grading
                             record = _error_record(experiment, question, repeat, exc)
@@ -603,6 +615,7 @@ def run_eval(
             "started_at": started,
             "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
             **({"constrained_tools": True} if constrained_tools else {}),
+            **({"roles": True} if roles else {}),
         },
         "metrics": summarize_records(
             records, call_tool=call_tool, backtest_accuracy=backtest_accuracy
@@ -698,6 +711,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="ask every tool turn for one JSON call under the intent-bound schema "
         "(EC-056; off by default)",
     )
+    parser.add_argument(
+        "--roles",
+        action="store_true",
+        help="add the instruction of the state's agent role to the intent, tool-state and "
+        "explanation prompts (EC-046; off by default)",
+    )
     return parser
 
 
@@ -751,6 +770,7 @@ def main(argv: list[str] | None = None) -> int:
         progress=_print_record,
         backtest_accuracy=args.backtest_accuracy,
         constrained_tools=args.constrained_tools,
+        roles=args.roles,
         question_set_sha256=(
             question_set.file_sha256(args.questions_file) if args.questions_file else None
         ),

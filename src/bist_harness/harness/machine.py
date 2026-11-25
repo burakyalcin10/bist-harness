@@ -50,6 +50,7 @@ from bist_harness.harness.intent import (
     parse_intent,
     reversal_grounding,
 )
+from bist_harness.harness.roles import RoleClient, role_instruction
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.harness.validator import generate_explanation
 from bist_harness.llm.client import ToolCall
@@ -219,6 +220,7 @@ def run_analysis(
     explain_fn: ExplainFn = default_explanation,
     memory: bool = False,
     constrained_tools: bool = False,
+    roles: bool = False,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -234,13 +236,17 @@ def run_analysis(
 
     ``constrained_tools=True`` (EC-056) makes every tool turn a JSON content turn under the
     intent-bound schema of ``harness.constrain``; off, the requests are unchanged.
+
+    ``roles=True`` (EC-046) adds the instruction of the state's agent role (``harness.roles``)
+    to the intent turn, every tool-state prompt and the explanation turn; the tools offered
+    and allowed do not change, and off the requests are unchanged.
     """
     today = today or date.today().isoformat()
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
     analysis.today = today
     run = _Run(analysis, conn)
     try:
-        intent = parse_intent(question, client, today=today)
+        intent = parse_intent(question, client, today=today, roles=roles)
     except MODEL_ERRORS as exc:
         run.mark("START", "FAILED", **_failure(exc))
         answer = MODEL_UNAVAILABLE_ANSWERS[_guess_language(question)]
@@ -302,7 +308,10 @@ def run_analysis(
                 run.mark(state, "SKIPPED", reason=MODEL_UNAVAILABLE)
                 continue
             try:
-                explanation = explain_fn(analysis, client, evidence, gate)
+                explainer = (
+                    RoleClient(client, role_instruction(state, language)) if roles else client
+                )
+                explanation = explain_fn(analysis, explainer, evidence, gate)
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
                 run.mark(state, "FAILED", **failure)
@@ -333,6 +342,7 @@ def run_analysis(
                     question,
                     max_attempts,
                     constrained=constrained_tools,
+                    roles=roles,
                 )
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
@@ -549,9 +559,12 @@ def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[t
 TOOL_STATE_PROMPT = "You are the tool-calling step of an educational BIST 100 analysis harness."
 
 
-def _state_prompt(state: str, intent: Intent, *, constrained: bool = False) -> str:
+def _state_prompt(
+    state: str, intent: Intent, *, constrained: bool = False, roles: bool = False
+) -> str:
     """The system prompt of a tool state; ``constrained`` (EC-056) asks for the JSON reply
-    of ``harness.constrain`` instead of native tool calls."""
+    of ``harness.constrain`` instead of native tool calls; ``roles`` (EC-046) appends the
+    instruction of the state's agent role as the last line."""
     tools = ", ".join(ALLOWED_TOOLS[state])
     lines = [
         TOOL_STATE_PROMPT,
@@ -565,6 +578,8 @@ def _state_prompt(state: str, intent: Intent, *, constrained: bool = False) -> s
     ]
     if state == "RUN_BACKTEST":
         lines.append(f"Strategy variants: {', '.join(STRATEGY_VARIANTS)}.")
+    if roles:
+        lines.append(role_instruction(state, intent.language))
     return "\n".join(lines)
 
 
@@ -578,6 +593,7 @@ def _model_state(
     max_attempts: int,
     *,
     constrained: bool = False,
+    roles: bool = False,
 ) -> None:
     """One model turn in a tool state: propose, check and execute; retry, then fall back.
 
@@ -588,7 +604,10 @@ def _model_state(
     tools = to_ollama_tools(ALLOWED_TOOLS[state])
     schema = tool_call_schema(state, intent, tools, question=question) if constrained else None
     messages = [
-        {"role": "system", "content": _state_prompt(state, intent, constrained=constrained)},
+        {
+            "role": "system",
+            "content": _state_prompt(state, intent, constrained=constrained, roles=roles),
+        },
         {"role": "user", "content": question},
     ]
     allowed = ", ".join(ALLOWED_TOOLS[state])

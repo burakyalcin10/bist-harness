@@ -530,3 +530,45 @@ def test_the_command_line_has_an_opt_in_constrained_tools_flag(monkeypatch, tmp_
     assert seen["constrained_tools"] is True
     run_eval.main(["--limit", "1", "--out", str(tmp_path)])
     assert seen["constrained_tools"] is False
+
+
+# --- EC-046: the agent-role prompts behind --roles --------------------------------------------
+def test_roles_reach_every_turn_and_the_records_but_not_the_tools(chosen, tmp_path):
+    question = chosen[0]
+    off_client = RuleClient({question["question"]: INTENTS[question["id"]]})
+    on_client = RuleClient({question["question"]: INTENTS[question["id"]]})
+    kwargs = dict(
+        call_tool=GoldenTools(),
+        today=TODAY,
+        repeats=1,
+        replay_options={"verify": lambda snapshot_id: []},
+        experiments=("D",),
+    )
+    off = run_eval.run_eval([question], off_client, out_dir=tmp_path / "off", **kwargs)
+    on = run_eval.run_eval([question], on_client, out_dir=tmp_path / "on", roles=True, **kwargs)
+    assert "roles" not in off["config"] and on["config"]["roles"] is True
+    assert all("params" not in r for r in _records(tmp_path / "off"))
+    assert all(r["params"] == {"roles": True} for r in _records(tmp_path / "on"))
+    assert len(on_client.requests) == len(off_client.requests)
+    for a, b in zip(off_client.requests, on_client.requests, strict=True):
+        assert a["tools"] == b["tools"]  # roles never change the tools offered
+        assert a.get("response_format") == b.get("response_format")
+        assert b["messages"][0]["content"].startswith(a["messages"][0]["content"] + "\n")
+        assert "\nRole: " in b["messages"][0]["content"]
+        assert a["messages"][1:] == b["messages"][1:]
+    assert "Role:" not in "".join(r["messages"][0]["content"] for r in off_client.requests)
+
+
+def test_the_command_line_has_an_opt_in_roles_flag(monkeypatch, tmp_path):
+    parser = run_eval.build_parser()
+    assert parser.parse_args([]).roles is False
+    assert parser.parse_args(["--roles"]).roles is True
+    seen = {}
+
+    def fake_run_eval(questions, client, **kwargs):
+        seen.update(kwargs)
+        return {"metrics": {}}
+
+    monkeypatch.setattr(run_eval, "run_eval", fake_run_eval)
+    run_eval.main(["--limit", "1", "--out", str(tmp_path), "--roles"])
+    assert seen["roles"] is True

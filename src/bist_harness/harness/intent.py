@@ -743,7 +743,14 @@ def _guess_language(question: str) -> str:
     return detect_language(question) or "en"
 
 
-def parse_intent(question: str, client: ChatClient, *, today: str, guard: bool = True) -> Intent:
+def parse_intent(
+    question: str,
+    client: ChatClient,
+    *,
+    today: str,
+    guard: bool = True,
+    roles: bool = False,
+) -> Intent:
     """Ask the model for a JSON intent, then ground it in the question and apply the
     code-side guard and defaults.
 
@@ -754,8 +761,13 @@ def parse_intent(question: str, client: ChatClient, *, today: str, guard: bool =
     has no harness at all.
     """
     found = keyword_guard(question) if guard else None
+    system = _SYSTEM_PROMPT
+    if roles:  # EC-046: the Orchestrator's instruction, in the question's language
+        from bist_harness.harness.roles import role_instruction
+
+        system = f"{system}\n{role_instruction('INTENT', _guess_language(question))}"
     messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "system", "content": system},
         {"role": "user", "content": question},
     ]
     intent: Intent | None = None
