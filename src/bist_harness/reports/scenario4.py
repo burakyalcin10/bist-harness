@@ -273,9 +273,7 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
     )
 
     report.section("Settings")
-    report.value(
-        "Breakdown sample", f"{SAMPLE[0]} to {SAMPLE[1]}", "reports usable in discovery"
-    )
+    report.value("Breakdown sample", f"{SAMPLE[0]} to {SAMPLE[1]}", "reports usable in discovery")
     report.value("Test period", f"{TEST[0]} to {TEST[1]}", "the recorded run's period; quoted")
     report.value(
         "Event day",
