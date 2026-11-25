@@ -742,3 +742,37 @@ def test_ordered_or_single_dates_are_not_reversed():
 
 def test_named_dates_in_order_keeps_text_order():
     assert named_dates_in_order("from 2025-09-30 to 2024-03-01") == ["2025-09-30", "2024-03-01"]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("from September 30 2024 to 2025-03-01", ["2024-09-30", "2025-03-01"]),
+        ("March 2024 to 1 March 2025", ["2024-03-01", "2025-03-01"]),
+        ("from 30 September 2025 to 2024-03-01", ["2025-09-30", "2024-03-01"]),
+        ("March 2025 and January 2024", ["2025-03-01", "2024-01-01"]),
+        ("compare 2025 with 2024", []),
+    ],
+)
+def test_named_dates_in_order_follows_text_position_across_forms(question, expected):
+    assert named_dates_in_order(question) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "reversed_"),
+    [
+        ("from September 30 2024 to 2025-03-01", False),
+        ("March 2024 to 1 March 2025", False),
+        ("from 30 September 2025 to 2024-03-01", True),
+        ("March 2025 and January 2024", True),
+    ],
+)
+def test_mixed_form_ranges_are_judged_by_written_order(question, reversed_):
+    ok = make(start="2024-03-01", end="2025-09-30")
+    expected = "INVALID_DATE_RANGE" if reversed_ else None
+    assert check_intent(ok, today="2026-11-20", question=question) == expected
+
+
+def test_reversed_check_needs_a_range_in_the_intent():
+    q = "compare 2025-09-30 vs 2024-03-01"
+    assert check_intent(make(start=None, end=None), today="2026-11-20", question=q) is None

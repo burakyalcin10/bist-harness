@@ -411,22 +411,27 @@ def _iso(year: str, month: str | int, day: str | int) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
-def _scan_dates(question: str, *, years: bool) -> tuple[list[str], set[str]]:
-    """Dates of a question: ISO list in scan order, plus raw spellings of numeric ISO dates.
+def _scan_dates(question: str, *, years: bool) -> tuple[list[list[str]], set[str]]:
+    """Dates of a question, one list of ISO dates per match, in text order.
 
+    A match that names a period (a month) lists its first and last day. Each match leaves a
+    marker word in the text, so the markers keep the order of the question across forms.
     ``years`` adds the bounds of a year named alone, which have no place in a written order.
+    Also returns the raw spelling of numeric ISO dates.
     """
-    found: list[str] = []
+    matches: list[list[str]] = []
     raw: set[str] = set()
+
+    def mark(*isos: str) -> str:
+        matches.append(list(isos))
+        return f" qzq{len(matches) - 1}qzq "
 
     def ymd(match: re.Match) -> str:
         raw.add(match[0])
-        found.append(_iso(match[1], match[2], match[3]))
-        return " "
+        return mark(_iso(match[1], match[2], match[3]))
 
     def dmy(match: re.Match) -> str:
-        found.append(_iso(match[3], match[2], match[1]))
-        return " "
+        return mark(_iso(match[3], match[2], match[1]))
 
     text = _DMY.sub(dmy, _YMD.sub(ymd, question))
     folded = fold_text(text)
@@ -435,42 +440,40 @@ def _scan_dates(question: str, *, years: bool) -> tuple[list[str], set[str]]:
     folded = _SHARED_MONTH_MD.sub(r"\1 \2 \3 \1", folded)
 
     def day_month_year(match: re.Match) -> str:
-        found.append(_iso(match[3], _MONTHS[match[2]], match[1]))
-        return " "
+        return mark(_iso(match[3], _MONTHS[match[2]], match[1]))
 
     def month_day_year(match: re.Match) -> str:
-        found.append(_iso(match[3], _MONTHS[match[1]], match[2]))
-        return " "
+        return mark(_iso(match[3], _MONTHS[match[1]], match[2]))
 
     def month_year(match: re.Match) -> str:
         year, month = int(match[2]), _MONTHS[match[1]]
         last = calendar.monthrange(year, month)[1]
-        found.extend((_iso(match[2], month, 1), _iso(match[2], month, last)))
-        return " "
+        return mark(_iso(match[2], month, 1), _iso(match[2], month, last))
 
     folded = _DAY_MONTH_YEAR.sub(day_month_year, folded)
     folded = _MONTH_DAY_YEAR.sub(month_day_year, folded)
     folded = _MONTH_YEAR.sub(month_year, folded)
+    in_text = [matches[int(n)] for n in re.findall(r"qzq(\d+)qzq", folded)]
     if years:
         for year in _YEAR.findall(folded):
-            found.extend(f"{year}-{bound}" for bound in _YEAR_BOUNDS)
-    return found, raw
+            in_text.append([f"{year}-{bound}" for bound in _YEAR_BOUNDS])
+    return in_text, raw
 
 
 def named_dates(question: str) -> set[str]:
     """The ISO dates a question names, in ISO, numeric or written Turkish/English form."""
     found, raw = _scan_dates(question, years=True)
-    return set(found) | raw
+    return {date for dates in found for date in dates} | raw
 
 
 def named_dates_in_order(question: str) -> list[str]:
     """The ISO dates a question names, in the order it writes them, without repeats.
 
-    Same parsing as ``named_dates``. Order follows the numeric forms first, then written
-    ones; a year named alone adds no date.
+    Same parsing as ``named_dates``. A period ("March 2025") counts by its first day, and a
+    year named alone adds no date.
     """
     found, _ = _scan_dates(question, years=False)
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(dates[0] for dates in found))
 
 
 def _company_names() -> dict[str, tuple[str, ...]]:
@@ -826,7 +829,7 @@ def check_intent(intent: Intent, *, today: str, question: str = "") -> str | Non
     if any(d > today for d in given):
         return "FUTURE_DATE"
     # The model may silently reorder a reversed range; the question still shows the order.
-    written = named_dates_in_order(question)
+    written = named_dates_in_order(question) if intent.start and intent.end else []
     if len(written) >= 2 and written[0] > written[1]:
         return "INVALID_DATE_RANGE"
     if intent.start and intent.end and intent.start > intent.end:
