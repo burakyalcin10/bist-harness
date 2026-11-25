@@ -776,3 +776,42 @@ def test_mixed_form_ranges_are_judged_by_written_order(question, reversed_):
 def test_reversed_check_needs_a_range_in_the_intent():
     q = "compare 2025-09-30 vs 2024-03-01"
     assert check_intent(make(start=None, end=None), today="2026-11-20", question=q) is None
+
+
+# --- EC-063 rehearsal: a future date written in the question --------------------------------
+_REHEARSAL_TODAY = "2026-11-25"
+
+
+def _defaulted(**over):
+    return make(
+        **{
+            "scenario": "SECTOR_LAGGARD",
+            "ticker": "TOASO",
+            "start": "2026-05-29",
+            "end": _REHEARSAL_TODAY,
+            **over,
+        }
+    )
+
+
+def test_check_intent_future_date_written_in_question():
+    question = (
+        "What was the closing price of TOASO on 2027-03-15, and how did it compare "
+        "with its peers that day?"
+    )
+    assert check_intent(_defaulted(), today=_REHEARSAL_TODAY, question=question) == "FUTURE_DATE"
+
+
+def test_check_intent_current_year_period_is_not_future():
+    question = (
+        "KRDMD, çelik grubunda EREGL'ye kıyasla 2026 Temmuz'undan bu yana hâlâ geride sayılır mı?"
+    )
+    intent = _defaulted(ticker="KRDMD", start="2026-07-01")
+    assert check_intent(intent, today=_REHEARSAL_TODAY, question=question) is None
+
+
+@pytest.mark.parametrize(
+    "question", ["How did TOASO do in March 2027?", "TOASO Mart 2027 nasıldı?"]
+)
+def test_check_intent_future_month_period(question):
+    assert check_intent(_defaulted(), today=_REHEARSAL_TODAY, question=question) == "FUTURE_DATE"

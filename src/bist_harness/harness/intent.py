@@ -840,6 +840,11 @@ def check_intent(intent: Intent, *, today: str, question: str = "") -> str | Non
         return "INVALID_DATE"
     if any(d > today for d in given):
         return "FUTURE_DATE"
+    # A date the question names counts even when the model returned none (the default period
+    # then hides it). In-order dates count a bare year or month by its first day, so
+    # "2026 Temmuz'undan bu yana" is not a future date.
+    if any(d > today for d in named_dates_in_order(question)):
+        return "FUTURE_DATE"
     # The model may silently reorder a reversed range; the question still shows the order.
     written = named_dates_in_order(question) if intent.start and intent.end else []
     if len(written) >= 2 and written[0] > written[1]:
