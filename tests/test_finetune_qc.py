@@ -296,6 +296,39 @@ def test_sample_is_deterministic_and_stratified(records):
     assert [r.record_id for r in other] != [r.record_id for r in a]
 
 
+# --- frozen questions contained in generated ones (K-097) ---------------------------------------
+def _frozen_text(qid: str) -> str:
+    return next(q["question"] for q in frozen.load_questions() if q["id"] == qid)
+
+
+def test_containment_finds_a_frozen_question_inside_a_generated_one(records):
+    base = of_turn(records, "intent")[0]
+    bad = with_user_text(base, _frozen_text("AM-03") + " BIMAS", replace=True)
+    found = qc.containment_report([bad])
+    assert len(found) == 1
+    assert found[0]["frozen_id"] == "AM-03" and found[0]["record_id"] == bad.record_id
+    assert found[0]["frozen_text"] == _frozen_text("AM-03")
+
+
+def test_containment_ignores_short_frozen_texts(records):
+    base = of_turn(records, "intent")[0]
+    short = [{"id": "X-01", "question": "a" * 15}]
+    bad = with_user_text(base, "bimas " + "a" * 15 + " ?", replace=True)
+    assert qc.containment_report([bad], questions=short) == []
+    longer = [{"id": "X-02", "question": "a" * 16}]
+    bad = with_user_text(base, "bimas " + "a" * 16 + " ?", replace=True)
+    assert [f["frozen_id"] for f in qc.containment_report([bad], questions=longer)] == ["X-02"]
+
+
+def test_run_qc_unchanged_by_containment(records):
+    base = of_turn(records, "intent")[0]
+    bad = with_user_text(base, _frozen_text("AM-03") + " BIMAS", replace=True)
+    before = [(f.record_id, f.check) for f in qc.run_qc([bad])]
+    assert qc.containment_report([bad])
+    assert [(f.record_id, f.check) for f in qc.run_qc([bad])] == before
+    assert "contain" not in " ".join(c for _, c in before)
+
+
 # --- the command ------------------------------------------------------------------------------------------
 def test_cli_writes_the_report_and_the_sample_and_leaves_the_data_alone(records, tmp_path):
     write_jsonl(records, tmp_path / "train.jsonl")

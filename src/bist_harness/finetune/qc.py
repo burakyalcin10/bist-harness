@@ -49,7 +49,15 @@ from bist_harness.harness.validator import (
 )
 from bist_harness.tools.schemas import ACTIONS, validate_tool_call
 
-__all__ = ["CHECKS", "QCFinding", "dedupe", "dedupe_report", "run_qc", "sample_for_review"]
+__all__ = [
+    "CHECKS",
+    "QCFinding",
+    "containment_report",
+    "dedupe",
+    "dedupe_report",
+    "run_qc",
+    "sample_for_review",
+]
 
 CHECKS = (
     "numbers_in_tool_output",
@@ -247,6 +255,33 @@ def run_qc(records: Sequence[TrainingRecord]) -> list[QCFinding]:
 
 
 # --- dedupe ---------------------------------------------------------------------------------------
+def containment_report(
+    records: Sequence[TrainingRecord],
+    *,
+    min_chars: int = 16,
+    questions: list[dict] | None = None,
+) -> list[dict]:
+    """Records whose question contains a frozen question whole (K-097).
+
+    The similarity filter misses a frozen question with a ticker or a date added inside a
+    longer one. A frozen text counts when its folded form has at least ``min_chars``
+    characters and occurs in the folded training question. This is a report only: it is not
+    a QC finding and nothing is rewritten or dropped.
+    """
+    pool = [
+        (q["id"], q["question"], fold_text(q["question"]).strip())
+        for q in questions or frozen.load_questions()
+    ]
+    pool = [item for item in pool if len(item[2]) >= min_chars]
+    found: list[dict] = []
+    for record in records:
+        folded = fold_text(_question_text(record)).strip()
+        for qid, text, key in pool:
+            if key in folded:
+                found.append({"record_id": record.record_id, "frozen_id": qid, "frozen_text": text})
+    return found
+
+
 def _signature(group: list[TrainingRecord]) -> tuple:
     return tuple((r.turn, json.dumps(r.target, ensure_ascii=False, sort_keys=True)) for r in group)
 
@@ -406,11 +441,13 @@ def main(argv: list[str] | None = None) -> int:
     findings = run_qc(records)
     _, report = dedupe_report(records)
     counts = Counter(f.check for f in findings)
+    contained = containment_report(records)
     payload = {
         "records": len(records),
         "findings_total": len(findings),
         "counts": {check: counts.get(check, 0) for check in CHECKS},
         "dedupe": report,
+        "containment": {"count": len(contained), "items": contained},
         "findings": [
             {"record_id": f.record_id, "check": f.check, "detail": f.detail} for f in findings
         ],
@@ -424,6 +461,10 @@ def main(argv: list[str] | None = None) -> int:
         f"{report['conflicting_target_questions']} conflicting-target questions "
         f"({report['records_removed']} records)"
     )
+    ids = sorted({c["frozen_id"] for c in contained})
+    print(f"[qc] containment: {len(contained)} records contain a frozen question {ids}")
+    for item in contained:
+        print(f"[qc]   {item['record_id']} contains {item['frozen_id']}")
     return 0
 
 
