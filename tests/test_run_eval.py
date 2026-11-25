@@ -84,7 +84,7 @@ class RuleClient:
             fields.update(self.by_question[messages[1]["content"]])
             self.scenario = fields["scenario"]
             return reply(json.dumps(fields))
-        if "tool" in properties and "Current state:" in system:  # a constrained tool state
+        if "calls" in properties and "Current state:" in system:  # a constrained tool state
             found = _STATE.search(system)
             state, ticker, sector, start, end, as_of = found.groups()
             intent = Intent(
@@ -93,7 +93,7 @@ class RuleClient:
             calls = machine.canonical_calls(state, intent)
             if not calls:
                 return reply("none")
-            return reply(json.dumps({"tool": calls[0][0], "arguments": calls[0][1]}))
+            return reply(json.dumps({"calls": [{"tool": n, "arguments": a} for n, a in calls]}))
         if tools and "Current state:" in system:  # a machine tool state
             found = _STATE.search(system)
             state, ticker, sector, start, end, as_of = found.groups()
@@ -488,7 +488,7 @@ def test_constrained_tools_reach_the_machine_and_the_records(chosen, tmp_path):
     assert turns
     for turn in turns:
         assert turn["tools"] is None
-        assert "tool" in turn["response_format"]["properties"]
+        assert "calls" in turn["response_format"]["properties"]
     for record in records:  # the parsed JSON calls ran as the model's calls
         model = [c for c in record["tool_calls"] if c["source"] == "model"]
         assert model and all(c["allowed"] for c in model)

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from bist_harness.errors import LLMUnavailableError
-from bist_harness.harness import machine, session
+from bist_harness.harness import constrain, machine, session
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.llm.client import ChatResult, ToolCall
 from bist_harness.storage import db
@@ -1299,6 +1299,10 @@ class StateClient(ScriptedClient):
         ]
 
 
+def tool_branches(schema: dict) -> list[dict]:
+    return schema["properties"]["calls"]["items"]["anyOf"]
+
+
 def test_unparseable_constrained_reply_falls_back_to_top_up():
     metrics_call = {
         "tool": "get_fundamental_metrics",
@@ -1310,9 +1314,9 @@ def test_unparseable_constrained_reply_falls_back_to_top_up():
     }
     client = StateClient(
         intent(scenario="FUNDAMENTAL_REACTION", ticker="TUPRS", **FR_PERIOD),
-        LOAD_FUNDAMENTALS=["{}", json.dumps(metrics_call)],
+        LOAD_FUNDAMENTALS=["{}", json.dumps({"calls": [metrics_call]})],
         # schema-shaped but another stock: the schema pins the ticker, so it is unparseable
-        CALCULATE_TECHNICALS=[json.dumps(other_stock), ""],
+        CALCULATE_TECHNICALS=[json.dumps({"calls": [other_stock]}), ""],
     )
     tools = FakeTools()
     analysis = machine.run_analysis(
@@ -1330,8 +1334,12 @@ def test_unparseable_constrained_reply_falls_back_to_top_up():
         assert turn["tools"] is None
         state = turn["messages"][0]["content"].splitlines()[1].split()[2].rstrip(".")
         schema = turn["response_format"]
-        assert schema["properties"]["tool"]["enum"] == list(ALLOWED_TOOLS[state])
-        assert '{"tool"' in turn["messages"][0]["content"]  # the one-line JSON directive
+        offered = [b["properties"]["tool"]["const"] for b in tool_branches(schema)]
+        assert offered == list(ALLOWED_TOOLS[state])
+        prompt = turn["messages"][0]["content"]
+        assert constrain.JSON_DIRECTIVE in prompt.splitlines()  # the one-line directive
+        # no native tool-call wording beside the JSON directive
+        assert "Call one or more" not in prompt and "tool calls only" not in prompt
         assert (turn["temperature"], turn["seed"]) == (0.0, 42)
     # an unparseable reply is a wrong call, asked again; the valid one runs and is topped up
     funds = [c for c in analysis.tool_calls if c.state == "LOAD_FUNDAMENTALS"]
@@ -1367,3 +1375,36 @@ def test_unparseable_constrained_reply_falls_back_to_top_up():
         ("find_support_resistance", "harness", True),
     ]
     assert all(c.arguments.get("ticker") != "ASELS" for c in analysis.tool_calls)
+
+
+def test_one_constrained_reply_carries_several_calls():
+    calls = [
+        {"tool": "get_stock_history", "arguments": {"ticker": "THYAO", **PERIOD}},
+        {"tool": "get_index_history", "arguments": {"index": "XU100", **PERIOD}},
+    ]
+    technicals = {
+        "tool": "calculate_indicators",
+        "arguments": {"ticker": "THYAO", **PERIOD, "indicators": []},
+    }
+    client = StateClient(
+        intent(),
+        LOAD_MARKET_DATA=[json.dumps({"calls": calls})],
+        CALCULATE_TECHNICALS=[json.dumps({"calls": [technicals]})],
+    )
+    analysis = machine.run_analysis(
+        "How did THYAO do from 2025-01-02 to 2025-06-30?",
+        client,
+        call_tool=FakeTools(),
+        today=TODAY,
+        constrained_tools=True,
+    )
+    assert [(c.state, c.tool, c.source, c.allowed) for c in analysis.tool_calls] == [
+        ("LOAD_MARKET_DATA", "get_stock_history", "model", True),
+        ("LOAD_MARKET_DATA", "get_index_history", "model", True),
+        ("CHECK_DATA_QUALITY", "check_data_quality", "harness", True),
+        ("CALCULATE_TECHNICALS", "calculate_indicators", "model", True),
+        ("BUILD_EVIDENCE", "build_evidence_bundle", "harness", True),
+        ("RISK_GATE", "check_data_quality", "harness", True),
+    ]
+    assert machine.wrong_tool_calls(analysis) == 0
+    assert machine.harness_interventions(analysis) == 0

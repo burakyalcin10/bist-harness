@@ -34,7 +34,12 @@ from bist_harness.data import peers
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.harness import memory as episodic
 from bist_harness.harness import session
-from bist_harness.harness.constrain import JSON_DIRECTIVE, parse_constrained, tool_call_schema
+from bist_harness.harness.constrain import (
+    JSON_DIRECTIVE,
+    intent_group,
+    parse_constrained,
+    tool_call_schema,
+)
 from bist_harness.harness.evidence import MINIMUM, build_evidence, missing_requirements
 from bist_harness.harness.gate import quality_gate
 from bist_harness.harness.intent import (
@@ -361,16 +366,9 @@ def _failure(exc: BaseException) -> dict:
 _sector_group = peers.sector_group
 
 
-def _intent_group(intent: Intent) -> str | None:
-    """The peer group the question is about: its sector, else its stock's group."""
-    if intent.sector:
-        return _sector_group(intent.sector)
-    if intent.ticker:
-        try:
-            return peers.peer_group_of(intent.ticker).name
-        except KeyError:
-            return None
-    return None
+# The peer group the question is about: its sector, else its stock's group. One
+# definition with the constrained schema (``harness.constrain``), which pins the same group.
+_intent_group = intent_group
 
 
 def _ticker_problem(ticker: object, intent: Intent) -> str | None:
@@ -552,17 +550,19 @@ TOOL_STATE_PROMPT = "You are the tool-calling step of an educational BIST 100 an
 
 
 def _state_prompt(state: str, intent: Intent, *, constrained: bool = False) -> str:
+    """The system prompt of a tool state; ``constrained`` (EC-056) asks for the JSON reply
+    of ``harness.constrain`` instead of native tool calls."""
+    tools = ", ".join(ALLOWED_TOOLS[state])
     lines = [
         TOOL_STATE_PROMPT,
-        f"Current state: {state}. Call one or more of these tools: "
-        f"{', '.join(ALLOWED_TOOLS[state])}.",
+        f"Current state: {state}. The tools of this state: {tools}."
+        if constrained
+        else f"Current state: {state}. Call one or more of these tools: {tools}.",
         "Use exactly these values from the question's intent: "
         f"ticker={intent.ticker}, sector={intent.sector}, start={intent.start}, "
         f"end={intent.end}, as_of={intent.as_of or intent.end}.",
-        "Answer with tool calls only, never with text.",
+        JSON_DIRECTIVE if constrained else "Answer with tool calls only, never with text.",
     ]
-    if constrained:
-        lines.append(JSON_DIRECTIVE)
     if state == "RUN_BACKTEST":
         lines.append(f"Strategy variants: {', '.join(STRATEGY_VARIANTS)}.")
     return "\n".join(lines)
@@ -586,7 +586,7 @@ def _model_state(
     fit the schema counts as a malformed call; a parsed call is checked like a native one.
     """
     tools = to_ollama_tools(ALLOWED_TOOLS[state])
-    schema = tool_call_schema(state, intent, tools) if constrained else None
+    schema = tool_call_schema(state, intent, tools, question=question) if constrained else None
     messages = [
         {"role": "system", "content": _state_prompt(state, intent, constrained=constrained)},
         {"role": "user", "content": question},
@@ -609,7 +609,7 @@ def _model_state(
                 seed=session.SEED,
             )
             parsed = parse_constrained(result.content, schema)
-            proposals = () if parsed is None else (ToolCall(*parsed),)
+            proposals = () if parsed is None else tuple(ToolCall(*call) for call in parsed)
             malformed = parsed is None
         errors: list[str] = []
         if malformed:
