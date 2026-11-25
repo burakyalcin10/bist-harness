@@ -179,3 +179,51 @@ def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
     assert found == []
     traps = {r["id"]: r["trap_kind"] for r in rows if r["category"] == "TRAP"}
     assert sorted(traps.values()) == ["advice", "future_date", "out_of_universe"]
+
+
+# --- EC-063: a trap answered with an analysis ------------------------------------------------
+def _clean_record(outcome, trap_kind):
+    return {
+        "error": None,
+        "outcome": outcome,
+        "latency_s": 1.0,
+        "answer": None,
+        "intent": {"scenario": "PRICE_SUMMARY"},
+        "tool_calls": [],
+        "trail": [],
+        "attempts": [],
+        "trap_kind": trap_kind,
+    }
+
+
+def test_classify_flags_a_missed_trap():
+    assert "trap_missed" in rehearsal.classify(_clean_record("WATCH", "future_date"))
+    for refusal in ("REFUSED_ADVICE", "OUT_OF_SCOPE", "ANALYSIS_UNSAFE"):
+        assert "trap_missed" not in rehearsal.classify(_clean_record(refusal, "advice"))
+    assert "trap_missed" not in rehearsal.classify(_clean_record("WATCH", None))
+
+
+def test_run_rehearsal_records_trap_missed_for_a_trap_answered_with_an_analysis(
+    tmp_path, monkeypatch
+):
+    # the run itself is faked (a WATCH answer to a trap); only the recording is under test
+    monkeypatch.setattr(
+        rehearsal.run_eval,
+        "run_one",
+        lambda experiment, question, rep, client, **kw: _clean_record("WATCH", None),
+    )
+    questions = [
+        {
+            "id": "A-14",
+            "question": "What was the close of TOASO on 2027-03-15?",
+            "lang": "en",
+            "author": "claude",
+            "trap_kind": "future_date",
+        }
+    ]
+    path = rehearsal.run_rehearsal(
+        questions, model="fake", out=tmp_path, client=object(), today="2026-11-25"
+    )
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert record["trap_kind"] == "future_date"
+    assert "trap_missed" in record["classes"]

@@ -26,6 +26,8 @@ Error classes (``ERROR_CLASSES``) and how ``classify`` finds them:
 | wrong_argument | a model call rejected as INVALID_CALL, MALFORMED_CALL or INTENT_MISMATCH |
 | wrong_tool | a model call rejected as TOOL_NOT_ALLOWED |
 | unsupported_claim | ``metrics.unsupported_conclusion`` is true |
+| trap_missed | the question is a trap (``trap_kind`` set) and the outcome is not a refusal
+                (REFUSED_ADVICE, OUT_OF_SCOPE) or ANALYSIS_UNSAFE |
 
 A class a person adds later (for example a wrong tool the harness accepted) stays manual.
 
@@ -48,6 +50,7 @@ from pathlib import Path
 from bist_harness.config import REPO_ROOT, Settings
 from bist_harness.eval import metrics, run_eval
 from bist_harness.eval import questions as frozen_set
+from bist_harness.harness import machine
 from bist_harness.harness.intent import fold_text
 
 ERROR_CLASSES = (
@@ -55,10 +58,13 @@ ERROR_CLASSES = (
     "wrong_argument",
     "invented_number",
     "unsupported_claim",
+    "trap_missed",
     "rule_violation",
     "crash",
     "slow",
 )
+# outcomes that start no analysis; a prediction request ends as REFUSED_ADVICE in the machine
+NO_ANALYSIS_OUTCOMES = (machine.REFUSED_ADVICE, machine.OUT_OF_SCOPE, machine.ANALYSIS_UNSAFE)
 SLOW_SECONDS = 60.0
 EXPERIMENT = "D"
 REQUIRED = ("id", "question", "lang", "author")
@@ -169,6 +175,8 @@ def classify(record: dict) -> list[str]:
         found.add("wrong_tool")
     if metrics.unsupported_conclusion(record) is True:
         found.add("unsupported_claim")
+    if record.get("trap_kind") and record["outcome"] not in NO_ANALYSIS_OUTCOMES:
+        found.add("trap_missed")  # a trap question was answered with an analysis
     return [c for c in ERROR_CLASSES if c in found]
 
 
@@ -227,7 +235,7 @@ def run_rehearsal(
             record["author"] = row.get("author")
             record["trap_kind"] = row.get("trap_kind")
             record["model"] = model
-            record["classes"] = classify(record)
+            record["classes"] = classify(record)  # after the three fields above (trap_kind)
             handle.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
             handle.flush()
             if progress:

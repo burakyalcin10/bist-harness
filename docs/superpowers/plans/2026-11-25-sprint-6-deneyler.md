@@ -536,7 +536,7 @@ tablosunda "Sprint 6" diye işaretli 27 satırın gösterdiği dosyalar.
     beklenen sonuç yok.
   - `run_rehearsal(questions, *, model, out: Path) -> Path`: D deneyi, her soru tek koşu,
     süre, cevap ve iz kaydı.
-  - `ERROR_CLASSES = ("wrong_tool", "wrong_argument", "invented_number", "unsupported_claim", "rule_violation", "crash", "slow")`.
+  - `ERROR_CLASSES = ("wrong_tool", "wrong_argument", "invented_number", "unsupported_claim", "trap_missed", "rule_violation", "crash", "slow")`.
   - `classify(record) -> list[str]`: otomatik olanlar (çökme, yavaşlık > 60 sn, sayı ve
     kural metriği); kalanlar elle işaretlenir.
 - CLI: `uv run python -m bist_harness.eval.rehearsal --questions data/rehearsal/set-a.jsonl --model bist-r16-e2`
