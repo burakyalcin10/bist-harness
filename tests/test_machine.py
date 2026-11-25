@@ -264,9 +264,9 @@ def test_unusable_intent_is_analysis_unsafe_and_recorded(question, over, reason,
 
 
 def test_reversed_question_range_is_unsafe_even_when_the_model_reorders_it():
-    question = "Test FROTO's weekday returns from 2025-09-30 to 2024-03-01."
+    question = "Which weekdays did TOASO gain most, 2025-08-29 down to 2024-02-01?"
     client = ScriptedClient(
-        intent(scenario="CALENDAR_PATTERN", ticker="FROTO", start="2024-03-01", end="2025-09-30")
+        intent(scenario="CALENDAR_PATTERN", ticker="TOASO", start="2024-02-01", end="2025-08-29")
     )
     tools = FakeTools()
     analysis = machine.run_analysis(question, client, call_tool=tools, today=TODAY)

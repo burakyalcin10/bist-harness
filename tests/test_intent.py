@@ -727,8 +727,8 @@ def test_a_turkish_question_naming_a_company_is_still_turkish(text):
 
 
 def test_reversed_named_range_is_unsafe_even_if_model_fixes_it():
-    q = "Test FROTO's weekday returns from 2025-09-30 to 2024-03-01."
-    fixed = make(scenario="CALENDAR_PATTERN", ticker="FROTO", start="2024-03-01", end="2025-09-30")
+    q = "Which weekdays did TOASO gain most, 2025-08-29 down to 2024-02-01?"
+    fixed = make(scenario="CALENDAR_PATTERN", ticker="TOASO", start="2024-02-01", end="2025-08-29")
     assert check_intent(fixed, today="2026-11-20", question=q) == "INVALID_DATE_RANGE"
 
 
