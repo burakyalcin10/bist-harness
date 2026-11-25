@@ -3,10 +3,11 @@
 The native ``/api/chat`` and ``/api/tags`` routes are used; with ``api="openai"`` the chat
 goes to Ollama's OpenAI-compatible ``/v1/chat/completions`` instead (for a gateway that
 passes only that route). That route gets the same model, tools, schema, temperature and
-seed; ``think: false`` becomes ``reasoning_effort: "none"``; tool history is translated to
-the OpenAI shape (``_openai_messages``). Sampling settings the caller does not send (such as
-the model's ``presence_penalty``) are left to the model's Modelfile on both routes; on
-Ollama 0.40.4 the OpenAI layer was checked to honour them
+seed; ``think: false`` becomes ``reasoning_effort: "none"`` (``think=True`` is refused:
+the route has no switch that turns thinking on, and the harness never asks for it); tool
+history is translated to the OpenAI shape (``_openai_messages``). Sampling settings the
+caller does not send (such as the model's ``presence_penalty``) are left to the model's
+Modelfile on both routes; on Ollama 0.40.4 the OpenAI layer was checked to honour them
 (``docs/results/2026-11-18-base-model-selection.md``). The route has no context-size field:
 a ``num_ctx`` is dropped and the model's own context applies. Every call is
 deterministic by default (temperature 0, fixed seed, no thinking output), so the same
@@ -152,7 +153,7 @@ class OllamaClient:
         api: str = "ollama",
     ) -> None:
         if api not in ("ollama", "openai"):
-            raise ValueError(f"unknown api {api!r}: use 'ollama' or 'openai'")
+            raise ValueError(f"unknown api {api!r}: BIST_LLM_API must be 'ollama' or 'openai'")
         self.model = model
         self.api = api
         try:
@@ -251,6 +252,8 @@ class OllamaClient:
         """The same request on the OpenAI-compatible route. The route reports no
         generation time, so the duration is the request's wall time and the speed is None."""
         del num_ctx  # no such field on this route: the model's own context applies
+        if think:
+            raise ValueError("think=True is not supported on the OpenAI-compatible route")
         payload: dict = {
             "model": self.model,
             "messages": _openai_messages(messages),

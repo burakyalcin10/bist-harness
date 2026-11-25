@@ -61,10 +61,17 @@ def test_llm_api_can_select_the_openai_compatible_route(monkeypatch, tmp_path):
     assert Settings.from_env().llm_api == "openai"
 
 
-def test_unknown_llm_api_is_refused(monkeypatch, tmp_path):
+def test_unknown_llm_api_is_refused_where_the_client_is_built(monkeypatch, tmp_path):
+    """Review T7 M4: a typo in BIST_LLM_API must not break the data and MCP paths, which
+    read the same settings but never talk to the model."""
     import pytest
+
+    from bist_harness.llm.client import OllamaClient
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("BIST_LLM_API", "grpc")
+    monkeypatch.setenv("BIST_DATA_DIR", str(tmp_path / "data"))
+    settings = Settings.from_env()
+    assert settings.data_dir == tmp_path / "data"
     with pytest.raises(ValueError, match="BIST_LLM_API"):
-        Settings.from_env()
+        OllamaClient(settings.llm_base_url, settings.llm_model, api=settings.llm_api)

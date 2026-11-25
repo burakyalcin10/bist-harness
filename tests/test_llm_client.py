@@ -209,10 +209,20 @@ def test_compat_route_without_format_or_tools_sends_neither():
         seen["body"] = json.loads(request.content)
         return _compat_reply({"content": "ok"})
 
-    _compat_client(handler).chat([], think=True)
+    _compat_client(handler).chat([])
     assert "tools" not in seen["body"]
     assert "response_format" not in seen["body"]
-    assert "reasoning_effort" not in seen["body"]  # thinking left at the model's default
+
+
+def test_compat_route_refuses_thinking_it_cannot_send():
+    """Review T7 M3: the route has no switch that turns thinking on, so ``think=True``
+    would silently mean "the model's default"; it is refused before any request."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request may be sent")
+
+    with pytest.raises(ValueError, match="think"):
+        _compat_client(handler).chat([], think=True)
 
 
 def test_compat_route_drops_the_context_size():

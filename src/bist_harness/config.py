@@ -54,9 +54,9 @@ class Settings:
 
         base_url = (get("BIST_LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         data_dir = get("BIST_DATA_DIR")
+        # checked where the client is built (``OllamaClient``), not here: these settings
+        # also feed the data and MCP paths, which never talk to the model
         api = (get("BIST_LLM_API") or "ollama").strip().lower()
-        if api not in LLM_APIS:
-            raise ValueError(f"BIST_LLM_API must be one of {', '.join(LLM_APIS)}")
         return cls(
             llm_base_url=base_url,
             llm_model=get("BIST_LLM_MODEL") or DEFAULT_MODEL,
