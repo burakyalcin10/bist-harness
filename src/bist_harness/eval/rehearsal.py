@@ -147,7 +147,10 @@ def classify(record: dict) -> list[str]:
     """The automatic error classes of one record, in ``ERROR_CLASSES`` order."""
     if record.get("error") or record.get("outcome") is None:
         return ["crash"]  # nothing else can be read from a run that did not finish
-    record = {"expected": NEUTRAL_EXPECTED, **record}
+    # the scenario is the model's own intent, as run_eval.make_record scores it, so the
+    # minimum-evidence check of the scenario applies
+    scenario = (record.get("intent") or {}).get("scenario") or "OUT_OF_SCOPE"
+    record = {**record, "expected": {"scenarios": [scenario], "outcomes": ["ANALYSIS"]}}
     found: set[str] = set()
     latency = record.get("latency_s")
     if latency is not None and latency > SLOW_SECONDS:
@@ -222,6 +225,7 @@ def run_rehearsal(
                 record = run_eval._error_record(EXPERIMENT, question, 0, exc)
             record["rehearsal_id"] = row["id"]
             record["author"] = row.get("author")
+            record["trap_kind"] = row.get("trap_kind")
             record["model"] = model
             record["classes"] = classify(record)
             handle.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")

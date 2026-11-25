@@ -99,7 +99,53 @@ def test_classify_maps_rejected_calls_and_unsupported_numbers():
     assert "invented_number" in rehearsal.classify(attempts)
 
 
+class UnusableIntentClient(EmptyClient):
+    """A valid intent that names no stock and no sector, then empty answers: the worst case."""
+
+    model = "fake-unusable"
+
+    def chat(self, messages, tools=None, **kwargs):
+        properties = (kwargs.get("response_format") or {}).get("properties") or {}
+        if "scenario" in properties:
+            fields = dict.fromkeys(("ticker", "sector", "start", "end", "as_of"))
+            fields.update(scenario="PRICE_SUMMARY", language="en")
+            return ChatResult(**{**_empty_reply().__dict__, "content": json.dumps(fields)})
+        return _empty_reply()
+
+
+def test_rehearsal_survives_a_valid_but_unusable_intent(tmp_path):
+    questions = [{"id": "A-01", "question": "How did THYAO move in 2026?", "lang": "en"}]
+    path = rehearsal.run_rehearsal(
+        questions,
+        model="fake-unusable",
+        out=tmp_path,
+        client=UnusableIntentClient(),
+        call_tool=lambda name, arguments: {},
+        today="2026-11-17",
+    )
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert record["error"] is None
+    assert record["outcome"] in ("INVESTIGATE", "ANALYSIS_UNSAFE")
+
+
+def test_classify_flags_an_analysis_without_minimum_evidence():
+    record = {
+        "error": None,
+        "outcome": "WATCH",
+        "latency_s": 1.0,
+        "answer": None,
+        "intent": {"scenario": "SECTOR_LAGGARD"},
+        "evidence": [],
+        "tool_calls": [],
+        "trail": [],
+        "attempts": [],
+    }
+    assert "unsupported_claim" in rehearsal.classify(record)
+
+
 def test_rehearsal_never_crashes_on_an_empty_answer(tmp_path):
+    # An empty model reply gives no intent: the harness refuses (OUT_OF_SCOPE). That is a
+    # deliberate, documented exception to INVESTIGATE / ANALYSIS_UNSAFE; it must not crash.
     questions = [{"id": "A-01", "question": "How did THYAO move in 2026?", "lang": "en"}]
     path = rehearsal.run_rehearsal(
         questions,
@@ -121,6 +167,7 @@ def test_rehearsal_never_crashes_on_an_empty_answer(tmp_path):
     assert "latency_s" in record
 
 
+@pytest.mark.skipif(os.environ.get("BIST_REAL_DATA") != "1", reason="reads the real data folder")
 @pytest.mark.real_data
 def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
     rows = rehearsal.load_rehearsal(SET_A)
@@ -130,4 +177,5 @@ def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
         [r["question"] for r in rows], reference=rehearsal.real_reference_texts()
     )
     assert found == []
-    assert os.environ.get("BIST_REAL_DATA") == "1"
+    traps = {r["id"]: r["trap_kind"] for r in rows if r["category"] == "TRAP"}
+    assert sorted(traps.values()) == ["advice", "future_date", "out_of_universe"]

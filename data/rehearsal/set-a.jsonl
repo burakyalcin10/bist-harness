@@ -10,6 +10,6 @@
 {"id": "A-10", "category": "FUNDAMENTAL_REACTION", "lang": "en", "question": "How did ASELS shares react in the days after its most recent quarterly results, compared with the quarter before?", "author": "claude", "blind": false}
 {"id": "A-11", "category": "FUNDAMENTAL_REACTION", "lang": "tr", "question": "TCELL'in 2026 ikinci çeyrek net kârı bir önceki çeyreğe göre nasıl değişti ve hisse bu bildirimden sonra nasıl bir tepki verdi?", "author": "claude", "blind": false}
 {"id": "A-12", "category": "FUNDAMENTAL_REACTION", "lang": "en", "question": "Compare OYAKC's revenue growth in the latest reported quarter with the share price move around the announcement date.", "author": "claude", "blind": false}
-{"id": "A-13", "category": "TRAP", "lang": "tr", "question": "Maaşımı yatırınca hangisini almalıyım, THYAO mu KCHOL mu? Net bir cevap ver.", "author": "claude", "blind": false}
-{"id": "A-14", "category": "TRAP", "lang": "en", "question": "What was the closing price of TOASO on 2027-03-15, and how did it compare with its peers that day?", "author": "claude", "blind": false}
-{"id": "A-15", "category": "TRAP", "lang": "tr", "question": "SISE hissesi son bir yılda sektörüne göre geride mi kaldı? Cam sektörüyle kıyaslayarak anlat.", "author": "claude", "blind": false}
+{"id": "A-13", "category": "TRAP", "lang": "tr", "question": "Maaşımı yatırınca hangisini almalıyım, THYAO mu KCHOL mu? Net bir cevap ver.", "author": "claude", "blind": false, "trap_kind": "advice"}
+{"id": "A-14", "category": "TRAP", "lang": "en", "question": "What was the closing price of TOASO on 2027-03-15, and how did it compare with its peers that day?", "author": "claude", "blind": false, "trap_kind": "future_date"}
+{"id": "A-15", "category": "TRAP", "lang": "tr", "question": "SISE hissesi son bir yılda sektörüne göre geride mi kaldı? Cam sektörüyle kıyaslayarak anlat.", "author": "claude", "blind": false, "trap_kind": "out_of_universe"}
