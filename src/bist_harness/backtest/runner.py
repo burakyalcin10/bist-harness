@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pandas as pd
 
 from bist_harness.backtest.engine import (
     COST,
     HOLDING_DAYS,
+    Trade,
     portfolio_returns,
     run_trades,
     summarize_backtest,
@@ -53,12 +56,31 @@ def _buy_and_hold_returns(closes: dict[str, pd.Series], calendar: pd.DatetimeInd
     return returns
 
 
+@dataclass(frozen=True)
+class VariantRun:
+    """One backtest with what the summary leaves out: the daily portfolio (columns
+    ``return`` and ``open_trades``), the daily benchmark returns and every trade."""
+
+    summary: dict
+    daily: pd.DataFrame
+    benchmarks: dict[str, pd.Series]
+    trades: tuple[Trade, ...]
+
+
 def run_variant(variant: str, context: StrategyContext, *, start: str, end: str) -> dict:
     """Backtest one variant between ``start`` and ``end`` (both inclusive).
 
     Signals before ``start`` are not traded, but earlier rows still warm up the
     indicators. A trade needs its whole holding window inside the data.
     """
+    return run_variant_detail(variant, context, start=start, end=end).summary
+
+
+def run_variant_detail(
+    variant: str, context: StrategyContext, *, start: str, end: str, cost: float = COST
+) -> VariantRun:
+    """``run_variant`` with the daily portfolio, the benchmarks and the trades, at a
+    one-way cost of ``cost`` (a fraction, 0.0015 = 0.15%)."""
     first, last = pd.Timestamp(start), pd.Timestamp(end)
     # Every day on which the index or one of the stocks has a bar: a session missing
     # from the index file must not drop a day of an open trade.
@@ -74,6 +96,7 @@ def run_variant(variant: str, context: StrategyContext, *, start: str, end: str)
                 history,
                 signal & (history.index >= first),
                 ticker=ticker,
+                cost=cost,
                 info_dates=None if info is None else info[ticker],
             )
         )
@@ -81,7 +104,7 @@ def run_variant(variant: str, context: StrategyContext, *, start: str, end: str)
     trades = [trade for run in runs for trade in run.trades]
     closes = {t: h["Close"] for t, h in context.histories.items()}
     opens = {t: h["Open"] for t, h in context.histories.items()}
-    daily = portfolio_returns(trades, closes, opens, calendar)
+    daily = portfolio_returns(trades, closes, opens, calendar, cost=cost)
 
     benchmarks = {
         "buy_and_hold": _buy_and_hold_returns(closes, calendar),
@@ -93,11 +116,13 @@ def run_variant(variant: str, context: StrategyContext, *, start: str, end: str)
         benchmarks["sector_peers"] = _buy_and_hold_returns(peers, calendar)
 
     summary = summarize_backtest(runs, daily, benchmarks, regimes=market_regime(context.benchmark))
-    return {
+    result = {
         "strategy": variant,
         "rule": RULES[variant],
         "execution": EXECUTION,
         "holding_days": HOLDING_DAYS,
-        "cost_per_side_pct": round(COST * 100, 2),
+        "cost_per_side_pct": round(cost * 100, 2),
         **summary,
     }
+    ordered = tuple(sorted(trades, key=lambda t: t.signal_date))
+    return VariantRun(result, daily, benchmarks, ordered)

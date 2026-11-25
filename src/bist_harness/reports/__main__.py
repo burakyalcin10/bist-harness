@@ -1,6 +1,6 @@
 """Write the scenario reports.
 
-    uv run python -m bist_harness.reports {1,2,3,4,all} [--out docs/reports]
+    uv run python -m bist_harness.reports {1,2,3,4,backtest,all} [--out docs/reports]
 
 Reads the local price data (``BIST_DATA_DIR``) and the recorded test run; no model, no
 network.
@@ -13,17 +13,24 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bist_harness.config import REPO_ROOT
-from bist_harness.reports import scenario1, scenario2, scenario3, scenario4
+from bist_harness.reports import (
+    backtest_comparison,
+    scenario1,
+    scenario2,
+    scenario3,
+    scenario4,
+)
 
-REPORTS: dict[int, Callable[[Path], Path]] = {
-    1: scenario1.generate,
-    2: scenario2.generate,
-    3: scenario3.generate,
-    4: scenario4.generate,
+REPORTS: dict[str, Callable[[Path], Path]] = {
+    "1": scenario1.generate,
+    "2": scenario2.generate,
+    "3": scenario3.generate,
+    "4": scenario4.generate,
+    "backtest": backtest_comparison.generate,
 }
-CHOICES = ("1", "2", "3", "4", "all")
+CHOICES = (*REPORTS, "all")
 DEFAULT_OUT = REPO_ROOT / "docs" / "reports"
-USAGE = "usage: python -m bist_harness.reports {1,2,3,4,all} [--out docs/reports]"
+USAGE = "usage: python -m bist_harness.reports {1,2,3,4,backtest,all} [--out docs/reports]"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,13 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) != 1 or args[0] not in CHOICES:
         print(USAGE)
         return 2
-    chosen = sorted(REPORTS) if args[0] == "all" else [int(args[0])]
-    missing = [n for n in chosen if n not in REPORTS]
-    if missing:
-        print(f"The Scenario {missing[0]} report is not built yet. {USAGE}")
-        return 2
-    for number in chosen:
-        print("written", REPORTS[number](out))
+    chosen = list(REPORTS) if args[0] == "all" else [args[0]]
+    for name in chosen:
+        print("written", REPORTS[name](out))
     return 0
 
 

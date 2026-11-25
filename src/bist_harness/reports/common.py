@@ -26,6 +26,7 @@ WINDOWS = (
     (-1, "years", "last 1 year"),
 )
 PREREG_NOTE = "descriptive window, not the pre-registered test"
+EXPLORATORY_NOTE = "exploratory discovery analysis, not pre-registered"
 TEST_RESULTS_POINTER = "test period numbers: see docs/results/2026-11-17-test-period.md"
 EDUCATIONAL_NOTE = (
     "Educational research output of the CSE-481 Engineering Economics project. It describes "
