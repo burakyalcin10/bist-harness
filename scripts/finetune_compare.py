@@ -23,6 +23,8 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from _tables import acceptance, explanation_step, load, num, pct
+
 from bist_harness.eval.metrics import (
     explanation_fallback,
     outcome_matches,
@@ -31,41 +33,6 @@ from bist_harness.eval.metrics import (
 )
 
 ROOT = Path("runs/finetune-comparison")
-
-
-def load(root: Path, model: str) -> list[dict]:
-    paths = sorted(glob.glob(str(root / model / "eval-*" / "records.jsonl")))
-    if not paths:
-        raise SystemExit(f"no records for {model}")
-    records = []
-    for path in paths:  # a later directory (a re-run) replaces the same (experiment, id, repeat)
-        for line in open(path, encoding="utf-8"):
-            records.append(json.loads(line))
-    latest: dict[tuple, dict] = {}
-    for r in records:
-        latest[(r["experiment"], r["question_id"], r["repeat"])] = r
-    return list(latest.values())
-
-
-def explanation_step(record: dict) -> dict | None:
-    for t in record["trail"]:
-        if t["state"] == "GENERATE_EXPLANATION" and t.get("status") == "RAN":
-            return t.get("detail") or {}
-    return None
-
-
-def acceptance(records: list[dict]) -> tuple[int, int]:
-    by_model = sum(1 for r in records if r["answer_by"] == "model")
-    fallbacks = sum(1 for r in records if explanation_fallback(r))
-    return by_model, by_model + fallbacks
-
-
-def pct(a: int, b: int) -> str:
-    return f"{a} / {b} ({100 * a / b:.1f}%)" if b else "—"
-
-
-def num(x) -> str:
-    return "—" if x is None else (f"{x:.3f}" if isinstance(x, float) else str(x))
 
 
 def overall(models: dict[str, list[dict]], experiment: str) -> None:
