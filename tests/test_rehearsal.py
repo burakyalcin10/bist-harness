@@ -1,0 +1,133 @@
+"""The live-test rehearsal runner (EC-063): loading, overlap check, error classes, no crash.
+
+The model is a fake client; the real data folder is read only by the ``real_data`` test.
+"""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from bist_harness.eval import rehearsal
+from bist_harness.llm.client import ChatResult
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SET_A = REPO_ROOT / "data" / "rehearsal" / "set-a.jsonl"
+FROZEN = [{"id": "F-01", "question": "How did THYAO perform against its peers last quarter?"}]
+
+
+def _empty_reply():
+    return ChatResult(
+        content="",
+        tool_calls=(),
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_duration_s=0.0,
+        eval_tokens_per_s=None,
+        raw={},
+        malformed_tool_call=False,
+    )
+
+
+class EmptyClient:
+    model = "fake-empty"
+
+    def chat(self, messages, tools=None, **kwargs):
+        return _empty_reply()
+
+
+def test_overlap_check_flags_copies_and_passes_fresh_questions():
+    reference = {
+        "dev60": ["2021-10-17 ile 2022-12-30 arasinda ASELS hissesi nasil performans gosterdi?"],
+        "train": ["Which sector peers did EREGL trail between March and June 2022?"],
+    }
+    texts = [
+        "how did thyao perform against its peers last quarter",  # near copy of the frozen set
+        "2021-10-17 ile 2022-12-30 arasında ASELS hissesi nasıl performans gösterdi?",  # dev60
+        "Which sector peers did EREGL trail between March and June 2022",  # train
+        "Is KCHOL's Friday close usually weaker than its Monday open this autumn?",  # fresh
+    ]
+    found = rehearsal.find_overlaps(texts, reference=reference, frozen=FROZEN)
+    assert {t for t, _, _ in found} == set(texts[:3])
+    assert {s for _, s, _ in found} == {"frozen:F-01", "dev60", "train"}
+
+
+def test_load_rehearsal_reads_fields_and_rejects_a_missing_one(tmp_path):
+    good = tmp_path / "ok.jsonl"
+    good.write_text(
+        json.dumps({"id": "A-01", "question": "q?", "lang": "en", "author": "claude"}) + "\n",
+        encoding="utf-8",
+    )
+    rows = rehearsal.load_rehearsal(good)
+    assert rows[0]["id"] == "A-01" and "expected" not in rows[0]
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text(json.dumps({"id": "A-01", "question": "q?"}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="lang"):
+        rehearsal.load_rehearsal(bad)
+
+
+def test_classify_marks_crash_and_slow():
+    assert rehearsal.classify({"error": "TimeoutError: boom", "outcome": None}) == ["crash"]
+    slow = {"error": None, "outcome": "ANALYSIS_UNSAFE", "answer": "x", "latency_s": 61.0}
+    assert "slow" in rehearsal.classify(slow)
+    fast = {**slow, "latency_s": 12.0, "tool_calls": [], "trail": [], "attempts": []}
+    assert rehearsal.classify(fast) == []
+
+
+def test_classify_maps_rejected_calls_and_unsupported_numbers():
+    def call(code):
+        return {
+            "tool": "get_stock_history",
+            "allowed": False,
+            "source": "model",
+            "output": {"error": {"code": code, "message": "m"}},
+        }
+
+    base = {"error": None, "outcome": "ANALYSIS_UNSAFE", "latency_s": 1.0, "answer": None}
+    wrong_arg = {**base, "tool_calls": [call("INTENT_MISMATCH"), call("INVALID_CALL")]}
+    assert rehearsal.classify(wrong_arg) == ["wrong_argument"]
+    wrong_tool = {**base, "tool_calls": [call("TOOL_NOT_ALLOWED")]}
+    assert rehearsal.classify(wrong_tool) == ["wrong_tool"]
+    attempts = {
+        **base,
+        "question": "How did THYAO move?",
+        "data_shown": "committed_evidence",
+        "evidence": [],
+        "attempts": [{"text": "THYAO rose 4321.98% in the period."}],
+    }
+    assert "invented_number" in rehearsal.classify(attempts)
+
+
+def test_rehearsal_never_crashes_on_an_empty_answer(tmp_path):
+    questions = [{"id": "A-01", "question": "How did THYAO move in 2026?", "lang": "en"}]
+    path = rehearsal.run_rehearsal(
+        questions,
+        model="fake-empty",
+        out=tmp_path,
+        client=EmptyClient(),
+        call_tool=lambda name, arguments: {},
+        today="2026-11-17",
+    )
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert record["error"] is None
+    # no model intent: the harness answers (a fixed refusal or a safe label), never crashes
+    assert record["outcome"] in ("INVESTIGATE", "ANALYSIS_UNSAFE", "OUT_OF_SCOPE")
+    assert record["answer_by"] == "harness"
+    assert record["classes"] == rehearsal.classify(record)
+    assert {"question", "language", "outcome", "answer", "answer_by", "trail", "tool_calls"} <= set(
+        record
+    )
+    assert "latency_s" in record
+
+
+@pytest.mark.real_data
+def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
+    rows = rehearsal.load_rehearsal(SET_A)
+    assert len(rows) == 15 and {r["author"] for r in rows} == {"claude"}
+    assert {r["lang"] for r in rows} == {"tr", "en"}
+    found = rehearsal.find_overlaps(
+        [r["question"] for r in rows], reference=rehearsal.real_reference_texts()
+    )
+    assert found == []
+    assert os.environ.get("BIST_REAL_DATA") == "1"
