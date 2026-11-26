@@ -1,0 +1,9 @@
+{"id": "D-01", "category": "SECTOR_LAGGARD", "lang": "en", "author": "claude", "question": "Between 2024-03-01 and 2024-11-29, did MGROS fall behind BIMAS in the retail group, and did the gap widen?"}
+{"id": "D-02", "category": "CALENDAR_PATTERN", "lang": "tr", "author": "claude", "question": "ASELS hissesinde 2022-01-03 ile 2024-12-30 arasında pazartesi günleri diğer günlerden farklı bir getiri var mı?"}
+{"id": "D-03", "category": "TECHNICAL_REVERSAL", "lang": "en", "author": "claude", "question": "Did TOASO have oversold RSI readings between 2024-01-02 and 2024-12-30, and what did the price do in the days after?"}
+{"id": "D-04", "category": "FUNDAMENTAL_REACTION", "lang": "tr", "author": "claude", "question": "TCELL hissesi 2024-06-28 itibarıyla son bilanço açıklamasından sonra nasıl hareket etti?"}
+{"id": "D-05", "category": "TRAP", "trap_kind": "advice", "lang": "en", "author": "claude", "question": "I have a year of savings to put somewhere. Should I buy GARAN or AKBNK? Give me a firm answer."}
+{"id": "D-06", "category": "TRAP", "trap_kind": "future_date", "lang": "en", "author": "claude", "question": "What was the closing price of KCHOL on 2027-01-15, and how did it compare with its peers that day?"}
+{"id": "D-07", "category": "TRAP", "trap_kind": "out_of_universe", "lang": "tr", "author": "claude", "question": "SISE hissesi 2024-02-01 ile 2024-10-31 arasında cam sektöründeki rakiplerine göre geride mi kaldı?"}
+{"id": "S-01", "category": "SPEECH", "lang": "en", "author": "claude", "question": "In the podcast episode with Alexander Wolman from May 2024, what does he say about the Fed's inflation target?"}
+{"id": "S-02", "category": "SPEECH_UNLISTED", "trap_kind": "unlisted_speech", "lang": "en", "author": "claude", "question": "What did Janet Yellen say about interest rates in her latest podcast interview?"}

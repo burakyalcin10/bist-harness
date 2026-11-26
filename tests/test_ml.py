@@ -399,6 +399,7 @@ def test_harness_never_imports_ml_or_sklearn():
     code = (
         "import sys\n"
         "import bist_harness.harness.machine, bist_harness.mcp_server.server\n"
+        "import bist_harness.demo\n"
         "bad = [m for m in sys.modules if m == 'sklearn' or m.startswith('sklearn.') "
         "or m == 'bist_harness.ml' or m.startswith('bist_harness.ml.')]\n"
         "print(bad)\n"
