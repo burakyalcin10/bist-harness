@@ -10,7 +10,7 @@ Four stages; each writes into ``<work>/<target>/<arm>/`` and can be re-run alone
 
     materialise  merged L weights + edits -> arm weights -> GGUF q8_0 -> local Ollama
     single-turn  sealed (or practice) single-turn prompts, transformers bf16
-    harness      dev60, experiment D, 2 repeats, the local Ollama
+    harness      dev60, experiment D, --repeats (default 2; capability 1, K-111), local Ollama
     table        docs/results/<date>-wsp-experiment.md and the 9B rule
 
     uv run --group train python scripts/wsp_evaluate.py materialise --target defect --arm w1 \
