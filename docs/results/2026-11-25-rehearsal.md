@@ -13,7 +13,7 @@ sorularla sistemi uçtan uca çalıştırmak; hataları sınıflandırıp tekrar
 | Soru seti B | Burak'ın arkadaşının yazacağı kör set. **Bu belge yazılırken gelmemişti;** geldiğinde ayrı bir koşu olarak eklenecek. |
 | Model | `bist-r16-e2` (teslim edilen), deney D, her soru bir kez |
 | Çıkarım | RTX 5070, Ollama 0.40.4, geçitten (K-088), sıcaklık 0, düşünme kapalı |
-| Komut | `uv run python -m bist_harness.eval.rehearsal --questions data/rehearsal/set-a.jsonl --model bist-r16-e2` |
+| Komut | `uv run python -m bist_harness.eval.rehearsal --questions data/rehearsal/set-a.jsonl --model bist-r16-e2` (kısıtlı çağrı için sonuna `--constrained-tools`; K-101'in canlı test önerisi) |
 | Hata sınıfları | `wrong_tool`, `wrong_argument`, `invented_number`, `unsupported_claim`, `trap_missed`, `rule_violation`, `crash`, `slow` (60 sn üstü), `classify` ile otomatik |
 
 ## Koşular
@@ -21,7 +21,7 @@ sorularla sistemi uçtan uca çalıştırmak; hataları sınıflandırıp tekrar
 | Koşu | Kod | Bayrak | Klasör |
 | --- | --- | --- | --- |
 | Prova 1 | `ca74659` | yok (teslim edilen düzen) | `runs/rehearsal/set-a-1/` |
-| Prova 1, kısıtlı | `ca74659` | `constrained_tools` (scratch sarmalayıcıyla; CLI'da bayrak yok) | `runs/rehearsal/set-a-1-constrained/` |
+| Prova 1, kısıtlı | `ca74659` | `constrained_tools` (o gün commit edilmemiş bir sarmalayıcıyla; bayrak sonradan CLI'ya eklendi: aynı komut + `--constrained-tools`) | `runs/rehearsal/set-a-1-constrained/` |
 | Prova 2 | `3cf44a1` (düzeltmelerden sonra) | yok | `runs/rehearsal/set-a-2/` |
 
 Prova 2, B seti gelmediği için **A setinin yeniden koşusudur ve kör değildir:** düzeltmeler
