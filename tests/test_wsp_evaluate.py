@@ -899,6 +899,39 @@ def write_run_dir(folder: Path, name: str, count: int, experiment: str = "D", ma
         (out / "marker.json").write_text(json.dumps(marker), encoding="utf-8")
 
 
+def put_rows(out: Path, rows: list[dict]) -> None:
+    (out / "records.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+
+
+def test_a_run_of_unavailable_or_failed_records_is_not_complete(tmp_path):
+    ev = _script()
+    kw = {"model": "m", "inputs_hash": "h", "key": {"k": 1}}
+    folder = tmp_path / "arm"
+    out = folder / "eval-1"
+    write_run_dir(folder, "eval-1", 4, marker=kw)
+    # right count, all MODEL_UNAVAILABLE (written while the local server was down)
+    put_rows(out, [harness_record("D", f"Q{i}", outcome="MODEL_UNAVAILABLE") for i in range(4)])
+    assert ev.newest_complete_run(folder, 4, **kw) is None
+    # one record with an error is not complete either
+    rows = [harness_record("D", f"Q{i}") for i in range(4)]
+    rows[2]["error"] = "RuntimeError: boom"
+    put_rows(out, rows)
+    assert ev.newest_complete_run(folder, 4, **kw) is None
+    # clean records: complete
+    rows[2]["error"] = None
+    put_rows(out, rows)
+    assert ev.newest_complete_run(folder, 4, **kw) == out
+    # harness_valid agrees
+    saved = {**kw, "run": "eval-1", "expected": 4}
+    (folder / "harness.json").write_text(json.dumps(saved), encoding="utf-8")
+    assert ev.harness_valid(folder, **kw)
+    rows[0]["outcome"] = "MODEL_UNAVAILABLE"
+    put_rows(out, rows)
+    assert not ev.harness_valid(folder, **kw)
+
+
 def test_harness_stage_skips_an_arm_whose_newest_run_is_complete(tmp_path, monkeypatch):
     ev = _script()
     ran = []

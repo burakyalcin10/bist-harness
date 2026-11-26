@@ -58,6 +58,7 @@ DEFAULT_WORK = Path("runs/wsp")
 SECTOR_STATE = "RUN_SECTOR_RELATIVE_ANALYSIS"
 TARGET_SCENARIO = "SECTOR_LAGGARD"  # the scenario whose route runs SECTOR_STATE
 INTENT_MISMATCH = "INTENT_MISMATCH"
+MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
 PRACTICE_LIMIT = 256  # the pre-registered practice set: turn_prompts(val.jsonl, limit=256)
 CHUNK = 16  # prompts per generate call (sized for the 4 GB laptop GPU)
 QUANT = "q8_0"
@@ -1008,16 +1009,21 @@ def _marker_ok(run: Path, model: str, digest: str | None, key: dict) -> bool:
     )
 
 
-def _d_records(run: Path) -> int:
-    return sum(1 for r in _run_records(run) if r.get("experiment") == "D")
+def _d_records(run: Path) -> int | None:
+    """Experiment-D records of a run, or ``None`` when one of them is a failure (outcome
+    ``MODEL_UNAVAILABLE`` or an ``error``): such a run never counts as complete."""
+    records = [r for r in _run_records(run) if r.get("experiment") == "D"]
+    if any(r.get("outcome") == MODEL_UNAVAILABLE or r.get("error") for r in records):
+        return None
+    return len(records)
 
 
 def newest_complete_run(
     folder: Path, expected: int, *, model: str, inputs_hash: str | None, key: dict
 ) -> Path | None:
     """The newest ``eval-*`` folder of this model and inputs (its ``marker.json``) that holds
-    exactly ``expected`` experiment-D records; folders of other models or inputs, without a
-    marker, or with another count are ignored."""
+    exactly ``expected`` experiment-D records, none of them MODEL_UNAVAILABLE or an error; folders
+    of other models or inputs, without a marker, or with another count are ignored."""
     runs = sorted(
         p
         for p in Path(folder).glob("eval-*")
