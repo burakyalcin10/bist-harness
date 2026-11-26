@@ -1,0 +1,227 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "language": "en",
+ "low_quality": false,
+ "reference_words": 717,
+ "segment_end_s": 458.0,
+ "segment_start_s": 232.0,
+ "segments": [
+  {
+   "end_s": 238.0,
+   "start_s": 232.0,
+   "text": "Because these entities like Fannie Mae and Freddie Mac are major backers of conventional mortgages,"
+  },
+  {
+   "end_s": 245.0,
+   "start_s": 238.0,
+   "text": "these QE policies have an impact on the overall mortgage market and they can make borrowing more affordable to home buyers."
+  },
+  {
+   "end_s": 250.0,
+   "start_s": 245.0,
+   "text": "House prices have been a source of constant conversation and headlines during the pandemic."
+  },
+  {
+   "end_s": 255.0,
+   "start_s": 250.0,
+   "text": "Personally, I've had more than a few conversations with my neighbors about what the homes in our subdivision are selling for."
+  },
+  {
+   "end_s": 257.0,
+   "start_s": 255.0,
+   "text": "What explains that increase?"
+  },
+  {
+   "end_s": 262.0,
+   "start_s": 257.0,
+   "text": "One factor is a shift in preferences that happened during the pandemic."
+  },
+  {
+   "end_s": 269.0,
+   "start_s": 262.0,
+   "text": "Many people who are living in core downtown areas decided that they wanted to move to less dense areas because of health reasons"
+  },
+  {
+   "end_s": 274.0,
+   "start_s": 269.0,
+   "text": "or because their employers gave them increased flexibility in terms of where they can work."
+  },
+  {
+   "end_s": 279.0,
+   "start_s": 274.0,
+   "text": "In the early days of the pandemic, people who are living in big cities found out they were paying these high rents"
+  },
+  {
+   "end_s": 286.0,
+   "start_s": 279.0,
+   "text": "to live in a tiny space at a time when a lot of these big city amenities like restaurants, museums, and sporting events had all shut down."
+  },
+  {
+   "end_s": 292.0,
+   "start_s": 286.0,
+   "text": "A lot of companies implemented remote work policies, so people were spending more time at home than ever."
+  },
+  {
+   "end_s": 297.0,
+   "start_s": 292.0,
+   "text": "That made at-home amenities like comfort and space so much more important."
+  },
+  {
+   "end_s": 304.0,
+   "start_s": 297.0,
+   "text": "It became a really attractive to own a house somewhere else when companies began allowing some workers the ability to work from different cities"
+  },
+  {
+   "end_s": 306.0,
+   "start_s": 304.0,
+   "text": "or even move across state borders."
+  },
+  {
+   "end_s": 312.0,
+   "start_s": 306.0,
+   "text": "That led to an increase in demand for housing, especially for single-family homes in the suburbs."
+  },
+  {
+   "end_s": 315.0,
+   "start_s": 312.0,
+   "text": "It pushed up prices all across the nation."
+  },
+  {
+   "end_s": 321.0,
+   "start_s": 315.0,
+   "text": "The second factor lifting up home prices was the extraordinary amount of monetary policy accommodation by Fed."
+  },
+  {
+   "end_s": 329.0,
+   "start_s": 321.0,
+   "text": "By keeping the federal funds rate at the lower bound, the Fed contributed to the record low mortgage rate environment that we saw following COVID."
+  },
+  {
+   "end_s": 334.0,
+   "start_s": 329.0,
+   "text": "And like I said, the Fed also purchased these mortgage-backed securities through QE,"
+  },
+  {
+   "end_s": 341.0,
+   "start_s": 334.0,
+   "text": "and that also contributed to keeping mortgage rates low and making borrowing money for buying a house relatively cheap."
+  },
+  {
+   "end_s": 348.0,
+   "start_s": 341.0,
+   "text": "From a bigger picture, home prices have been in the news a lot because there is a symptom of some of the widespread pressures reverberating through the economy right now."
+  },
+  {
+   "end_s": 353.0,
+   "start_s": 348.0,
+   "text": "And in particular, we've got a lot of demand running into a low supply of homes on the market."
+  },
+  {
+   "end_s": 357.0,
+   "start_s": 353.0,
+   "text": "A mismatch of supply and demand has been really visible throughout the pandemic,"
+  },
+  {
+   "end_s": 362.0,
+   "start_s": 357.0,
+   "text": "from the toilet paper shortages at the beginning of the pandemic to the semiconductor shortages that we see today"
+  },
+  {
+   "end_s": 366.0,
+   "start_s": 362.0,
+   "text": "that are causing the prices of new and used vehicles to skyrocket."
+  },
+  {
+   "end_s": 375.0,
+   "start_s": 366.0,
+   "text": "In housing, we've seen issues like the shortage of construction workers and supply bottlenecks in raw materials and products like lumber, windows and shingles,"
+  },
+  {
+   "end_s": 379.0,
+   "start_s": 375.0,
+   "text": "all exacerbating new home prices and delaying construction time."
+  },
+  {
+   "end_s": 386.0,
+   "start_s": 379.0,
+   "text": "And those labor and supply shortages are representative of these big, broader issues in the post-COVID economy."
+  },
+  {
+   "end_s": 394.0,
+   "start_s": 386.0,
+   "text": "So how does the Richmond-Feds District, which includes the Carolinas, Virginia, Maryland, D.C., and most of West Virginia, compare to the rest of the country?"
+  },
+  {
+   "end_s": 399.0,
+   "start_s": 394.0,
+   "text": "Home prices in the Fifth District have seen a lot of the same growth that the rest of the country has seen."
+  },
+  {
+   "end_s": 406.0,
+   "start_s": 399.0,
+   "text": "According to data from CoreLogic, as of September, home prices in the Fifth District are up almost 17% over last year,"
+  },
+  {
+   "end_s": 411.0,
+   "start_s": 406.0,
+   "text": "and they're up almost 14% from the start of the pandemic in February 2020."
+  },
+  {
+   "end_s": 415.0,
+   "start_s": 411.0,
+   "text": "These numbers are pretty much in line with what we've seen nationwide,"
+  },
+  {
+   "end_s": 421.0,
+   "start_s": 415.0,
+   "text": "where home prices are up 20% year-over-year and also about 15% since the start of the pandemic."
+  },
+  {
+   "end_s": 427.0,
+   "start_s": 421.0,
+   "text": "The Fifth District has also seen the supply of homes on the market dwindle, much like the rest of the country."
+  },
+  {
+   "end_s": 431.0,
+   "start_s": 427.0,
+   "text": "And that's a topic that's discussed in a recent Regional Matters post by Benjamin Lucas,"
+  },
+  {
+   "end_s": 436.0,
+   "start_s": 431.0,
+   "text": "and I'd recommend our listeners go to the Richmond-Feds website to look up that post."
+  },
+  {
+   "end_s": 441.0,
+   "start_s": 436.0,
+   "text": "So you mentioned some of the kind of supply chain and worker constraints that have affected the housing market."
+  },
+  {
+   "end_s": 445.0,
+   "start_s": 441.0,
+   "text": "Are there other factors that might be contributing to the low inventory of homes?"
+  },
+  {
+   "end_s": 452.0,
+   "start_s": 445.0,
+   "text": "Part of the reason for the low inventory is lingering scars from the bursting of the housing bubble in the mid-2000s,"
+  },
+  {
+   "end_s": 457.0,
+   "start_s": 452.0,
+   "text": "and that put a damper on the construction of new homes for many years after the Great Recession."
+  }
+ ],
+ "source_id": "RICH-20211229",
+ "wer": 0.0474
+}

@@ -1,0 +1,387 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "language": "en",
+ "low_quality": false,
+ "reference_words": 719,
+ "segment_end_s": 257.0,
+ "segment_start_s": 43.0,
+ "segments": [
+  {
+   "end_s": 48.52,
+   "start_s": 43.0,
+   "text": "My guest today is Felipe Schwartzman, a senior economist in the research department at the"
+  },
+  {
+   "end_s": 49.52,
+   "start_s": 48.52,
+   "text": "Richmond Fed."
+  },
+  {
+   "end_s": 51.0,
+   "start_s": 49.52,
+   "text": "Felipe, thank you for joining me."
+  },
+  {
+   "end_s": 52.0,
+   "start_s": 51.0,
+   "text": "Hi, Tim."
+  },
+  {
+   "end_s": 53.48,
+   "start_s": 52.0,
+   "text": "It's a pleasure to be here."
+  },
+  {
+   "end_s": 57.72,
+   "start_s": 53.48,
+   "text": "So your research focuses on how the economy adjusts through business cycles."
+  },
+  {
+   "end_s": 60.96,
+   "start_s": 57.72,
+   "text": "Today we're going to be talking about your most recent economic brief, which asks the"
+  },
+  {
+   "end_s": 66.48,
+   "start_s": 60.96,
+   "text": "question, will interest rates remain elevated even as monetary policy normalizes?"
+  },
+  {
+   "end_s": 70.32,
+   "start_s": 66.48,
+   "text": "It's a question that's on the minds, I think, of many Fed watchers in response to"
+  },
+  {
+   "end_s": 73.04,
+   "start_s": 70.32,
+   "text": "the high inflation in the post-pandemic recovery."
+  },
+  {
+   "end_s": 75.84,
+   "start_s": 73.04,
+   "text": "The Fed raised its policy rate significantly."
+  },
+  {
+   "end_s": 80.48,
+   "start_s": 75.84,
+   "text": "Now that inflation has fallen closer to the Fed's 2% target, the FOMC has begun reducing"
+  },
+  {
+   "end_s": 81.48,
+   "start_s": 80.48,
+   "text": "rates."
+  },
+  {
+   "end_s": 85.4,
+   "start_s": 81.48,
+   "text": "In September, the FOMC cut the Fed funds rate by half a percentage point, and again"
+  },
+  {
+   "end_s": 87.96,
+   "start_s": 85.4,
+   "text": "by a quarter percentage point in November."
+  },
+  {
+   "end_s": 92.2,
+   "start_s": 87.96,
+   "text": "But even before the Fed cut rates, FOMC members signaled their expectation that interest"
+  },
+  {
+   "end_s": 95.56,
+   "start_s": 92.2,
+   "text": "rates would eventually come down after inflation had abated."
+  },
+  {
+   "end_s": 99.72,
+   "start_s": 95.56,
+   "text": "However, there's been a big debate among policymakers and economists about where"
+  },
+  {
+   "end_s": 102.12,
+   "start_s": 99.76,
+   "text": "interest rates will settle in the long run."
+  },
+  {
+   "end_s": 106.76,
+   "start_s": 102.12,
+   "text": "This long run equilibrium rate is sometimes referred to as R-STAR by economists."
+  },
+  {
+   "end_s": 110.8,
+   "start_s": 106.76,
+   "text": "We actually kicked off the year with a podcast episode on this topic, and so it seems fitting"
+  },
+  {
+   "end_s": 113.8,
+   "start_s": 110.8,
+   "text": "to return to this question again now at the end of the year."
+  },
+  {
+   "end_s": 118.04,
+   "start_s": 113.8,
+   "text": "To start, could you share how you define R-STAR and how should listeners think about"
+  },
+  {
+   "end_s": 119.04,
+   "start_s": 118.04,
+   "text": "this concept?"
+  },
+  {
+   "end_s": 124.08,
+   "start_s": 119.04,
+   "text": "R-STAR is a concept that I think has become confusing to a lot of people, including"
+  },
+  {
+   "end_s": 125.92,
+   "start_s": 124.08,
+   "text": "very knowledgeable people."
+  },
+  {
+   "end_s": 129.12,
+   "start_s": 125.92,
+   "text": "I think the reason it has become confusing is because different people tend to define"
+  },
+  {
+   "end_s": 130.12,
+   "start_s": 129.12,
+   "text": "it differently."
+  },
+  {
+   "end_s": 134.28,
+   "start_s": 130.12,
+   "text": "John Williams from the New York Fed defined it as the interest rate that if you put it"
+  },
+  {
+   "end_s": 138.84,
+   "start_s": 134.28,
+   "text": "on and you stay with it, it's going to make inflation be where you want it to be."
+  },
+  {
+   "end_s": 142.32,
+   "start_s": 138.84,
+   "text": "What helped me trying to think through this is to instead of thinking about"
+  },
+  {
+   "end_s": 145.56,
+   "start_s": 142.32,
+   "text": "R-STAR is to think about the natural rate of interest, which is a very closely"
+  },
+  {
+   "end_s": 150.56,
+   "start_s": 145.56,
+   "text": "related concept, but that has a very tight theoretical definition."
+  },
+  {
+   "end_s": 154.96,
+   "start_s": 150.56,
+   "text": "The natural rate of interest is defined as what interest rate would we get if we"
+  },
+  {
+   "end_s": 158.76,
+   "start_s": 154.96,
+   "text": "live in a world where monetary policy doesn't matter."
+  },
+  {
+   "end_s": 163.2,
+   "start_s": 158.8,
+   "text": "The kind of models that central banks use, 99% of the time, monetary policy"
+  },
+  {
+   "end_s": 168.12,
+   "start_s": 163.2,
+   "text": "matters because prices are sticky, so just make prices not sticky and you get"
+  },
+  {
+   "end_s": 169.6,
+   "start_s": 168.12,
+   "text": "what the natural interest rate is."
+  },
+  {
+   "end_s": 172.52,
+   "start_s": 169.6,
+   "text": "You can think about a price that is defined by supply and demand just like"
+  },
+  {
+   "end_s": 173.52,
+   "start_s": 172.52,
+   "text": "the price of bananas."
+  },
+  {
+   "end_s": 176.48,
+   "start_s": 173.52,
+   "text": "It's not something we sat, it's just something that the market sat."
+  },
+  {
+   "end_s": 179.76,
+   "start_s": 176.48,
+   "text": "The difference here is that it's the price of some goods today versus"
+  },
+  {
+   "end_s": 180.76,
+   "start_s": 179.76,
+   "text": "some goods tomorrow."
+  },
+  {
+   "end_s": 183.6,
+   "start_s": 180.76,
+   "text": "In other words, it's a return that you get for saving or the cost"
+  },
+  {
+   "end_s": 185.72,
+   "start_s": 183.6,
+   "text": "that you pay if you want to borrow."
+  },
+  {
+   "end_s": 188.44,
+   "start_s": 185.72,
+   "text": "On the demand side, you can see this natural rate of interest move"
+  },
+  {
+   "end_s": 190.72,
+   "start_s": 188.44,
+   "text": "around and go up because of demographics."
+  },
+  {
+   "end_s": 193.84,
+   "start_s": 190.72,
+   "text": "Middle-aged people save more than younger old people."
+  },
+  {
+   "end_s": 195.96,
+   "start_s": 193.84,
+   "text": "Households accumulate a lot of that."
+  },
+  {
+   "end_s": 198.16,
+   "start_s": 195.96,
+   "text": "They will try to pay off these that, so that will push this"
+  },
+  {
+   "end_s": 199.6,
+   "start_s": 198.16,
+   "text": "interest rate down."
+  },
+  {
+   "end_s": 202.32,
+   "start_s": 199.6,
+   "text": "Or even more like squishier, attitudinal sifts."
+  },
+  {
+   "end_s": 204.52,
+   "start_s": 202.32,
+   "text": "Some people will talk about how after the pandemic, there was"
+  },
+  {
+   "end_s": 206.2,
+   "start_s": 204.52,
+   "text": "like this revenge spending."
+  },
+  {
+   "end_s": 210.08,
+   "start_s": 206.2,
+   "text": "People just wanted to seize the day with traveling experiences."
+  },
+  {
+   "end_s": 212.72,
+   "start_s": 210.08,
+   "text": "On the supply side, the natural rate will also reflect"
+  },
+  {
+   "end_s": 215.44,
+   "start_s": 212.72,
+   "text": "opportunities for investment that are available for firms."
+  },
+  {
+   "end_s": 218.32,
+   "start_s": 215.44,
+   "text": "If those opportunities look really good, firms might be"
+  },
+  {
+   "end_s": 220.12,
+   "start_s": 218.32,
+   "text": "willing to borrow at high rates."
+  },
+  {
+   "end_s": 223.88,
+   "start_s": 220.12,
+   "text": "All in all, if the economy is growing strongly and if firms"
+  },
+  {
+   "end_s": 226.92,
+   "start_s": 223.88,
+   "text": "and households feel confident in spending, this is going to be"
+  },
+  {
+   "end_s": 228.96,
+   "start_s": 226.92,
+   "text": "an economy with a higher natural rate."
+  },
+  {
+   "end_s": 231.88,
+   "start_s": 228.96,
+   "text": "In practice, that's not how interest rates are determined,"
+  },
+  {
+   "end_s": 233.44,
+   "start_s": 231.88,
+   "text": "especially in the very short run."
+  },
+  {
+   "end_s": 237.12,
+   "start_s": 233.44,
+   "text": "Why is R star so important for monetary policymakers?"
+  },
+  {
+   "end_s": 240.28,
+   "start_s": 237.12,
+   "text": "The Swedish economist Knut Vexel, more than a century ago,"
+  },
+  {
+   "end_s": 242.4,
+   "start_s": 240.28,
+   "text": "hypothesized that the difference between the actual"
+  },
+  {
+   "end_s": 245.32,
+   "start_s": 242.4,
+   "text": "interest rate and the natural one would create imbalances"
+  },
+  {
+   "end_s": 248.0,
+   "start_s": 245.36,
+   "text": "in the economy that would result through increased prices"
+  },
+  {
+   "end_s": 249.2,
+   "start_s": 248.0,
+   "text": "or inflation."
+  },
+  {
+   "end_s": 251.96,
+   "start_s": 249.2,
+   "text": "And this view has proven to have remained a very useful one"
+  },
+  {
+   "end_s": 255.84,
+   "start_s": 251.96,
+   "text": "in academic research and informs monetary policy today."
+  },
+  {
+   "end_s": 257.16,
+   "start_s": 255.84,
+   "text": "There are caveats for..."
+  }
+ ],
+ "source_id": "RICH-20241204",
+ "wer": 0.0529
+}

@@ -18,3 +18,7 @@ data/finetune/
 
 # llama.cpp checkout for the GGUF export (never committed)
 tools/llama.cpp/
+
+# Speech preparation: audio and the transcripts as published stay out of git (EC-017)
+data/speech/audio/
+data/speech/pdf/

@@ -1,0 +1,262 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "language": "en",
+ "low_quality": false,
+ "reference_words": 733,
+ "segment_end_s": 469.0,
+ "segment_start_s": 179.0,
+ "segments": [
+  {
+   "end_s": 194.0,
+   "start_s": 179.0,
+   "text": "In January 2012, the FOMC adopted for the first time a statement on longer-run goals and monetary policy strategy, which explicitly specified inflation at 2% as a longer-run goal."
+  },
+  {
+   "end_s": 199.0,
+   "start_s": 194.0,
+   "text": "This goal was generally complementary with the goal of maximum employment."
+  },
+  {
+   "end_s": 209.0,
+   "start_s": 199.0,
+   "text": "The statement that was adopted in 2012 emphasized that in contrast to inflation, which monetary policy has the ability to control over the longer-run,"
+  },
+  {
+   "end_s": 217.0,
+   "start_s": 209.0,
+   "text": "maximum employment is largely determined by non-monetary factors that may change over time and not be directly measurable."
+  },
+  {
+   "end_s": 229.0,
+   "start_s": 217.0,
+   "text": "Every January after 2012, the FOMC reinforced its commitment to that statement on longer-run goals and monetary policy strategy with some minor changes along the way."
+  },
+  {
+   "end_s": 243.0,
+   "start_s": 229.0,
+   "text": "But in August 2020, in the wake of several years of inflation somewhat below 2% in a situation where interest rates had been at their lower bound and in the midst of the pandemic,"
+  },
+  {
+   "end_s": 248.0,
+   "start_s": 243.0,
+   "text": "the FOMC made more significant changes to its statement of longer-run goals."
+  },
+  {
+   "end_s": 256.0,
+   "start_s": 248.0,
+   "text": "With respect to inflation, the committee stated that following periods when inflation had been running persistently below 2%,"
+  },
+  {
+   "end_s": 262.0,
+   "start_s": 256.0,
+   "text": "it would likely be appropriate to aim for inflation moderately above 2% for some time."
+  },
+  {
+   "end_s": 267.0,
+   "start_s": 262.0,
+   "text": "This approach has been referred to as flexible average inflation targeting."
+  },
+  {
+   "end_s": 275.0,
+   "start_s": 267.0,
+   "text": "In my mind, there's a second important component of the Fed's current policy framework going back to 2012 when it was originally adopted,"
+  },
+  {
+   "end_s": 279.0,
+   "start_s": 275.0,
+   "text": "and that is the Summary of Economic Projections, or SEP."
+  },
+  {
+   "end_s": 287.0,
+   "start_s": 279.0,
+   "text": "Four times a year each FOMC participant, the seven governors of the Federal Reserve Board and the 12 Federal Reserve Bank presidents,"
+  },
+  {
+   "end_s": 294.0,
+   "start_s": 287.0,
+   "text": "each submit projections for inflation, real GDP growth, the unemployment rate, and the target federal funds rate"
+  },
+  {
+   "end_s": 298.0,
+   "start_s": 294.0,
+   "text": "under the assumption of appropriate monetary policy."
+  },
+  {
+   "end_s": 303.0,
+   "start_s": 298.0,
+   "text": "These projections go out two to three years, but also include values for the longer-run,"
+  },
+  {
+   "end_s": 314.0,
+   "start_s": 303.0,
+   "text": "and I view those as an important part of the monetary policy framework because they provide a way for the FOMC to continually reinforce its commitment"
+  },
+  {
+   "end_s": 317.0,
+   "start_s": 314.0,
+   "text": "to achieving the inflation target in the longer-run."
+  },
+  {
+   "end_s": 326.0,
+   "start_s": 317.0,
+   "text": "Of course, that commitment has to be reinforced by actions if the committee were to have the statement on longer-run goals in place"
+  },
+  {
+   "end_s": 333.0,
+   "start_s": 326.0,
+   "text": "and produce its Summary of Economic Projections four times a year showing inflation coming back to target,"
+  },
+  {
+   "end_s": 338.0,
+   "start_s": 333.0,
+   "text": "but we went for 10 years without it happening, then the whole thing would be useless."
+  },
+  {
+   "end_s": 346.0,
+   "start_s": 338.0,
+   "text": "Thus far, that's not what has happened, although of course inflation has not come back fully to target, and so that needs to happen."
+  },
+  {
+   "end_s": 348.0,
+   "start_s": 346.0,
+   "text": "I expect that it will."
+  },
+  {
+   "end_s": 357.0,
+   "start_s": 348.0,
+   "text": "Now, the committee has also stated that it expects to undertake a thorough review of its monetary policy framework roughly every five years,"
+  },
+  {
+   "end_s": 362.0,
+   "start_s": 357.0,
+   "text": "and the next review will begin late this year with the results announced about a year later,"
+  },
+  {
+   "end_s": 369.0,
+   "start_s": 362.0,
+   "text": "so maybe we can reconvene middle of next year or late next year to talk about what has come of that review."
+  },
+  {
+   "end_s": 371.0,
+   "start_s": 369.0,
+   "text": "Yeah, sounds great."
+  },
+  {
+   "end_s": 377.0,
+   "start_s": 371.0,
+   "text": "If I could continue a little bit, you also asked about the Fed's monetary policy framework during the Great Inflation."
+  },
+  {
+   "end_s": 379.0,
+   "start_s": 377.0,
+   "text": "How did that compare?"
+  },
+  {
+   "end_s": 381.0,
+   "start_s": 379.0,
+   "text": "The contrast is quite stark."
+  },
+  {
+   "end_s": 386.0,
+   "start_s": 381.0,
+   "text": "The mandate from Congress that I mentioned earlier was introduced during the Great Inflation,"
+  },
+  {
+   "end_s": 389.0,
+   "start_s": 386.0,
+   "text": "but there was little else in terms of a framework."
+  },
+  {
+   "end_s": 396.0,
+   "start_s": 389.0,
+   "text": "The 70s had begun with the unraveling of the Bretton Woods fixed exchange rate system,"
+  },
+  {
+   "end_s": 402.0,
+   "start_s": 396.0,
+   "text": "which in principle had provided a guiding framework for monetary policy in the 60s."
+  },
+  {
+   "end_s": 407.0,
+   "start_s": 402.0,
+   "text": "With Bretton Woods gone and nothing in its place, and with large oil price shocks,"
+  },
+  {
+   "end_s": 413.0,
+   "start_s": 407.0,
+   "text": "it's perhaps not surprising that inflation ratcheted up and by the end of the 70s,"
+  },
+  {
+   "end_s": 420.0,
+   "start_s": 413.0,
+   "text": "inflation had become entrenched both in the expectations and behavior of firms and consumers"
+  },
+  {
+   "end_s": 424.0,
+   "start_s": 420.0,
+   "text": "and also in very high long-term nominal interest rates."
+  },
+  {
+   "end_s": 431.0,
+   "start_s": 424.0,
+   "text": "Yeah, as you mentioned, the Fed first adopted its long-run framework with the 2% target in 2012,"
+  },
+  {
+   "end_s": 437.0,
+   "start_s": 431.0,
+   "text": "but actually the idea of an inflation target was something that was decades in the making."
+  },
+  {
+   "end_s": 441.0,
+   "start_s": 437.0,
+   "text": "Can you talk briefly about the changes in monetary policy and economics"
+  },
+  {
+   "end_s": 445.0,
+   "start_s": 441.0,
+   "text": "that ultimately led to the adoption of an inflation target?"
+  },
+  {
+   "end_s": 451.0,
+   "start_s": 445.0,
+   "text": "Over the 1980s and early 90s, the Fed did succeed in bringing inflation down"
+  },
+  {
+   "end_s": 454.0,
+   "start_s": 451.0,
+   "text": "from its high levels to around 2%."
+  },
+  {
+   "end_s": 458.0,
+   "start_s": 454.0,
+   "text": "It's somewhat remarkable that the Fed succeeded in doing that,"
+  },
+  {
+   "end_s": 461.0,
+   "start_s": 458.0,
+   "text": "given that it did not have an explicit guiding framework"
+  },
+  {
+   "end_s": 466.0,
+   "start_s": 461.0,
+   "text": "apart from its congressional mandate to pursue maximum employment,"
+  },
+  {
+   "end_s": 469.0,
+   "start_s": 466.0,
+   "text": "stable prices, and moderate long-term interest rate."
+  }
+ ],
+ "source_id": "RICH-20240522",
+ "wer": 0.0341
+}

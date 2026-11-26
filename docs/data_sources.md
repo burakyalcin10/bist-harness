@@ -157,3 +157,19 @@ Every tool result carries `layers_id`, a hash of the macro, fundamental, KAP and
 raw-price files of the snapshot and of the two reference tables that shape them. After
 a layer is rebuilt, `uv run python -m bist_harness.data.snapshot seal` records the file
 hashes in `layers.json`; `… snapshot verify` reports a changed, missing or unsealed file.
+
+## 7. Speech (EC-017)
+
+Context only: nothing from speech enters a return calculation.
+
+| Item | Value |
+|---|---|
+| Source | Federal Reserve Bank of Richmond, *Speaking of the Economy* podcast. Five episodes (2021-12-29, 2024-05-22, 2024-12-04, 2025-12-17, 2026-01-14); the list is `data/reference/approved_videos.csv`, frozen in its own commit before any feature extraction (K-106) |
+| Why not the FOMC press conferences | `federalreserve.gov` publishes the transcript PDF but the video is only a YouTube link and a Brightcove stream; the TCMB site links only YouTube. Neither serves a direct audio or video file, and platform downloads are never used. The podcast RSS enclosure is a plain MP3 file meant to be downloaded, and the same bank publishes the official transcript on the episode page |
+| Licence | Work of a Federal Reserve Bank (a US federal instrumentality), published for the public; used here for coursework with the source named |
+| Download | 26 November 2026, `uv run --group speech python -m bist_harness.speech.prepare download`; URL, byte count and SHA-256 of every audio file and transcript page are in `data/speech/manifest.json` |
+| Section 6 compliance | Only the needed 3-5 minute segment of each episode is transcribed and stored (`data/speech/transcripts/`) with the official reference text (`data/speech/reference/`). The audio (`data/speech/audio/`) and the saved episode pages (`data/speech/pdf/`) are git-ignored |
+| ASR | `faster-whisper` `small`, CPU, int8, 4 threads, beam 5, temperature 0, no VAD, language `en` (`ASR_SETTINGS` in `speech/prepare.py`); the library version and the model revision are recorded in every transcript and in the manifest. Never run at question time |
+| WER | Word-level Levenshtein distance against the official transcript between the segment's first and last phrase (`ref_start_words`, `ref_end_words`; speaker labels removed, lower case, punctuation removed, ASCII quotes and dashes), divided by the reference word count |
+| Threshold | `LOW_QUALITY_WER = 0.15`, fixed before transcription (section 8.4). A segment above it is marked `low_quality`; the model is not enlarged |
+| Column note | `meeting_date` is the episode's publication date (these are not FOMC meetings); `channel` says "podcast"; `source_id` is `RICH-YYYYMMDD` |

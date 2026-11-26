@@ -48,6 +48,12 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
+# Speech preparation (EC-017): local ASR and PDF text. Never imported at question time.
+speech = [
+    "av>=14,<16",
+    "faster-whisper>=1.2.1",
+    "pypdf>=7.1.1",
+]
 # QLoRA training and merge (finetune/train.py, finetune/export.py). Not installed by
 # default and never imported by the harness: `uv sync --group train`.
 train = [

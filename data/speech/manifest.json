@@ -1,0 +1,100 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "sources": {
+  "RICH-20211229": {
+   "downloaded_on": "2026-11-26",
+   "media": {
+    "bytes": 15905439,
+    "sha256": "49bf26d35fd41763a6980f7a95f2b0d0eba3acccdea151fccd800f0033f59ca0",
+    "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_20211229_otrakoun.mp3?dest-id=3150782"
+   },
+   "reference": {
+    "words_in_segment": 717,
+    "words_total": 2833
+   },
+   "transcript": {
+    "bytes": 92368,
+    "sha256": "a08fa373d9fcca38ca0a0a1a6b9badcf27d19c9040cf45c5860e5f611b71bc89",
+    "url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/speaking_20211229_otrakoun"
+   }
+  },
+  "RICH-20240522": {
+   "downloaded_on": "2026-11-26",
+   "media": {
+    "bytes": 6917409,
+    "sha256": "7525922081dc22daa0f72e05a0684ae4f9bc7b0cf6bec78c15491d5776f62299",
+    "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2024_05_22_inflation_target.mp3?dest-id=3150782"
+   },
+   "reference": {
+    "words_in_segment": 733,
+    "words_total": 2016
+   },
+   "transcript": {
+    "bytes": 90408,
+    "sha256": "8f8fca16bf83d1e5b9132818d0bd0ab1686aa8b405579a1ff9fa78395c260b34",
+    "url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/2024/speaking_2024_05_22_inflation_target"
+   }
+  },
+  "RICH-20241204": {
+   "downloaded_on": "2026-11-26",
+   "media": {
+    "bytes": 6339915,
+    "sha256": "90463f507d6a5f72797a6b893788c5f4bd29c0ae290529656825faccec8de478",
+    "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2024_12_04_interest_rate_normalization.mp3?dest-id=3150782"
+   },
+   "reference": {
+    "words_in_segment": 719,
+    "words_total": 2496
+   },
+   "transcript": {
+    "bytes": 91821,
+    "sha256": "2b003f267aecaf3db4cd7ef0e6b7ab4227aaa17c118c66b97c838da2007deade",
+    "url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/2024/speaking_2024_12_04_interest_rate_normalization"
+   }
+  },
+  "RICH-20251217": {
+   "downloaded_on": "2026-11-26",
+   "media": {
+    "bytes": 6609055,
+    "sha256": "29e66c90949cc65993cd816dd50e8f81115fce0b79bcc9da823799a996416965",
+    "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2025_12_17_barkin_year_in_review.mp3?dest-id=3150782"
+   },
+   "reference": {
+    "words_in_segment": 761,
+    "words_total": 2612
+   },
+   "transcript": {
+    "bytes": 91451,
+    "sha256": "55530ed3f4de3baf31f8a7330244783eb9e2db43cb369c9ee7d58af294abd825",
+    "url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/2025/speaking_2025_12_17_barkin_year_in_review"
+   }
+  },
+  "RICH-20260114": {
+   "downloaded_on": "2026-11-26",
+   "media": {
+    "bytes": 7762587,
+    "sha256": "50a4ba140f3bccb96b80543eba17f4eb045a8c3ba011a2dfb40b6f77b7dadf17",
+    "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2026_01_14_kovner_year_later.mp3?dest-id=3150782"
+   },
+   "reference": {
+    "words_in_segment": 727,
+    "words_total": 2541
+   },
+   "transcript": {
+    "bytes": 91919,
+    "sha256": "ce868a64e113856a0ee5092d7ad322568c0e84a5f285aba373527172ec7e87a4",
+    "url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/2026/speaking_2026_01_14_kovner_year_later"
+   }
+  }
+ }
+}

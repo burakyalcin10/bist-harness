@@ -1,0 +1,497 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "language": "en",
+ "low_quality": false,
+ "reference_words": 761,
+ "segment_end_s": 788.0,
+ "segment_start_s": 568.0,
+ "segments": [
+  {
+   "end_s": 570.02,
+   "start_s": 568.0,
+   "text": "you've been with it for a long time."
+  },
+  {
+   "end_s": 572.5,
+   "start_s": 570.02,
+   "text": "I've been saying for years, that's all great,"
+  },
+  {
+   "end_s": 574.66,
+   "start_s": 572.5,
+   "text": "but the data comes a month, month and a half late,"
+  },
+  {
+   "end_s": 576.38,
+   "start_s": 574.66,
+   "text": "and then it's revised three times."
+  },
+  {
+   "end_s": 578.94,
+   "start_s": 576.38,
+   "text": "That's part of why this bank is so focused"
+  },
+  {
+   "end_s": 581.94,
+   "start_s": 578.94,
+   "text": "on being on the ground, talking to folks."
+  },
+  {
+   "end_s": 584.38,
+   "start_s": 581.94,
+   "text": "We believe you can get a better real-time assessment"
+  },
+  {
+   "end_s": 587.18,
+   "start_s": 584.38,
+   "text": "of the economy by talking to businesses in the economy."
+  },
+  {
+   "end_s": 589.38,
+   "start_s": 587.18,
+   "text": "You can see turning points sooner."
+  },
+  {
+   "end_s": 591.54,
+   "start_s": 589.38,
+   "text": "And to the extent you get data"
+  },
+  {
+   "end_s": 594.3,
+   "start_s": 591.54,
+   "text": "that doesn't quite feel like what you're hearing,"
+  },
+  {
+   "end_s": 596.98,
+   "start_s": 594.3,
+   "text": "it gives you the chance to challenge those assumptions."
+  },
+  {
+   "end_s": 598.34,
+   "start_s": 596.98,
+   "text": "A great example would be,"
+  },
+  {
+   "end_s": 601.62,
+   "start_s": 598.34,
+   "text": "we saw a big significant benchmarking redo"
+  },
+  {
+   "end_s": 604.22,
+   "start_s": 601.62,
+   "text": "of the job growth data in the middle of the summer."
+  },
+  {
+   "end_s": 605.94,
+   "start_s": 604.22,
+   "text": "Every business we've talked to all year long"
+  },
+  {
+   "end_s": 608.16,
+   "start_s": 605.94,
+   "text": "has said, I'm not hiring, I'm in a hiring freeze,"
+  },
+  {
+   "end_s": 610.1,
+   "start_s": 608.16,
+   "text": "I'm just gonna shrink through attrition."
+  },
+  {
+   "end_s": 613.18,
+   "start_s": 610.1,
+   "text": "It was strange that we were growing at 150,000 jobs a month"
+  },
+  {
+   "end_s": 615.38,
+   "start_s": 613.18,
+   "text": "according to the initial reported numbers."
+  },
+  {
+   "end_s": 618.3,
+   "start_s": 615.38,
+   "text": "The numbers as now reported feel much more consistent"
+  },
+  {
+   "end_s": 620.86,
+   "start_s": 618.3,
+   "text": "with what we heard and with what we thought we were seeing."
+  },
+  {
+   "end_s": 622.06,
+   "start_s": 620.86,
+   "text": "So what do we do?"
+  },
+  {
+   "end_s": 622.9,
+   "start_s": 622.06,
+   "text": "We're out."
+  },
+  {
+   "end_s": 627.1,
+   "start_s": 622.9,
+   "text": "And I think the number is closing in on 4,000 contacts."
+  },
+  {
+   "end_s": 628.78,
+   "start_s": 627.1,
+   "text": "This year, that's an impressive number."
+  },
+  {
+   "end_s": 630.9,
+   "start_s": 628.78,
+   "text": "And we're trying as best we can."
+  },
+  {
+   "end_s": 632.74,
+   "start_s": 630.9,
+   "text": "And I'm trying to as best I can personally"
+  },
+  {
+   "end_s": 635.14,
+   "start_s": 632.74,
+   "text": "to understand the economy from the ground."
+  },
+  {
+   "end_s": 638.26,
+   "start_s": 635.14,
+   "text": "So based on everything we've been talking about today,"
+  },
+  {
+   "end_s": 640.3,
+   "start_s": 638.26,
+   "text": "how would you sum up the state of the economy"
+  },
+  {
+   "end_s": 644.26,
+   "start_s": 640.3,
+   "text": "in terms of the Fed's mandate at the end of 2025?"
+  },
+  {
+   "end_s": 647.7,
+   "start_s": 644.26,
+   "text": "Well, our mandate is maximum employment and stable prices."
+  },
+  {
+   "end_s": 650.06,
+   "start_s": 647.7,
+   "text": "Unemployment, giving you the numbers through September."
+  },
+  {
+   "end_s": 651.66,
+   "start_s": 650.06,
+   "text": "We'll see what tomorrow's numbers look like."
+  },
+  {
+   "end_s": 653.62,
+   "start_s": 651.78,
+   "text": "That's 4.4%."
+  },
+  {
+   "end_s": 657.14,
+   "start_s": 653.62,
+   "text": "In my working lifetime, 45, 50 years,"
+  },
+  {
+   "end_s": 659.86,
+   "start_s": 657.14,
+   "text": "unemployment has been that low only twice."
+  },
+  {
+   "end_s": 662.38,
+   "start_s": 659.86,
+   "text": "The late 90s and the late 2010s."
+  },
+  {
+   "end_s": 665.02,
+   "start_s": 662.38,
+   "text": "Even in 2007, it wasn't that low."
+  },
+  {
+   "end_s": 665.86,
+   "start_s": 665.02,
+   "text": "It's ticked up."
+  },
+  {
+   "end_s": 668.26,
+   "start_s": 665.86,
+   "text": "That's not something that I'm happy about,"
+  },
+  {
+   "end_s": 670.38,
+   "start_s": 668.26,
+   "text": "but it's still relatively low."
+  },
+  {
+   "end_s": 673.54,
+   "start_s": 670.38,
+   "text": "Inflation's 2.8%, our target's 2%."
+  },
+  {
+   "end_s": 676.34,
+   "start_s": 673.54,
+   "text": "Obviously that means we've got a ways to go on inflation,"
+  },
+  {
+   "end_s": 678.94,
+   "start_s": 676.34,
+   "text": "but it too is well down from what it was"
+  },
+  {
+   "end_s": 682.06,
+   "start_s": 678.98,
+   "text": "at 7% back in 2022."
+  },
+  {
+   "end_s": 684.1,
+   "start_s": 682.06,
+   "text": "We've made a lot of progress on inflation."
+  },
+  {
+   "end_s": 685.46,
+   "start_s": 684.1,
+   "text": "We're not all the way there."
+  },
+  {
+   "end_s": 686.62,
+   "start_s": 685.46,
+   "text": "Unemployment remains low,"
+  },
+  {
+   "end_s": 688.74,
+   "start_s": 686.62,
+   "text": "but it's moved in the wrong direction."
+  },
+  {
+   "end_s": 691.06,
+   "start_s": 688.74,
+   "text": "Neither one's perfect, but if you took those two numbers"
+  },
+  {
+   "end_s": 694.14,
+   "start_s": 691.06,
+   "text": "and put them in some 300-year historical grid,"
+  },
+  {
+   "end_s": 695.9,
+   "start_s": 694.14,
+   "text": "I think you'd say not bad."
+  },
+  {
+   "end_s": 697.38,
+   "start_s": 695.9,
+   "text": "And what are the things that you'll be keeping"
+  },
+  {
+   "end_s": 700.82,
+   "start_s": 697.38,
+   "text": "a close eye on as we move into 2026?"
+  },
+  {
+   "end_s": 702.22,
+   "start_s": 700.82,
+   "text": "The economy's never changing thing,"
+  },
+  {
+   "end_s": 703.98,
+   "start_s": 702.22,
+   "text": "and so I'll be looking at it all."
+  },
+  {
+   "end_s": 705.94,
+   "start_s": 703.98,
+   "text": "I will say I worry about narrowness."
+  },
+  {
+   "end_s": 708.94,
+   "start_s": 705.98,
+   "text": "We've described the consumer in business K-shape."
+  },
+  {
+   "end_s": 711.7,
+   "start_s": 708.94,
+   "text": "The business K-shape is disproportionately indexed"
+  },
+  {
+   "end_s": 715.38,
+   "start_s": 711.7,
+   "text": "to artificial intelligence, energy, and related industries."
+  },
+  {
+   "end_s": 718.06,
+   "start_s": 715.38,
+   "text": "What happens if that frenzy starts to ease?"
+  },
+  {
+   "end_s": 720.42,
+   "start_s": 718.06,
+   "text": "The consumer side, as we've talked about,"
+  },
+  {
+   "end_s": 723.22,
+   "start_s": 720.42,
+   "text": "is disproportionately indexed to the wealthy customer,"
+  },
+  {
+   "end_s": 725.7,
+   "start_s": 723.22,
+   "text": "who is also highly indexed to equities,"
+  },
+  {
+   "end_s": 728.82,
+   "start_s": 725.7,
+   "text": "which are in turn highly indexed to the AI economy."
+  },
+  {
+   "end_s": 730.98,
+   "start_s": 728.82,
+   "text": "And so if you lost that economy,"
+  },
+  {
+   "end_s": 734.18,
+   "start_s": 730.98,
+   "text": "might you lose energy from the rest of the business sector"
+  },
+  {
+   "end_s": 735.78,
+   "start_s": 734.18,
+   "text": "and energy from the wealthy consumer?"
+  },
+  {
+   "end_s": 736.62,
+   "start_s": 735.78,
+   "text": "I don't know."
+  },
+  {
+   "end_s": 739.22,
+   "start_s": 736.62,
+   "text": "So narrowness is something I'm thinking about."
+  },
+  {
+   "end_s": 741.54,
+   "start_s": 739.22,
+   "text": "Stimulus is another thing I'm thinking about."
+  },
+  {
+   "end_s": 743.42,
+   "start_s": 741.54,
+   "text": "The tax bill that was passed in the summer"
+  },
+  {
+   "end_s": 745.06,
+   "start_s": 743.42,
+   "text": "should have significant tax refunds"
+  },
+  {
+   "end_s": 746.42,
+   "start_s": 745.06,
+   "text": "coming in the first quarter."
+  },
+  {
+   "end_s": 748.7,
+   "start_s": 746.42,
+   "text": "Maybe they'll be, we talked about payments to farmers."
+  },
+  {
+   "end_s": 750.7,
+   "start_s": 748.7,
+   "text": "There may be other payments that come."
+  },
+  {
+   "end_s": 753.66,
+   "start_s": 750.7,
+   "text": "At the same time, we lowered rates 100 basis points"
+  },
+  {
+   "end_s": 755.86,
+   "start_s": 753.66,
+   "text": "last fall and 75 basis points."
+  },
+  {
+   "end_s": 757.54,
+   "start_s": 755.86,
+   "text": "This fall, I'll be looking to see what, if any,"
+  },
+  {
+   "end_s": 760.62,
+   "start_s": 757.54,
+   "text": "impact that has on the economy as we get in the new year."
+  },
+  {
+   "end_s": 761.66,
+   "start_s": 760.62,
+   "text": "And then I'll just say the third thing"
+  },
+  {
+   "end_s": 764.78,
+   "start_s": 761.66,
+   "text": "is sentiment, animal spirits, if you will."
+  },
+  {
+   "end_s": 766.94,
+   "start_s": 764.78,
+   "text": "The indicated numbers are not very good."
+  },
+  {
+   "end_s": 769.02,
+   "start_s": 766.94,
+   "text": "It hasn't flown through to spending."
+  },
+  {
+   "end_s": 770.54,
+   "start_s": 769.02,
+   "text": "Will that start to flow through to spending?"
+  },
+  {
+   "end_s": 772.54,
+   "start_s": 770.54,
+   "text": "Or on the other side, as the uncertainty"
+  },
+  {
+   "end_s": 774.58,
+   "start_s": 772.54,
+   "text": "of the last year starts to fade in the past,"
+  },
+  {
+   "end_s": 777.54,
+   "start_s": 774.58,
+   "text": "will businesses start to lean in and lean forward?"
+  },
+  {
+   "end_s": 779.1,
+   "start_s": 777.54,
+   "text": "Well, Tom, thank you so much for joining me"
+  },
+  {
+   "end_s": 782.14,
+   "start_s": 779.1,
+   "text": "to close out 2025 and happy new year to you"
+  },
+  {
+   "end_s": 783.38,
+   "start_s": 782.14,
+   "text": "and all our listeners."
+  },
+  {
+   "end_s": 785.7,
+   "start_s": 783.38,
+   "text": "You too, and thanks everybody for your interest"
+  },
+  {
+   "end_s": 787.9,
+   "start_s": 785.7,
+   "text": "in the Richmond Fed and what we're doing."
+  }
+ ],
+ "source_id": "RICH-20251217",
+ "wer": 0.0604
+}

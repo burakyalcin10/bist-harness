@@ -1,0 +1,242 @@
+{
+ "asr": {
+  "beam_size": 5,
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "device": "cpu",
+  "faster_whisper": "1.2.1",
+  "model": "small",
+  "model_revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
+  "temperature": 0.0,
+  "vad_filter": false
+ },
+ "language": "en",
+ "low_quality": false,
+ "reference_words": 727,
+ "segment_end_s": 933.0,
+ "segment_start_s": 664.0,
+ "segments": [
+  {
+   "end_s": 669.52,
+   "start_s": 664.0,
+   "text": "Well, and when we last spoke, as I mentioned, in November of 2024, you had been director"
+  },
+  {
+   "end_s": 674.72,
+   "start_s": 669.52,
+   "text": "of research in Richmond for about six months. So now it's a year and a half on the job."
+  },
+  {
+   "end_s": 680.24,
+   "start_s": 674.72,
+   "text": "What have you learned since that time? Well, one thing I learned is how much it takes to"
+  },
+  {
+   "end_s": 687.44,
+   "start_s": 680.24,
+   "text": "move into a new house and finish furnishing it. But more seriously, Richmond's always led and"
+  },
+  {
+   "end_s": 693.52,
+   "start_s": 687.44,
+   "text": "bringing insights from business outreach to our consideration of the forces shaping the US economy."
+  },
+  {
+   "end_s": 700.4,
+   "start_s": 693.52,
+   "text": "So after a year in the job, I've gotten a really in-depth understanding of how we systematically"
+  },
+  {
+   "end_s": 706.24,
+   "start_s": 700.4,
+   "text": "collect that information and use it to gain insights. One of the things I've been thinking"
+  },
+  {
+   "end_s": 711.28,
+   "start_s": 706.24,
+   "text": "about is how we can take that interesting analysis and insight we're doing internally"
+  },
+  {
+   "end_s": 717.68,
+   "start_s": 711.28,
+   "text": "and make it more accessible to the public. In 2025, those business insights have been"
+  },
+  {
+   "end_s": 723.6,
+   "start_s": 717.68,
+   "text": "particularly important when so many things have been changing. Economic data are inherently"
+  },
+  {
+   "end_s": 730.96,
+   "start_s": 723.6,
+   "text": "backward-looking. So I've really learned a lot about how we can use our outreach both in surveys"
+  },
+  {
+   "end_s": 738.16,
+   "start_s": 730.96,
+   "text": "and in the qualitative conversations we're having to combine with the historical data that we have"
+  },
+  {
+   "end_s": 742.0,
+   "start_s": 738.16,
+   "text": "to get a better understanding of what we expect to happen going forward."
+  },
+  {
+   "end_s": 746.96,
+   "start_s": 742.72,
+   "text": "So based on those things that you learned, are there things that you want to do differently in"
+  },
+  {
+   "end_s": 754.16,
+   "start_s": 746.96,
+   "text": "2026? When I think about some of the lessons I have from 2025, it's less about things I want to"
+  },
+  {
+   "end_s": 761.28,
+   "start_s": 754.16,
+   "text": "do differently or the same as a leader and a manager. The key thing that we have is our people."
+  },
+  {
+   "end_s": 767.76,
+   "start_s": 761.28,
+   "text": "We have this team of really talented researchers collecting data and doing analysis."
+  },
+  {
+   "end_s": 773.52,
+   "start_s": 767.76,
+   "text": "And so how are we nimble at applying the information that we have and the unique"
+  },
+  {
+   "end_s": 781.68,
+   "start_s": 773.52,
+   "text": "perspectives to the questions of the day? How do we get people excited to come into work every day"
+  },
+  {
+   "end_s": 788.24,
+   "start_s": 781.68,
+   "text": "to answer key policy questions with the data that we have available? That's not something"
+  },
+  {
+   "end_s": 792.64,
+   "start_s": 788.24,
+   "text": "that would be different. That's what we're always trying to do. One of the things you learn"
+  },
+  {
+   "end_s": 799.44,
+   "start_s": 792.64,
+   "text": "when you're surprised by all these big changes is actually how quickly you can mobilize and thinking"
+  },
+  {
+   "end_s": 804.88,
+   "start_s": 799.44,
+   "text": "about making sure we institutionalize those lessons. We're sitting here talking in early"
+  },
+  {
+   "end_s": 809.68,
+   "start_s": 804.88,
+   "text": "January and of course we don't know how 2026 is going to evolve over the next 12 months,"
+  },
+  {
+   "end_s": 814.64,
+   "start_s": 809.68,
+   "text": "but what are some of the research priorities that you have for Richmond in the new year?"
+  },
+  {
+   "end_s": 820.48,
+   "start_s": 814.64,
+   "text": "I'll talk about a few things. We really have a concentration in our work in three main areas"
+  },
+  {
+   "end_s": 827.6,
+   "start_s": 820.48,
+   "text": "and so I think we'll be laser focused on that work. First, how do we draw information from"
+  },
+  {
+   "end_s": 832.8,
+   "start_s": 827.6,
+   "text": "Main Street businesses, small and large, to get insights on what's going to happen to the U.S."
+  },
+  {
+   "end_s": 839.36,
+   "start_s": 832.8,
+   "text": "economy? Second is thinking about workforce pathways, in particular our work that surveys"
+  },
+  {
+   "end_s": 845.2,
+   "start_s": 839.36,
+   "text": "community colleges and thinking more systematically about questions around non-four-year college"
+  },
+  {
+   "end_s": 851.76,
+   "start_s": 845.2,
+   "text": "graduates, both in terms of the supply and training programs for those folks and also what the"
+  },
+  {
+   "end_s": 857.76,
+   "start_s": 851.76,
+   "text": "demand for that type of labor would be, and continuing the work on rural and small towns."
+  },
+  {
+   "end_s": 864.0,
+   "start_s": 858.56,
+   "text": "If you take a step back to things that are more timely, we're going to be looking a lot at"
+  },
+  {
+   "end_s": 869.92,
+   "start_s": 864.0,
+   "text": "questions around maximum employment, the impact of longer-term trends in the U.S. labor force,"
+  },
+  {
+   "end_s": 877.84,
+   "start_s": 869.92,
+   "text": "and changes in labor force participation. As the economy evolves, we've seen a lot of evidence"
+  },
+  {
+   "end_s": 884.48,
+   "start_s": 877.84,
+   "text": "consistent with increasing productivity. One thing I've been thinking a lot about is if this is going"
+  },
+  {
+   "end_s": 890.56,
+   "start_s": 884.48,
+   "text": "to be a jobless boom, how do we think about this structural evolution of the economy,"
+  },
+  {
+   "end_s": 895.28,
+   "start_s": 890.56,
+   "text": "which of course is very different than cyclical forces that we think monetary policy is the"
+  },
+  {
+   "end_s": 901.28,
+   "start_s": 895.28,
+   "text": "most effective tool for. And we'll be continuing our work on the inflation front,"
+  },
+  {
+   "end_s": 907.52,
+   "start_s": 901.28,
+   "text": "where we continue to track its evolution. We'll be checking to see that we don't see evidence of"
+  },
+  {
+   "end_s": 914.64,
+   "start_s": 907.52,
+   "text": "tariff-related price changes, reigniting inflation, and that the slow and bumpy process of disinflation"
+  },
+  {
+   "end_s": 921.84,
+   "start_s": 914.64,
+   "text": "continues. Finally, in 2026 more narrowly, we'll be looking to see what the impact has been"
+  },
+  {
+   "end_s": 928.64,
+   "start_s": 921.84,
+   "text": "of the 175 basis points in rate reductions, as well as the fiscal stimulus on the U.S. economy."
+  },
+  {
+   "end_s": 932.8,
+   "start_s": 929.44,
+   "text": "Well, Anna, thank you so much for joining me today."
+  }
+ ],
+ "source_id": "RICH-20260114",
+ "wer": 0.0165
+}
