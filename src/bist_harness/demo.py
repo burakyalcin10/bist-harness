@@ -266,9 +266,16 @@ def review_step(
 ) -> str | None:
     """Ask for ACCEPT, MODIFY or REJECT and a reason; an empty answer skips (``None``)."""
     options = "|".join(review.VERDICTS)
+
+    def ask() -> str:
+        try:
+            return read().strip()
+        except EOFError:  # no more input (piped or closed stdin): skip the review
+            return ""
+
     while True:
         write(f"Human review ({options}, empty to skip):")
-        verdict = read().strip().upper()
+        verdict = ask().upper()
         if not verdict:
             return None
         if verdict not in review.VERDICTS:
@@ -277,7 +284,10 @@ def review_step(
         break
     while True:
         write("Reason:")
-        reason = read().strip()
+        try:
+            reason = read().strip()
+        except EOFError:  # no more input: skip the review
+            return None
         if not reason:
             write("error: a reason is required")
             continue
@@ -372,16 +382,29 @@ def _show_replay(path: Path, wanted: str | None, write: Callable[[str], None]) -
         write(f"error: {path} is not a JSONL file of recorded runs")
         return 1
     if wanted is not None:
-        records = [r for r in records if wanted in (r.get("rehearsal_id"), r.get("question_id"))]
+        records = [
+            r
+            for r in records
+            if isinstance(r, dict) and wanted in (r.get("rehearsal_id"), r.get("question_id"))
+        ]
         if not records:
             write(f"error: no recorded run with id {wanted} in {path}")
             return 1
-    for number, record in enumerate(records):
-        if number:
+    failed = 0
+    for number, record in enumerate(records, 1):
+        try:
+            lines = render_record(record)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            name = record.get("rehearsal_id") if isinstance(record, dict) else None
+            label = f" ({name})" if name else ""
+            write(f"error: record {number}{label} cannot be shown: {type(exc).__name__} {exc}")
+            failed += 1
+            continue
+        if number > 1:
             write("")
-        for line in render_record(record):
+        for line in lines:
             write(line)
-    return 0
+    return 1 if failed else 0
 
 
 def _parser() -> argparse.ArgumentParser:

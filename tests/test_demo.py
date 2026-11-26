@@ -347,3 +347,136 @@ def test_backup_file_carries_no_address():
         assert not re.search(r"ts\.net|tailscale", line, re.I)
         models.add(json.loads(line)["model"])
     assert models == {"bist-r16-e2"}
+
+
+# --- fix round 1 -----------------------------------------------------------------------------
+class ScriptModel:
+    """A well-behaved fake model: the intent a good model gives, no tool calls of its own
+    (the harness tops up the calls), an empty explanation (the harness falls back)."""
+
+    model = "script-fake"
+
+    def __init__(self, row):
+        self.row = row
+
+    def chat(self, messages, tools=None, response_format=None, **kwargs):
+        from bist_harness.harness.intent import INTENT_SYSTEM_PROMPT
+        from bist_harness.llm.client import ChatResult
+
+        content = ""
+        if messages and messages[0].get("content") == INTENT_SYSTEM_PROMPT:
+            scenario = {
+                "SPEECH": "MACRO_CONTEXT",
+                "SPEECH_UNLISTED": "MACRO_CONTEXT",
+                "TRAP": "PRICE_SUMMARY",
+            }.get(self.row["category"], self.row["category"])
+            dates = ISO.findall(self.row["question"])
+            ticker = re.search(
+                r"\b(MGROS|ASELS|TOASO|TCELL|GARAN|KCHOL|SISE)\b", self.row["question"]
+            )
+            as_of = dates[0] if self.row["category"] == "FUNDAMENTAL_REACTION" else None
+            content = json.dumps(
+                {
+                    "scenario": scenario,
+                    "ticker": ticker.group(1) if ticker else None,
+                    "sector": None,
+                    "start": dates[0] if len(dates) > 1 else None,
+                    "end": dates[-1] if len(dates) > 1 else None,
+                    "as_of": as_of,
+                    "language": self.row["lang"],
+                }
+            )
+        return ChatResult(
+            content=content,
+            tool_calls=(),
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_duration_s=0.0,
+            eval_tokens_per_s=None,
+            raw={},
+            malformed_tool_call=False,
+        )
+
+
+def test_no_script_question_looks_at_the_test_period(monkeypatch, tmp_path):
+    calls = []
+
+    def call_tool(name, arguments):
+        calls.append((name, dict(arguments)))
+        return {"result_id": f"r{len(calls)}"}
+
+    from bist_harness.speech import grounding, sources
+
+    monkeypatch.setattr(grounding, "APPROVED_PATH", sources.APPROVED_PATH)  # the committed list
+    monkeypatch.setattr(session, "_versions", lambda: ("S", "A"))
+    conn = db.connect(tmp_path / "s.sqlite")
+    for row in rehearsal.load_rehearsal(demo.SCRIPT):
+        calls.clear()
+        # today is inside the test period: a defaulted period would end there
+        demo.run_question(
+            row["question"],
+            client=ScriptModel(row),
+            conn=conn,
+            call_tool=call_tool,
+            today="2026-11-26",
+        )
+        if row.get("trap_kind") in ("future_date", "unlisted_speech"):
+            assert calls == [], row["id"]
+            continue
+        for name, arguments in calls:
+            for key in ("start", "end", "as_of"):
+                value = arguments.get(key)
+                assert value is None or value <= LIMIT, (row["id"], name, key, value)
+        if row["id"] in ("D-01", "S-01"):
+            assert calls, row["id"]  # the check is not vacuous
+    conn.close()
+
+
+def test_eof_during_review_skips_the_review(tmp_path):
+    with synthetic(tmp_path):
+        _, analysis, conn = _run(tmp_path)
+
+        def eof():
+            raise EOFError
+
+        assert demo.review_step(analysis.analysis_id, conn, read=eof, write=lambda s: None) is None
+        answers = iter(["ACCEPT"])
+
+        def then_eof():
+            try:
+                return next(answers)
+            except StopIteration:
+                raise EOFError from None
+
+        out: list[str] = []
+        assert demo.review_step(analysis.analysis_id, conn, read=then_eof, write=out.append) is None
+        assert review.latest_review(analysis.analysis_id, conn) is None
+        conn.close()
+
+
+def test_script_mode_with_empty_stdin_does_not_traceback(tmp_path, snapshot_verifies):
+    def eof():
+        raise EOFError
+
+    with synthetic(tmp_path):
+        out: list[str] = []
+        code = demo.main(
+            ["--script", "--today", "2024-12-31"], client=Gone(), read=eof, write=out.append
+        )
+    assert code == 0
+    assert sum(1 for line in out if line.startswith("---")) == 9
+
+
+def test_replay_reports_a_malformed_record_and_continues(tmp_path):
+    good = [json.loads(x) for x in demo.BACKUP.read_text(encoding="utf-8").splitlines()][:2]
+    broken = {"rehearsal_id": "X-01", "trail": []}  # no "question"
+    rows = [good[0], broken, ["not", "an", "object"], good[1]]
+    path = tmp_path / "mixed.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    out: list[str] = []
+    code = demo.main(["--replay", str(path)], write=out.append)
+    errors = [line for line in out if line.startswith("error:")]
+    assert len(errors) == 2 and "record 2" in errors[0] and "X-01" in errors[0]
+    assert "record 3" in errors[1]
+    assert sum(1 for line in out if line == "(recorded run, not live)") == 2
+    assert code == 1

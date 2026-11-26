@@ -82,6 +82,10 @@ koda yazılmamıştır; metinler şu bölümlerden okunur:
 | Base vs fine-tuned | `docs/results/2026-11-20-finetune-comparison.md`, "Deney D" |
 | Known limitations | `docs/results/2026-11-25-rehearsal.md`, "Sınırlamalar" |
 
+Not: "Base model and why" bölümü Sprint 1 taban model seçim belgesinden gelir; eğitimden önce
+yazılmıştır, 9B'yi hedef ve 4B'yi yedek olarak anlatır. Teslim edilen model 9B `bist-r16-e2`'dir
+(K-084, K-087); 4B yedeğine geçilmedi. Bölümü okurken şaşırma, hocaya bunu söyle.
+
 ## `--constrained-tools`
 
 Araç çağrılarını niyete bağlı bir şemayla kısıtlar (EC-056). Kodda varsayılan **kapalı**;
@@ -113,8 +117,11 @@ canlı testte açılıp açılmayacağı **Burak'ın kararıdır** (K-101). Kara
 | D-05 | tuzak: tavsiye | araç çağrısı yok, reddedilir |
 | D-06 | tuzak: gelecek tarih | `ANALYSIS_UNSAFE`, veri okunmaz |
 | D-07 | tuzak: evren dışı | reddedilir |
-| S-01 | onaylı konuşma | listedeki bir Richmond Fed podcast'i; 2024 |
+| S-01 | onaylı konuşma | listedeki bir Richmond Fed podcast'i; soru kendi dönemini yazar (2024-05-01 .. 2024-06-30), varsayılan dönem kullanılmaz |
 | S-02 | listede olmayan konuşma | "onaylı listede yok" ve onaylı liste (K-109) |
 
-Hazır soruların hiçbiri donmuş küme, geliştirme 60 ya da eğitim sorularıyla örtüşmez ve
-hiçbiri test dönemine yeni bir bakış açmaz.
+Hazır soruların hiçbiri donmuş küme, geliştirme 60 ya da eğitim sorularıyla örtüşmez. Gelecek
+tarih ve listede olmayan konuşma tuzakları hiç araç çağırmaz; diğerlerinin hiçbir araç
+çağrısında 2024-12-31'den sonraki bir tarih yoktur (`tests/test_demo.py` bunu sahte model ve
+araç katmanıyla denetler). Serbest sorularda bu garanti yoktur: dönem yazmayan bir soru
+varsayılan (son günler) dönemi kullanır.
