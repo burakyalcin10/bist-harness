@@ -49,6 +49,7 @@ def signal_backtest(
     *,
     start: str,
     end: str,
+    window_end: str | None = None,
 ) -> dict:
     """The engine's backtest of the signal days (signal at close t, entry open t+1, exit
     close t+10, ``COST`` per side, one trade per stock at a time).
@@ -56,6 +57,8 @@ def signal_backtest(
     Benchmarks are an equal-weight basket of all ``histories`` bought once
     (``buy_and_hold``) and ``xu100``. A trade is followed to its exit even when that lies
     after ``end``; the portfolio window then ends on the last exit (``window``).
+    ``window_end`` fixes the window's last day instead (it must not precede the last
+    exit), so runs that share it share their benchmarks.
     """
     first, last = pd.Timestamp(start), pd.Timestamp(end)
     runs = []
@@ -67,6 +70,10 @@ def signal_backtest(
     trades = [trade for run in runs for trade in run.trades]
     if trades:
         last = max(last, max(pd.Timestamp(t.exit_date) for t in trades))
+    if window_end is not None:
+        if pd.Timestamp(window_end) < last:
+            raise ValueError(f"window_end {window_end} precedes the last exit {last.date()}")
+        last = pd.Timestamp(window_end)
     calendar = benchmark.loc[first:last].index
     for history in histories.values():
         calendar = calendar.union(history.loc[first:last].index)

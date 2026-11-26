@@ -437,3 +437,95 @@ def test_real_report_is_deterministic_and_stays_in_discovery(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert not re.search(r"202[56]", text)
     assert validator.advice_language(text) == []
+
+
+# ---- fix round 1 ------------------------------------------------------------------------
+
+
+def test_signal_backtest_takes_a_fixed_window_end():
+    history = ohlcv(60, seed=9)
+    benchmark = ohlcv(60, seed=10)["Close"]
+    day = history.index[20]
+    picked = {"AAA": pd.Series([True], index=pd.DatetimeIndex([day]))}
+    fixed = str(history.index[40].date())
+    summary = signals.signal_backtest(
+        picked,
+        {"AAA": history},
+        benchmark,
+        start=str(day.date()),
+        end=str(day.date()),
+        window_end=fixed,
+    )
+    assert summary["window"][1] == fixed
+    with pytest.raises(ValueError, match="window_end"):
+        signals.signal_backtest(
+            picked,
+            {"AAA": history},
+            benchmark,
+            start=str(day.date()),
+            end=str(day.date()),
+            window_end=str(history.index[25].date()),
+        )
+
+
+def test_model_and_control_share_one_benchmark_window_per_fold(results):
+    for fold in results["folds"]:
+        model_run, control = fold["finance"], fold["finance_random_picks"]
+        assert model_run["window"] == control["window"] == tuple(fold["window"])
+        for key in (
+            "benchmark_buy_and_hold_return_pct",
+            "benchmark_xu100_return_pct",
+        ):
+            assert model_run[key] == control[key]
+        assert fold["window"][1] <= DISCOVERY[1]
+        assert fold["window"][0] == fold["valid_start"]
+
+
+def test_report_shows_the_window_and_its_length_in_both_finance_tables(results):
+    text = mlp.build(results).render()
+    finance = _section(text, "Finance metrics")
+    assert finance.count("Window") >= 2 and finance.count("Days") >= 2
+    for fold in results["folds"]:
+        assert fold["window"][0] in finance and fold["window"][1] in finance
+
+
+def test_report_states_the_majority_baseline_headline_from_the_numbers(results):
+    text = mlp.build(results).render()
+    folds = results["folds"]
+    wins = sum(f["ml"]["model"]["accuracy"] > f["ml"]["majority"]["accuracy"] for f in folds)
+    sentence = (
+        f"The model's accuracy is above the majority-class baseline in {wins} of {len(folds)} folds"
+    )
+    assert sentence in _section(text, "ML metrics")
+    assert sentence in text.split("## 1.")[0]  # the summary before section 1
+
+
+def test_headline_follows_the_numbers_when_the_model_wins():
+    fold = {
+        "year": 2022,
+        "ml": {
+            "model": {"accuracy": 0.6},
+            "majority": {"accuracy": 0.5},
+            "random": {"accuracy": 0.5},
+        },
+    }
+    assert "in 1 of 1 folds" in mlp.majority_headline([fold])
+    fold["ml"]["model"]["accuracy"] = 0.4
+    assert "in 0 of 1 folds" in mlp.majority_headline([fold])
+
+
+def test_inflation_caveat_sits_under_the_finance_tables(results):
+    finance = _section(mlp.build(results).render(), "Finance metrics")
+    assert "nominal lira" in finance and "high-inflation" in finance
+
+
+def test_single_class_training_falls_back_to_that_class(data):
+    """Documented order: a training set with one class returns that class's constant
+    probability, before any model is fitted."""
+    train = data.head(50).copy()
+    train["label"] = 1.0
+    valid = data.tail(7)
+    first, second = model.fit_predict(train, valid), model.fit_predict(train, valid)
+    assert np.array_equal(first, second) and (first == 1.0).all() and len(first) == 7
+    train["label"] = 0.0
+    assert (model.fit_predict(train, valid) == 0.0).all()

@@ -13,7 +13,7 @@ embargo at the start of each validation year, majority-class and random baseline
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -78,8 +78,23 @@ def study(
             **model.baselines(train["label"], len(valid)),
         }
         picked = signals.top_share_signals(valid, proba)
-        window = (_date(valid["date"].min()), f"{fold.year}-12-31")
-        coin = np.random.default_rng(dataset.SEED).random(len(valid))
+        first_day, year_end = _date(valid["date"].min()), f"{fold.year}-12-31"
+        control = signals.top_share_signals(
+            valid, np.random.default_rng(dataset.SEED).random(len(valid))
+        )
+        # One window per fold: from the first validation day to the later of the two runs'
+        # last exits, so model, control and both benchmarks cover the same days.
+        trial = [
+            signals.signal_backtest(s, inputs.histories, benchmark, start=first_day, end=year_end)
+            for s in (picked, control)
+        ]
+        window = (first_day, min(max(t["window"][1] for t in trial), DISCOVERY[1]))
+        runs = [
+            signals.signal_backtest(
+                s, inputs.histories, benchmark, start=first_day, end=year_end, window_end=window[1]
+            )
+            for s in (picked, control)
+        ]
         folds.append(
             {
                 "year": fold.year,
@@ -88,19 +103,15 @@ def study(
                 "train_positive_pct": float(train["label"].mean() * 100),
                 "valid_positive_pct": float(valid["label"].mean() * 100),
                 "train_end": _date(train["date"].max()),
-                "valid_start": window[0],
+                "valid_start": first_day,
                 "valid_end": _date(valid["date"].max()),
+                "window": window,
+                "window_days": int(
+                    len(benchmark.loc[pd.Timestamp(window[0]) : pd.Timestamp(window[1])])
+                ),
                 "ml": {k: model.classification_metrics(truth, v) for k, v in guesses.items()},
-                "finance": signals.signal_backtest(
-                    picked, inputs.histories, benchmark, start=window[0], end=window[1]
-                ),
-                "finance_random_picks": signals.signal_backtest(
-                    signals.top_share_signals(valid, coin),
-                    inputs.histories,
-                    benchmark,
-                    start=window[0],
-                    end=window[1],
-                ),
+                "finance": runs[0],
+                "finance_random_picks": runs[1],
             }
         )
         if timings is not None:
@@ -123,9 +134,23 @@ def study(
     }
 
 
-def _finance_row(year, summary: Mapping, note: str) -> tuple:
+def majority_headline(folds: Sequence[Mapping]) -> str:
+    """Plain sentence, from the numbers, on how often the model beats the majority class."""
+    wins = sum(f["ml"]["model"]["accuracy"] > f["ml"]["majority"]["accuracy"] for f in folds)
+    sentence = (
+        f"The model's accuracy is above the majority-class baseline in {wins} of {len(folds)} folds"
+    )
+    if wins == 0:
+        return sentence + ": it does not beat the baseline of always predicting the majority class."
+    return sentence + "."
+
+
+def _finance_row(fold: Mapping, summary: Mapping, note: str) -> tuple:
+    window = fold["window"]
     return (
-        str(year),
+        str(fold["year"]),
+        f"{window[0]} to {window[1]}",
+        fold["window_days"],
         summary["signals"],
         summary["trades"],
         summary["skipped_overlapping"],
@@ -162,6 +187,8 @@ def build(results: Mapping) -> Report:
         ],
     )
 
+    report.line(majority_headline(folds))
+    report.line()
     report.section("Question and label")
     report.line(
         "The question is the course's optional prediction exercise (EC-038): can a standard "
@@ -274,6 +301,7 @@ def build(results: Mapping) -> Report:
                 (str(fold["year"]), name, m["accuracy"], m["precision"], m["recall"], m["f1"])
             )
     report.table(rows, ["Fold", "Model", "Accuracy", "Precision", "Recall", "F1"])
+    report.line(majority_headline(folds))
 
     report.section("Confusion matrices (ML)")
     report.line("Counts of validation rows by true and predicted class (1 = beat XU100).")
@@ -303,13 +331,14 @@ def build(results: Mapping) -> Report:
         "held without trading."
     )
     header = [
-        "Fold", "Signals", "Trades", "Skipped (overlap)", "Cumulative (%)", "Sharpe",
-        "Max drawdown (%)", "Hit rate (%)", "Buy-and-hold (%)", "Difference (pp)",
+        "Fold", "Window", "Days", "Signals", "Trades", "Skipped (overlap)", "Cumulative (%)",
+        "Sharpe", "Max drawdown (%)", "Hit rate (%)", "Buy-and-hold (%)", "Difference (pp)",
         "XU100 (%)", "Difference to XU100 (pp)", "Warnings",
     ]  # fmt: skip
     report.line("Top decile by model probability:")
     report.table(
-        [_finance_row(f["year"], f["finance"], _warning(f["finance"])) for f in folds], header
+        [_finance_row(f, f["finance"], _warning(f["finance"])) for f in folds],
+        header,
     )
     report.line(
         "Control: the same rule with random scores instead of the model's probabilities "
@@ -317,7 +346,7 @@ def build(results: Mapping) -> Report:
     )
     report.table(
         [
-            _finance_row(f["year"], f["finance_random_picks"], _warning(f["finance_random_picks"]))
+            _finance_row(f, f["finance_random_picks"], _warning(f["finance_random_picks"]))
             for f in folds
         ],
         header,
@@ -336,8 +365,16 @@ def build(results: Mapping) -> Report:
     )
     report.line(
         "A fold with few trades is a small sample; its cumulative return and Sharpe are "
-        "noisy and say little. The windows are one year each, so no figure here is a "
+        "noisy and say little. Each fold has one window, shared by the model's run, the "
+        "random control, buy-and-hold and XU100, so their benchmark numbers are identical "
+        "within a fold; the windows are about one year each, so no figure here is a "
         "multi-year result."
+    )
+    report.line(
+        "Read the 2022 row with care: all returns are nominal lira returns, and 2022 was a "
+        "high-inflation year in which every nominal figure, buy-and-hold and XU100 "
+        "included, is large. Only the differences to the benchmarks and to the random "
+        "control carry information, and three one-year windows are a small sample."
     )
 
     report.section("Prediction ≠ profitable strategy")

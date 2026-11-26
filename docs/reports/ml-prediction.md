@@ -4,6 +4,8 @@
 > Educational research output of the CSE-481 Engineering Economics project. It describes past prices; it is not investment advice and it makes no price forecast.
 > Discovery period only (2020-01-01 to 2024-12-31); not evaluated on the test period (K-107).
 
+The model's accuracy is above the majority-class baseline in 0 of 3 folds: it does not beat the baseline of always predicting the majority class.
+
 ## 1. Question and label
 
 The question is the course's optional prediction exercise (EC-038): can a standard classifier, given what was known at the close of day t, tell which stocks beat XU100 over the next ten trading days? It sets no rule and replaces nothing in the harness.
@@ -65,6 +67,8 @@ Each fold compares the model with two baselines on the validation rows: the trai
 | 2024 | Majority class | 0.49 | 0.00 | 0.00 | 0.00 |
 | 2024 | Random | 0.50 | 0.51 | 0.49 | 0.50 |
 
+The model's accuracy is above the majority-class baseline in 0 of 3 folds: it does not beat the baseline of always predicting the majority class.
+
 ## 5. Confusion matrices (ML)
 
 Counts of validation rows by true and predicted class (1 = beat XU100).
@@ -84,21 +88,22 @@ Counts of validation rows by true and predicted class (1 = beat XU100).
 
 The finance side is a separate evaluation. For every day of the validation year the 10% of that day's stocks with the highest model probability (rounded up, so 3 of 28 to 30) become signals; the share is applied day by day, never across the year. The signals run through the same backtest engine as the strategy variants: decided at the close of day t, entered at the open of day t+1, left at the close of day t+10, 0.15% cost per side, one trade per stock at a time, equal weight, cash earns nothing, Sharpe computed with a zero rate on cash. A trade is followed to its exit, so a window can run past the end of its year, but never past the discovery period. Buy-and-hold is the equal-weight basket of the same stocks held without trading.
 Top decile by model probability:
-| Fold | Signals | Trades | Skipped (overlap) | Cumulative (%) | Sharpe | Max drawdown (%) | Hit rate (%) | Buy-and-hold (%) | Difference (pp) | XU100 (%) | Difference to XU100 (pp) | Warnings |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2022 | 726 | 201 | 525 | 173.53 | 3.23 | -16.11 | 67.66 | 164.34 | 9.19 | 140.48 | 33.05 | none |
-| 2023 | 711 | 194 | 517 | 49.64 | 1.26 | -22.11 | 52.06 | 84.75 | -35.11 | 60.21 | -10.57 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
-| 2024 | 685 | 187 | 498 | 13.45 | 0.67 | -29.89 | 49.20 | 37.90 | -24.45 | 22.21 | -8.76 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
+| Fold | Window | Days | Signals | Trades | Skipped (overlap) | Cumulative (%) | Sharpe | Max drawdown (%) | Hit rate (%) | Buy-and-hold (%) | Difference (pp) | XU100 (%) | Difference to XU100 (pp) | Warnings |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2022 | 2022-01-17 to 2023-01-13 | 252 | 726 | 201 | 525 | 173.53 | 3.23 | -16.11 | 67.66 | 164.34 | 9.19 | 140.48 | 33.05 | none |
+| 2023 | 2023-01-16 to 2024-01-15 | 248 | 711 | 194 | 517 | 49.64 | 1.25 | -22.11 | 52.06 | 86.46 | -36.82 | 61.37 | -11.73 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
+| 2024 | 2024-01-16 to 2024-12-31 | 239 | 685 | 187 | 498 | 13.45 | 0.67 | -29.89 | 49.20 | 37.90 | -24.45 | 22.21 | -8.76 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
 
 Control: the same rule with random scores instead of the model's probabilities (seeded), to see what the model adds beyond picking stocks at random.
-| Fold | Signals | Trades | Skipped (overlap) | Cumulative (%) | Sharpe | Max drawdown (%) | Hit rate (%) | Buy-and-hold (%) | Difference (pp) | XU100 (%) | Difference to XU100 (pp) | Warnings |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2022 | 726 | 374 | 352 | 110.83 | 2.73 | -15.28 | 64.17 | 164.34 | -53.51 | 140.48 | -29.65 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
-| 2023 | 711 | 366 | 345 | 29.52 | 0.88 | -24.01 | 56.01 | 86.46 | -56.94 | 61.37 | -31.85 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
-| 2024 | 685 | 352 | 333 | 8.01 | 0.47 | -25.62 | 54.26 | 37.90 | -29.89 | 22.21 | -14.20 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
+| Fold | Window | Days | Signals | Trades | Skipped (overlap) | Cumulative (%) | Sharpe | Max drawdown (%) | Hit rate (%) | Buy-and-hold (%) | Difference (pp) | XU100 (%) | Difference to XU100 (pp) | Warnings |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2022 | 2022-01-17 to 2023-01-13 | 252 | 726 | 374 | 352 | 110.83 | 2.73 | -15.28 | 64.17 | 164.34 | -53.51 | 140.48 | -29.65 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
+| 2023 | 2023-01-16 to 2024-01-15 | 248 | 711 | 366 | 345 | 29.52 | 0.88 | -24.01 | 56.01 | 86.46 | -56.94 | 61.37 | -31.85 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
+| 2024 | 2024-01-16 to 2024-12-31 | 239 | 685 | 352 | 333 | 8.01 | 0.47 | -25.62 | 54.26 | 37.90 | -29.89 | 22.21 | -14.20 | UNDERPERFORMS_BUY_AND_HOLD; UNDERPERFORMS_XU100 |
 
 In 1 of 3 folds the top decile ends above buy-and-hold, in 1 above XU100, and in 3 above the random-score control.
-A fold with few trades is a small sample; its cumulative return and Sharpe are noisy and say little. The windows are one year each, so no figure here is a multi-year result.
+A fold with few trades is a small sample; its cumulative return and Sharpe are noisy and say little. Each fold has one window, shared by the model's run, the random control, buy-and-hold and XU100, so their benchmark numbers are identical within a fold; the windows are about one year each, so no figure here is a multi-year result.
+Read the 2022 row with care: all returns are nominal lira returns, and 2022 was a high-inflation year in which every nominal figure, buy-and-hold and XU100 included, is large. Only the differences to the benchmarks and to the random control carry information, and three one-year windows are a small sample.
 
 ## 7. Prediction ≠ profitable strategy
 
