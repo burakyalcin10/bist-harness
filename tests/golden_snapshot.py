@@ -8,12 +8,15 @@ in ``tests/golden``.
 
 from __future__ import annotations
 
+import csv
+import json
 from pathlib import Path
 
 import pandas as pd
 
 from bist_harness.data import kap as kap_data
 from bist_harness.data.fundamentals import KAP_CALENDAR_COLUMNS, STATEMENT_COLUMNS
+from bist_harness.speech.sources import APPROVED_COLUMNS
 
 from .synth import ohlcv
 
@@ -197,3 +200,95 @@ def build_golden_snapshot(root: Path) -> Path:
     calendar.to_parquet(folder / "fundamentals" / "calendar.parquet")
     _disclosures().to_parquet(folder / "kap" / "disclosures.parquet")
     return folder
+
+
+SPEECH_SOURCE_ID = "VID-001"
+SPEECH_WER = 0.08
+SPEECH_SEGMENTS = [
+    {
+        "start_s": 12.0,
+        "end_s": 20.0,
+        "text": "Today the Committee decided to lower the target range for the federal "
+        "funds rate to 4-3/4 to 5 percent.",
+    },
+    {
+        "start_s": 20.0,
+        "end_s": 31.0,
+        "text": "Some participants wanted to maintain the federal funds rate at 5-1/4 to "
+        "5-1/2 percent, and the risks are balanced.",
+    },
+    {
+        "start_s": 31.0,
+        "end_s": 40.0,
+        "text": "Inflation has eased and is running at 2.5 percent over the past year.",
+    },
+]
+
+
+def speech_row(source_id: str = SPEECH_SOURCE_ID, **changes: str) -> dict:
+    """One row of the approved source list (publisher URLs; the meeting is the golden Fed cut)."""
+    page = "https://www.richmondfed.org/podcasts/speaking_of_the_economy/golden"
+    row = {
+        "source_id": source_id,
+        "title": "Golden press conference",
+        "speaker": "Jane Speaker",
+        "channel": "Federal Reserve Bank of Richmond, Speaking of the Economy (podcast)",
+        "page_url": page,
+        "media_url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/golden.mp3",
+        "transcript_url": page,
+        "published_at": "2024-09-18T14:30:00-04:00",
+        "meeting_date": "2024-09-18",
+        "language": "en",
+        "rate_series": "fed_target",
+        "segment_start_s": "12",
+        "segment_end_s": "40",
+        "ref_start_words": "today the committee",
+        "ref_end_words": "past year",
+    }
+    return {**row, **changes}
+
+
+def write_speech(
+    root: Path,
+    *,
+    rows: list[dict] | None = None,
+    transcripts: dict[str, dict | str] | None = None,
+) -> tuple[Path, Path]:
+    """Write a source list and transcript files under ``root``; return (CSV, speech folder).
+
+    ``transcripts`` maps a source id to a transcript dict (or raw text); by default the
+    golden transcript is written for every listed row.
+    """
+    rows = [speech_row()] if rows is None else rows
+    csv_path, speech_dir = root / "approved_videos.csv", root / "speech"
+    (speech_dir / "transcripts").mkdir(parents=True, exist_ok=True)
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(APPROVED_COLUMNS))
+        writer.writeheader()
+        writer.writerows(rows)
+    if transcripts is None:
+        transcripts = {
+            row["source_id"]: {
+                "source_id": row["source_id"],
+                "language": "en",
+                "wer": SPEECH_WER,
+                "low_quality": False,
+                "segment_start_s": 12.0,
+                "segment_end_s": 40.0,
+                "segments": SPEECH_SEGMENTS,
+            }
+            for row in rows
+        }
+    for source_id, content in transcripts.items():
+        text = content if isinstance(content, str) else json.dumps(content, sort_keys=True)
+        (speech_dir / "transcripts" / f"{source_id}.json").write_text(text, encoding="utf-8")
+    return csv_path, speech_dir
+
+
+def build_golden_speech(root: Path) -> tuple[Path, Path]:
+    """The golden source ``VID-001`` (meeting 2024-09-18, Fed series, WER 0.08).
+
+    Its sentences: a range the Fed series confirms, a range it contradicts (the range in
+    force on 18 September 2024 was 4.75 to 5.00) and an inflation percentage.
+    """
+    return write_speech(root)

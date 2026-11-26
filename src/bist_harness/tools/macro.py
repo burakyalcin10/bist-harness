@@ -20,6 +20,42 @@ def _in_effect(table: pd.DataFrame, day: pd.Timestamp) -> pd.Series | None:
     return rows.iloc[-1] if len(rows) else None
 
 
+CLAIM_GRACE_DAYS = 2  # a speech may describe a decision that takes effect just after it
+
+
+def ranges_around(
+    table: pd.DataFrame, day: pd.Timestamp, *, grace_days: int = CLAIM_GRACE_DAYS
+) -> list[tuple[float, float]]:
+    """The ranges a statement made on ``day`` can be checked against.
+
+    The range in effect on ``day`` and the ranges that take effect up to ``grace_days``
+    calendar days after it (a decision announced on the day applies from the next day).
+    In date order, without repeats; ``(rate, rate)`` for a table with a single ``rate``
+    column; values rounded to two decimals.
+    """
+    if table is None or table.empty or "effective_date" not in table:
+        return []
+    day = pd.Timestamp(day)
+    ordered = table.sort_values("effective_date")
+    rows = []
+    current = _in_effect(ordered, day)
+    if current is not None:
+        rows.append(current)
+    ahead = ordered[
+        (ordered["effective_date"] > day)
+        & (ordered["effective_date"] <= day + pd.Timedelta(days=grace_days))
+    ]
+    rows.extend(row for _, row in ahead.iterrows())
+    two_sided = "lower" in ordered and "upper" in ordered
+    found: list[tuple[float, float]] = []
+    for row in rows:
+        low, high = (row["lower"], row["upper"]) if two_sided else (row["rate"], row["rate"])
+        pair = (round(float(low), 2), round(float(high), 2))
+        if pair not in found:
+            found.append(pair)
+    return found
+
+
 def _number(row: pd.Series | None, column: str) -> float | None:
     return None if row is None else round(float(row[column]), 2)
 

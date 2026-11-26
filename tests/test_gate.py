@@ -1,9 +1,15 @@
 """The quality gate: hard blocks, soft warnings and a decision that is code, not the model's."""
 
+import json
+
 import pytest
 
+from bist_harness.errors import DataUnavailableError
 from bist_harness.harness import session
 from bist_harness.harness.gate import GateResult, quality_gate
+from bist_harness.mcp_server import server
+
+from .golden_snapshot import write_speech
 
 OK_QUALITY = {"result_id": "q-1", "status": "PASS", "findings": [], "checked": []}
 
@@ -264,3 +270,44 @@ def test_a_quality_check_that_reports_warnings_gives_pass_with_warnings():
     quality = {"result_id": "q-1", "status": "PASS_WITH_WARNINGS", "findings": [], "checked": []}
     result = gate_of(make(history(), quality=quality))
     assert result.status == "PASS_WITH_WARNINGS" and result.hard_blocks == ()
+
+
+def test_low_quality_transcript_adds_the_soft_warning(monkeypatch, tmp_path):
+    csv_path, speech_dir = write_speech(tmp_path / "speech-data")
+    monkeypatch.setattr(server, "APPROVED_VIDEOS", csv_path)
+    monkeypatch.setattr(server, "SPEECH_DIR", speech_dir)
+
+    def no_series(name):
+        raise DataUnavailableError("no series")
+
+    monkeypatch.setattr(server, "load_macro", no_series)
+    path = speech_dir / "transcripts" / "VID-001.json"
+    transcript = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**transcript, "wer": 0.2, "low_quality": True}), encoding="utf-8")
+    output = server.get_speech_features("VID-001")
+    assert "error" not in output
+    analysis = make(
+        history(),
+        ("get_speech_features", {"source_id": "VID-001"}, output),
+        scenario="NEWS_CONTEXT",
+    )
+    result = gate_of(analysis)
+    assert result.status == "PASS_WITH_WARNINGS"
+    assert any("Video transcript quality is low" in text for text in result.warnings)
+    assert result.hard_blocks == ()
+
+
+def test_a_good_transcript_does_not_warn_about_quality(monkeypatch, tmp_path):
+    csv_path, speech_dir = write_speech(tmp_path / "speech-data")
+    monkeypatch.setattr(server, "APPROVED_VIDEOS", csv_path)
+    monkeypatch.setattr(server, "SPEECH_DIR", speech_dir)
+    monkeypatch.setattr(
+        server, "load_macro", lambda name: (_ for _ in ()).throw(DataUnavailableError("x"))
+    )
+    output = server.get_speech_features("VID-001")
+    analysis = make(
+        history(),
+        ("get_speech_features", {"source_id": "VID-001"}, output),
+        scenario="NEWS_CONTEXT",
+    )
+    assert not any("quality is low" in text for text in gate_of(analysis).warnings)

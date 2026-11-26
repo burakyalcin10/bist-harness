@@ -14,6 +14,7 @@ from bist_harness.storage import db
 from bist_harness.tools import events as ev
 from bist_harness.tools.indicators import add_all_indicators
 
+from .golden_snapshot import speech_row, write_speech
 from .synth import ohlcv
 
 
@@ -136,7 +137,9 @@ def test_quality_tool_blocks_on_a_broken_series(monkeypatch, offline_history):
 def test_speech_features_distinguish_empty_list_from_unknown_source(monkeypatch, tmp_path):
     monkeypatch.setattr(srv, "APPROVED_VIDEOS", tmp_path / "approved_videos.csv")
     assert srv.get_speech_features("v1")["error"]["code"] == "DATA_UNAVAILABLE"
-    (tmp_path / "approved_videos.csv").write_text("source_id,title\nv1,Speech\n", encoding="utf-8")
+    csv_path, speech_dir = write_speech(tmp_path, rows=[speech_row("v1")])
+    monkeypatch.setattr(srv, "APPROVED_VIDEOS", csv_path)
+    monkeypatch.setattr(srv, "SPEECH_DIR", speech_dir)
     assert srv.get_speech_features("v2")["error"]["code"] == "UNKNOWN_SOURCE"
 
 

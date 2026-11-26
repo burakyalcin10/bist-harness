@@ -32,6 +32,7 @@ EVIDENCE_TOOLS = (
     "calculate_fundamental_change",
     "get_macro_context",
     "get_news_events",
+    "get_speech_features",
     "run_backtest",
 )
 
@@ -71,8 +72,14 @@ def scope_of(output: dict, field: str) -> dict:
     match = ROW.match(field)
     if match:
         container, key, _ = match.groups()
-        rows = output[container]
-        row = rows[key] if isinstance(rows, dict) else next(r for r in rows if key in r.values())
+        if container in output:
+            rows = output[container]
+            row = (
+                rows[key] if isinstance(rows, dict) else next(r for r in rows if key in r.values())
+            )
+        else:  # a derived group of rows (speech claims), keyed as the builder keys them
+            select = next(f for (_, name), f in ev.ROWS.items() if name == container)
+            row = dict(select(output))[key]
         scope.update(row)
     return scope
 
@@ -459,3 +466,138 @@ def test_the_bundle_tool_is_deterministic_and_reports_an_unknown_analysis(regist
         registered.analysis_id
     )
     assert srv.build_evidence_bundle("AN-unknown")["error"]["code"] == "UNKNOWN_ANALYSIS"
+
+
+# --- speech claims (EC-017b) -------------------------------------------------------------
+def speech_output() -> dict:
+    """A speech result with one verified, one contradicted and one unverifiable claim."""
+    base = {
+        "topic": "interest_rates",
+        "unit": "percent",
+        "kind": "range",
+        "checked_against": "fed_target",
+    }
+    return {
+        "result_id": "speech0000001",
+        "source_id": "VID-001",
+        "speaker": "Jane Speaker",
+        "meeting_date": "2024-09-18",
+        "context_only": True,
+        "claims": [
+            {
+                **base,
+                "at_s": 12.0,
+                "lower": 4.75,
+                "upper": 5.0,
+                "verification": "verified",
+                "sentence": "We lowered the target range for the federal funds rate to 4-3/4 to 5 percent.",
+            },
+            {
+                **base,
+                "at_s": 20.0,
+                "lower": 5.25,
+                "upper": 5.5,
+                "verification": "contradicted",
+                "sentence": "Some wanted to keep the federal funds rate at 5-1/4 to 5-1/2 percent.",
+            },
+            {
+                "at_s": 31.0,
+                "topic": "inflation",
+                "unit": "percent",
+                "kind": "level",
+                "lower": 2.5,
+                "upper": 2.5,
+                "verification": "unverifiable",
+                "checked_against": None,
+                "sentence": "Inflation is running at 2.5 percent.",
+            },
+        ],
+    }
+
+
+def speech_analysis(scenario="NEWS_CONTEXT", language="en"):
+    return make_analysis(
+        ("get_news_events", "get_speech_features"),
+        scenario=scenario,
+        language=language,
+        outputs={"get_speech_features": speech_output()},
+    )
+
+
+def test_only_verified_speech_claims_are_committed():
+    items = build_evidence(speech_analysis(), language="en")
+    speech = [i for i in items if i.tool == "get_speech_features"]
+    assert len(speech) == 3
+    committed = {i.field: i.committed for i in speech}
+    assert committed == {
+        "verified_claims[12.0].upper": True,
+        "other_claims[20.0].sentence": False,
+        "other_claims[31.0].sentence": False,
+    }
+    verified = next(i for i in speech if i.committed)
+    assert verified.sentence == (
+        "Jane Speaker (2024-09-18) stated a policy rate range of 4.75 to 5.00 percent; "
+        "the Federal Reserve target-range series confirms it (context only)."
+    )
+    others = [i.sentence for i in speech if not i.committed]
+    assert "contradicted by the data; context only, not a verified number" in others[0]
+    assert "no matching data in the system; context only" in others[1]
+
+
+def test_speech_sentences_in_turkish_are_context_only_too():
+    items = build_evidence(speech_analysis(language="tr"), language="tr")
+    speech = [i for i in items if i.tool == "get_speech_features"]
+    assert "%4,75 – %5,00" in speech[0].sentence and "yalnızca bağlam" in speech[0].sentence
+    assert all("yalnızca bağlam" in i.sentence for i in speech)
+    assert "veriyle çelişiyor" in speech[1].sentence
+
+
+@pytest.mark.parametrize("scenario", sorted(set(SCENARIOS) - {"NEWS_CONTEXT"}))
+def test_a_speech_claim_is_committed_only_in_a_news_context(scenario):
+    items = build_evidence(speech_analysis(scenario=scenario), language="en")
+    assert not any(i.committed for i in items if i.tool == "get_speech_features")
+
+
+def test_speech_claims_do_not_change_missing_requirements():
+    with_speech = build_evidence(speech_analysis(), language="en")
+    without = build_evidence(
+        make_analysis(("get_news_events",), scenario="NEWS_CONTEXT"), language="en"
+    )
+    assert (
+        ev.missing_requirements(with_speech, "NEWS_CONTEXT")
+        == ev.missing_requirements(without, "NEWS_CONTEXT")
+        == []
+    )
+    only_speech = build_evidence(
+        make_analysis(
+            ("get_speech_features",),
+            scenario="NEWS_CONTEXT",
+            outputs={"get_speech_features": speech_output()},
+        ),
+        language="en",
+    )
+    assert ev.missing_requirements(only_speech, "NEWS_CONTEXT") == ["news_count"]
+    assert ev.MINIMUM["NEWS_CONTEXT"] == (("news_count", (("get_news_events", "total"),)),)
+
+
+def test_unverified_speech_number_in_answer_is_a_problem():
+    from bist_harness.harness.validator import DISCLAIMER, validate_explanation
+
+    items = build_evidence(speech_analysis(), language="en")
+    speech = [i for i in items if i.tool == "get_speech_features"]
+    verified, contradicted = speech[0], speech[1]
+
+    def problems(text):
+        return validate_explanation(
+            f"{text}\n{DISCLAIMER['en']}",
+            action="WATCH",
+            eligible=("WATCH", "INVESTIGATE"),
+            evidence=items,
+            question="What did the speaker say?",
+            language="en",
+        )
+
+    bad = problems(f"The speaker said the rate was 5.25 percent [{contradicted.label}].")
+    assert any("5.25" in p for p in bad)
+    good = problems(f"The speaker stated a range of 4.75 to 5.00 percent [{verified.label}].")
+    assert not any("4.75" in p or "5.00" in p for p in good)

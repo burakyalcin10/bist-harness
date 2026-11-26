@@ -267,6 +267,15 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "{start} ile {end} arasında {total} KAP bildirimi bulundu (yalnızca bağlam).",
         "{total} KAP disclosures were found between {start} and {end} (context only).",
     ),
+    # --- speech (context only; the numbers of an unverified claim are never evidence) ---
+    ("get_speech_features", "verified_claims.upper"): _t(
+        "{speaker} ({meeting_date}) politika faizini %{lower} – %{upper} aralığında belirtti; {checked_against} serisi bunu doğruluyor (yalnızca bağlam).",
+        "{speaker} ({meeting_date}) stated a policy rate range of {lower} to {upper} percent; the {checked_against} series confirms it (context only).",
+    ),
+    ("get_speech_features", "other_claims.sentence"): _t(
+        '{speaker} ({meeting_date}) şunu söyledi: "{sentence}" ({verification}; yalnızca bağlam, doğrulanmış sayı değil).',
+        '{speaker} ({meeting_date}) said: "{sentence}" ({verification}; context only, not a verified number).',
+    ),
     # --- backtest ---
     ("run_backtest", "trades"): _t(
         "{strategy} stratejisi {start} ile {end} arasında {trades} işlem yaptı.",
@@ -324,6 +333,10 @@ _TR_WORDS = {
     "Wed": "Çarşamba",
     "Thu": "Perşembe",
     "Fri": "Cuma",
+    "fed_target": "Fed hedef aralığı",
+    "policy_rate": "TCMB politika faizi",
+    "contradicted": "veriyle çelişiyor",
+    "unverifiable": "sistemde karşılığı yok",
 }
 _EN_WORDS = {
     "Above": "above",
@@ -341,6 +354,10 @@ _EN_WORDS = {
     "Wed": "Wednesday",
     "Thu": "Thursday",
     "Fri": "Friday",
+    "fed_target": "Federal Reserve target-range",
+    "policy_rate": "TCMB policy-rate",
+    "contradicted": "contradicted by the data",
+    "unverifiable": "no matching data in the system",
 }
 WORDS = {"tr": _TR_WORDS, "en": _EN_WORDS}
 _YES_NO = {"tr": ("evet", "hayır"), "en": ("yes", "no")}
@@ -361,7 +378,31 @@ def _test_period(output: dict) -> list[tuple[str, dict]]:
     return [("test", row)] if isinstance(row, dict) else []
 
 
+def _speech_claims(output: dict, *, verified: bool) -> list[tuple[str, dict]]:
+    """Claims keyed by their time in the video; a sentence is listed once among the others."""
+    rows, seen = [], set()
+    for claim in output.get("claims") or []:
+        if (claim.get("verification") == "verified") is not verified:
+            continue
+        if not verified:
+            if claim["sentence"] in seen:
+                continue
+            seen.add(claim["sentence"])
+        rows.append((str(claim["at_s"]), claim))
+    return rows
+
+
+def _verified_claims(output: dict) -> list[tuple[str, dict]]:
+    return _speech_claims(output, verified=True)
+
+
+def _other_claims(output: dict) -> list[tuple[str, dict]]:
+    return _speech_claims(output, verified=False)
+
+
 ROWS = {
+    ("get_speech_features", "verified_claims"): _verified_claims,
+    ("get_speech_features", "other_claims"): _other_claims,
     ("rank_sector_relative_strength", "members"): _rank_rows,
     ("calculate_fundamental_change", "quarters"): _latest_quarter,
     ("run_backtest", "by_period"): _test_period,
@@ -593,6 +634,13 @@ MINIMUM: dict[str, tuple[tuple[str, tuple[_Key, ...]], ...]] = {
     # ADVICE_REQUEST, PREDICTION_REQUEST and OUT_OF_SCOPE end early: no evidence is needed.
 }
 
+# Kinds that become committed in a scenario when present, without being required: the
+# analysis does not need them (missing_requirements ignores them), but a verified speech
+# claim may be cited. Only a verified claim has a template of the first kind.
+OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
+    "NEWS_CONTEXT": (("get_speech_features", "verified_claims.upper"),)
+}
+
 _ROW_PATH = re.compile(r"^(\w+)\[.+?\]\.(\w+)$")
 
 
@@ -613,6 +661,7 @@ def committed_set(evidence: Sequence[Evidence], scenario: str) -> list[Evidence]
     ``missing_requirements`` and adds nothing here.
     """
     wanted = {kind for _, kinds in MINIMUM.get(scenario, ()) for kind in kinds}
+    wanted |= set(OPTIONAL_COMMITTED.get(scenario, ()))
     return [
         item if item.committed else dataclasses.replace(item, committed=True)
         for item in evidence

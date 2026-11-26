@@ -35,11 +35,14 @@ from bist_harness.data import macro as macro_data
 from bist_harness.data import peers, snapshot
 from bist_harness.data.market import DATA_SOURCE
 from bist_harness.data.raw_prices import load_raw
-from bist_harness.data.snapshot import REPO_ROOT
 from bist_harness.errors import DataUnavailableError
 from bist_harness.features.table import build_feature_table
 from bist_harness.harness import evidence, session
 from bist_harness.quality.checks import check_price_series
+from bist_harness.speech import features as speech_features
+from bist_harness.speech import sources as speech_sources
+from bist_harness.speech import verify as speech_verify
+from bist_harness.speech.quality import LOW_QUALITY_WER
 from bist_harness.tools import calendar_patterns, events, support_resistance
 from bist_harness.tools.disclosure import quarter_reactions, summarize_reactions
 from bist_harness.tools.fundamentals import fundamental_change, fundamental_metrics
@@ -735,26 +738,110 @@ def run_backtest(strategy: str, universe: list[str], start: str, end: str) -> di
     return _with_result_id("run_backtest", args, output)
 
 
-APPROVED_VIDEOS = REPO_ROOT / "data" / "reference" / "approved_videos.csv"
+APPROVED_VIDEOS = speech_sources.APPROVED_PATH
+SPEECH_DIR = speech_sources.SPEECH_DIR  # patched in tests; the repo's files are never read there
+SPEECH_SOURCE = (
+    "Approved public speech segments from the publisher's own site (list: "
+    "approved_videos.csv). Audio transcribed locally (faster-whisper small, int8, CPU); "
+    "topics, claims, stance and uncertainty are a deterministic keyword and pattern pass. "
+    "Rate claims are checked against the system's own rate series. Context only."
+)
+SPEECH_LIST_UNAVAILABLE = (
+    "The approved speech source list (approved_videos.csv) is missing, empty or invalid."
+)
+LOW_TRANSCRIPT_WARNING = (
+    "LOW_TRANSCRIPT_QUALITY: Video transcript quality is low (WER {wer:.2f} > "
+    f"{LOW_QUALITY_WER:.2f} against the official transcript)."
+)
+NO_RATE_SERIES_WARNING = (
+    "NO_RATE_SERIES: the {series} series is not in the snapshot; the rate claims of this "
+    "speech are unverifiable."
+)
 
 
-def _approved_sources() -> set[str]:
-    if not APPROVED_VIDEOS.is_file():
-        return set()
-    table = pd.read_csv(APPROVED_VIDEOS, dtype=str)
-    return set(table["source_id"].dropna()) if "source_id" in table else set()
+def _speech_unavailable(source_id: str, reason: str) -> dict:
+    return _error("DATA_UNAVAILABLE", f"The transcript of {source_id} cannot be used: {reason}.")
+
+
+def _rate_table(series: str) -> pd.DataFrame | None:
+    try:
+        return load_macro(series)
+    except DataUnavailableError:
+        return None
 
 
 @_tool
 def get_speech_features(source_id: str) -> dict:
-    approved = _approved_sources()
-    if not approved:
-        return _error(
-            "DATA_UNAVAILABLE", "No approved video has been added yet (approved_videos.csv)."
-        )
-    if source_id not in approved:
+    try:
+        sources = speech_sources.load_sources(APPROVED_VIDEOS)
+    except (OSError, ValueError, TypeError, AttributeError):  # a short row has None cells
+        return _error("DATA_UNAVAILABLE", SPEECH_LIST_UNAVAILABLE)
+    if not sources:
+        return _error("DATA_UNAVAILABLE", SPEECH_LIST_UNAVAILABLE)
+    source = sources.get(source_id)
+    if source is None:
         return _error("UNKNOWN_SOURCE", f"{source_id!r} is not an approved video source.")
-    return _error("NOT_IMPLEMENTED", "Speech feature extraction is not available yet.")
+    path = SPEECH_DIR / "transcripts" / f"{source_id}.json"
+    try:
+        raw = path.read_bytes()
+        transcript = json.loads(raw)
+        segments = transcript["segments"]
+        wer = float(transcript["wer"])
+        if not isinstance(segments, list):
+            raise TypeError("segments is not a list")
+        sents = speech_features.sentences(segments)
+    except FileNotFoundError:
+        return _speech_unavailable(source_id, "there is no transcript file")
+    except (OSError, ValueError, KeyError, TypeError):
+        return _speech_unavailable(source_id, "the transcript file is damaged")
+    words = sum(len(str(seg.get("text", "")).split()) for seg in segments)
+    table = _rate_table(source.rate_series)
+    claims = []
+    for claim in speech_features.numeric_claims(sents):
+        status, checked_against = speech_verify.verify_claim(
+            claim, meeting_date=source.meeting_date, rate_series=source.rate_series, table=table
+        )
+        claims.append({**claim, "verification": status, "checked_against": checked_against})
+    low_quality = wer > LOW_QUALITY_WER
+    warnings = []
+    if low_quality:
+        warnings.append(LOW_TRANSCRIPT_WARNING.format(wer=wer))
+    if table is None:
+        warnings.append(NO_RATE_SERIES_WARNING.format(series=source.rate_series))
+    try:
+        versions = _versions()
+    except DataUnavailableError as exc:
+        return _error("DATA_UNAVAILABLE", str(exc))
+    row = json.dumps(dataclasses.asdict(source), sort_keys=True).encode("utf-8")
+    speech_id = hashlib.sha256(raw + row).hexdigest()[:8]
+    args = {"source_id": source_id}
+    output = {
+        **args,
+        "title": source.title,
+        "speaker": source.speaker,
+        "channel": source.channel,
+        "page_url": source.page_url,
+        "media_url": source.media_url,
+        "published_at": source.published_at,
+        "meeting_date": source.meeting_date,
+        "language": source.language,
+        "segment_start_s": source.segment_start_s,
+        "segment_end_s": source.segment_end_s,
+        "words": words,
+        "asr_wer": round(wer, 4),
+        "asr_wer_threshold": LOW_QUALITY_WER,
+        "asr_low_quality": low_quality,
+        **speech_features.stance(sents),
+        **speech_features.uncertainty(sents, words),
+        "context_only": True,
+        "speech_id": speech_id,
+        "topics": speech_features.topics(sents),
+        "claims": claims,
+        "warnings": warnings,
+        **versions,
+        "data_source": SPEECH_SOURCE,
+    }
+    return _with_result_id("get_speech_features", args, output)
 
 
 @_tool

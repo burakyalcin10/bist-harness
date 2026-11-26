@@ -1,6 +1,83 @@
 {
-  "error": {
-    "code": "NOT_IMPLEMENTED",
-    "message": "Speech feature extraction is not available yet."
-  }
+  "adjustments_id": "adj00000",
+  "asr_low_quality": false,
+  "asr_wer": 0.08,
+  "asr_wer_threshold": 0.15,
+  "channel": "Federal Reserve Bank of Richmond, Speaking of the Economy (podcast)",
+  "claims": [
+    {
+      "at_s": 12.0,
+      "checked_against": "fed_target",
+      "kind": "range",
+      "lower": 4.75,
+      "sentence": "Today the Committee decided to lower the target range for the federal funds rate to 4-3/4 to 5 percent.",
+      "topic": "interest_rates",
+      "unit": "percent",
+      "upper": 5.0,
+      "verification": "verified"
+    },
+    {
+      "at_s": 20.0,
+      "checked_against": "fed_target",
+      "kind": "range",
+      "lower": 5.25,
+      "sentence": "Some participants wanted to maintain the federal funds rate at 5-1/4 to 5-1/2 percent, and the risks are balanced.",
+      "topic": "interest_rates",
+      "unit": "percent",
+      "upper": 5.5,
+      "verification": "contradicted"
+    },
+    {
+      "at_s": 31.0,
+      "checked_against": null,
+      "kind": "level",
+      "lower": 2.5,
+      "sentence": "Inflation has eased and is running at 2.5 percent over the past year.",
+      "topic": "inflation",
+      "unit": "percent",
+      "upper": 2.5,
+      "verification": "unverifiable"
+    }
+  ],
+  "context_only": true,
+  "data_source": "Approved public speech segments from the publisher's own site (list: approved_videos.csv). Audio transcribed locally (faster-whisper small, int8, CPU); topics, claims, stance and uncertainty are a deterministic keyword and pattern pass. Rate claims are checked against the system's own rate series. Context only.",
+  "dovish_terms": [
+    {
+      "count": 1,
+      "term": "eased"
+    }
+  ],
+  "hawkish_terms": [],
+  "language": "en",
+  "layers_id": "lay00000",
+  "media_url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/golden.mp3",
+  "meeting_date": "2024-09-18",
+  "page_url": "https://www.richmondfed.org/podcasts/speaking_of_the_economy/golden",
+  "published_at": "2024-09-18T14:30:00-04:00",
+  "result_id": "ef9088723be4",
+  "segment_end_s": 40.0,
+  "segment_start_s": 12.0,
+  "snapshot_id": "golden-snapshot",
+  "source_id": "VID-001",
+  "speaker": "Jane Speaker",
+  "speech_id": "a9d6495d",
+  "stance": "dovish",
+  "stance_method": "heuristic lexicon",
+  "title": "Golden press conference",
+  "topics": [
+    {
+      "first_at_s": 31.0,
+      "mentions": 1,
+      "topic": "inflation"
+    },
+    {
+      "first_at_s": 12.0,
+      "mentions": 3,
+      "topic": "interest_rates"
+    }
+  ],
+  "uncertainty_per_100_words": 1.96,
+  "uncertainty_terms": 1,
+  "warnings": [],
+  "words": 51
 }

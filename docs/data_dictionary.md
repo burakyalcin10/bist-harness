@@ -353,11 +353,63 @@ close.
 | `kap_regulation_legal_5d` | One of them is tagged `regulation_legal` | First close after publication |
 | `info_date` | The day whose close completes the row; no column is dated after it | — |
 
-## 15. Layers not built yet
+## 15. Speech layer — `get_speech_features`
 
-| Layer (brief, section 10) | Planned content | Sprint |
-| --- | --- | --- |
-| Speech | Topics, claims and stance from approved public videos | 7 |
+Produced by `speech.features`, `speech.verify` and `mcp_server.server.get_speech_features`.
+The sources are the approved public speech segments of `data/reference/approved_videos.csv`
+(K-106); the audio was transcribed once, offline (`speech.prepare`), and the transcripts are in
+`data/speech/transcripts`. The tool reads only those files; nothing runs a model at question
+time. A speech result is context only: it never enters a return calculation.
+
+| Field | Meaning |
+| --- | --- |
+| `source_id`, `title`, `speaker`, `channel` | Source and speaker, as in the approved list |
+| `page_url`, `media_url` | The publisher's episode page and audio file |
+| `published_at`, `meeting_date` | Publication time and the date the claims are checked on |
+| `language` | `en` |
+| `segment_start_s`, `segment_end_s` | The part of the recording that was transcribed, in seconds |
+| `words` | Word count of that part |
+| `asr_wer` | Word error rate of the transcript against the publisher's official text |
+| `asr_wer_threshold` | 0.15; a transcript above it is low quality |
+| `asr_low_quality` | `asr_wer` is above the threshold |
+| `stance` | `hawkish`, `dovish` or `neutral` by lexicon term counts |
+| `stance_method` | Always `heuristic lexicon`: the stance is a heuristic, not a measurement |
+| `hawkish_terms`, `dovish_terms` | Lists of `term` and `count` found |
+| `uncertainty_terms`, `uncertainty_per_100_words` | Uncertainty term count and its rate per 100 words |
+| `context_only` | Always true |
+| `speech_id` | First 8 hex digits of the SHA-256 of the transcript file and the source's list fields |
+| `topics` | Per topic that occurs: `topic` (`inflation`, `employment`, `interest_rates`, `balance_sheet`, `growth`, `financial_stability`), `mentions`, `first_at_s` |
+| `claims` | Numeric claims, below |
+| `warnings` | `LOW_TRANSCRIPT_QUALITY` and `NO_RATE_SERIES` (see below) |
+
+A claim has `at_s` (start of the segment the sentence begins in), `sentence` (at most 200
+characters), `topic` (the topic nearest the number, or `other`), `kind` (`range`, `level`,
+`change` or `projection`), `unit` (`percent`, `percentage_point` or `basis_points`), `lower`,
+`upper` (equal for a `level` and a `change`), `verification` and `checked_against`.
+
+**Verification.** Only a policy-rate statement is checked: a sentence with a rate phrase, in
+percent, which is a `range` for the Fed series (`fed_target`) or a `level` for the TCMB series
+(`policy_rate`). It is compared with the range in force on `meeting_date` and with ranges that
+take effect up to 2 calendar days after it (`CLAIM_GRACE_DAYS`).
+
+| `verification` | Meaning |
+| --- | --- |
+| `verified` | The claim equals one of those ranges; `checked_against` names the series |
+| `contradicted` | It equals none of them |
+| `unverifiable` | Nothing in the system to compare with: another topic, a change, a projection (a sentence with a projection word such as "expect" or "median" is never checked), or no rate series |
+
+**Committed evidence.** Only a `verified` claim can become committed evidence, and only in a
+news-context analysis, where speech stays optional: no analysis needs it and a missing speech
+result is never a missing requirement. Every other claim is listed as context-only evidence and
+its numbers cannot support an answer.
+
+**Quality.** The word error rate is measured per segment. Above 0.15 the transcript is marked
+low quality and the output carries `LOW_TRANSCRIPT_QUALITY: Video transcript quality is low`,
+a soft warning that makes the quality gate `PASS_WITH_WARNINGS`. `NO_RATE_SERIES` says the rate
+series is not in the snapshot and every rate claim is unverifiable.
+
+Errors: `DATA_UNAVAILABLE` (no or invalid source list, or the transcript of a listed source
+is missing or damaged), `UNKNOWN_SOURCE` (an identifier not in the list).
 
 ## 16. The three memories
 

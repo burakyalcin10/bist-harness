@@ -25,14 +25,13 @@ from bist_harness.harness import session
 from bist_harness.mcp_server import server as srv
 from bist_harness.tools.schemas import TOOL_SCHEMAS
 
-from .golden_snapshot import build_golden_snapshot
+from .golden_snapshot import build_golden_snapshot, build_golden_speech
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
 MAX_LIST_ROWS = 12
 PINNED = {"snapshot": "golden-snapshot", "adjustments": "adj00000", "layers": "lay00000"}
 
 TOOLS = list(TOOL_SCHEMAS)
-STUBS = {"get_speech_features"}  # not implemented yet
 
 
 @pytest.fixture(autouse=True)
@@ -51,9 +50,9 @@ def golden_data(monkeypatch, tmp_path):
     monkeypatch.setattr(
         srv, "load_macro", lambda name: macro_data.load_macro(name, cpi_releases=None)
     )
-    videos = tmp_path / "approved_videos.csv"
-    videos.write_text("source_id\nVID-001\n", encoding="utf-8")
+    videos, speech_dir = build_golden_speech(tmp_path / "speech-data")
     monkeypatch.setattr(srv, "APPROVED_VIDEOS", videos)
+    monkeypatch.setattr(srv, "SPEECH_DIR", speech_dir)
     # analyses get predictable ids and live in a store of their own
     counter = iter(range(1, 1000))
     monkeypatch.setattr(
@@ -259,9 +258,6 @@ def test_successful_call_matches_its_golden_and_the_output_contract(tool):
     ok, _, _ = CASES[tool]
     output = _call(tool, _arguments(ok))
     _check_golden(f"{tool}.ok", output)
-    if tool in STUBS:  # answers NOT_IMPLEMENTED until the feature exists
-        assert set(output) == {"error"}
-        return
     assert "error" not in output, output
     for key in ("snapshot_id", "adjustments_id", "layers_id", "data_source", "result_id"):
         assert output.get(key), key
@@ -294,7 +290,7 @@ def test_missing_or_unknown_arguments_are_reported_not_raised(tool):
         assert output["error"]["code"] == "INVALID_ARGUMENT"
 
 
-@pytest.mark.parametrize("tool", [t for t in TOOLS if t not in STUBS])
+@pytest.mark.parametrize("tool", TOOLS)
 def test_same_call_gives_the_same_output(tool):
     ok, _, _ = CASES[tool]
     arguments = _arguments(ok)

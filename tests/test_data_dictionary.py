@@ -10,6 +10,7 @@ from bist_harness.mcp_server import server as srv
 from bist_harness.tools.indicators import add_all_indicators
 
 from .conftest import REPO_ROOT
+from .golden_snapshot import build_golden_speech
 from .synth import ohlcv
 
 DICTIONARY = REPO_ROOT / "docs" / "data_dictionary.md"
@@ -79,7 +80,10 @@ def test_every_indicator_column_is_in_the_dictionary():
     assert not missing, f"not documented: {missing}"
 
 
-def test_every_tool_output_field_is_in_the_dictionary(histories):
+def test_every_tool_output_field_is_in_the_dictionary(histories, monkeypatch, tmp_path):
+    videos, speech_dir = build_golden_speech(tmp_path / "speech-data")
+    monkeypatch.setattr(srv, "APPROVED_VIDEOS", videos)
+    monkeypatch.setattr(srv, "SPEECH_DIR", speech_dir)
     period = ("2021-01-01", "2023-12-31")
     outputs = [
         srv.get_stock_history("ASELS", *period),
@@ -97,6 +101,7 @@ def test_every_tool_output_field_is_in_the_dictionary(histories):
         srv.get_fundamental_metrics("TUPRS", "2025-11-10"),
         srv.calculate_fundamental_change("TUPRS", "2025-11-10"),
         srv.get_stock_history("GARAN", *period),
+        srv.get_speech_features("VID-001"),
     ]
     assert not any(np.isnan(v) for o in outputs for v in o.values() if isinstance(v, float))
     for output in outputs:
