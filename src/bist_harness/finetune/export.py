@@ -422,6 +422,21 @@ def quantize_gguf(f16_gguf: Path, out_gguf: Path, quant: str, *, llama_quantize:
     return Path(out_gguf)
 
 
+def register_gguf(gguf: Path, *, name: str, template_from: str, num_ctx: int) -> Path:
+    """Write the Modelfile next to ``gguf``, create the Ollama model ``name``, load-check it.
+
+    The template is carried over from ``template_from``; returns the Modelfile.
+    """
+    gguf = Path(gguf)
+    base_modelfile = _run(["ollama", "show", template_from, "--modelfile"])
+    modelfile = gguf.parent / "Modelfile"
+    with modelfile.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(render_modelfile(gguf.name, base_modelfile, num_ctx=num_ctx))
+    _run(["ollama", "create", name, "-f", "Modelfile"], cwd=gguf.parent)
+    load_check(name)
+    return modelfile
+
+
 def export(
     adapter_dir: Path,
     base_model: str,
@@ -495,12 +510,7 @@ def export(
         gguf = quantize_gguf(
             gguf, out_dir / f"model-{quant}.gguf", quant, llama_quantize=Path(llama_quantize)
         )
-    base_modelfile = _run(["ollama", "show", template_from, "--modelfile"])
-    modelfile = out_dir / "Modelfile"
-    with modelfile.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(render_modelfile(gguf.name, base_modelfile, num_ctx=num_ctx))
-    _run(["ollama", "create", name, "-f", "Modelfile"], cwd=out_dir)
-    load_check(name)
+    modelfile = register_gguf(gguf, name=name, template_from=template_from, num_ctx=num_ctx)
 
     record = {
         "name": name,

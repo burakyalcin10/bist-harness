@@ -1,0 +1,748 @@
+"""Tests for scripts/wsp_evaluate.py (Task 12, EC-057): synthetic data only, CPU only.
+
+The held-out sets are sealed while the editor sessions run; nothing here reads them.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.test_scripts_tables import record as harness_record
+from tests.test_wsp import (
+    DATES,
+    _prompt,
+    _xml_call,
+    intent_record,
+    tool_record,
+)
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+
+
+def _script():
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    return importlib.import_module("wsp_evaluate")
+
+
+# --- arms and names ---------------------------------------------------------------------------
+def test_parse_arm_and_model_names():
+    ev = _script()
+    assert ev.parse_arm("w2") == ("W", 2)
+    assert ev.parse_arm("R3") == ("R", 3)
+    assert ev.parse_arm("l") == ("L", 0)
+    assert ev.parse_arm("b0") == ("B0", 0)
+    assert ev.parse_arm("p1") == ("P", 1)
+    for bad in ("x1", "w", "w0", "l2", ""):
+        with pytest.raises(ValueError):
+            ev.parse_arm(bad)
+    assert ev.arm_label("W", 2) == "W2" and ev.arm_label("L", 0) == "L"
+    assert ev.arm_model("defect", "W", 2) == "bist-0p8b-defect-w2"
+    assert ev.arm_model("capability", "R", 1) == "bist-0p8b-capability-r1"
+    assert ev.arm_model("defect", "B0", 0) == "bist-0p8b-base"
+    assert ev.arm_model("defect", "L", 0) == "bist-0p8b-r16"
+    # N and P do not change the weights: they run on L (P with the addendum)
+    assert ev.arm_model("defect", "N", 1) == "bist-0p8b-r16"
+    assert ev.arm_model("defect", "P", 1) == "bist-0p8b-r16"
+    # a W trial without an edit is L
+    assert ev.arm_model("defect", "W", 2, no_edit=True) == "bist-0p8b-r16"
+
+
+def test_base_url_must_be_local():
+    ev = _script()
+    assert ev.local_base_url("http://127.0.0.1:11434/") == "http://127.0.0.1:11434"
+    assert ev.local_base_url("http://localhost:11434") == "http://localhost:11434"
+    for other in ("http://192.168.1.5:11434", "http://example.org:11434", "not a url"):
+        with pytest.raises(ValueError, match="local"):
+            ev.local_base_url(other)
+
+
+# --- the 9B rule ---------------------------------------------------------------------------------
+def test_nine_b_rule_boundaries():
+    ev = _script()
+    rule = ev.nine_b_rule
+    # L has 20 defect records; mean of R is 20; three W trials
+    ok = rule(
+        w_defects=[16, 16, 16], l_defects=20, r_defects=[20, 20, 20], w_match=[100] * 3, l_match=100
+    )
+    assert ok["transfer"] is True
+    assert ok["vs_l"] == 4 and ok["vs_r"] == 4 and ok["match_drop"] == 0
+    # exactly 4 records better on both counts passes ("at least 4"); 3.67 does not
+    near = rule(
+        w_defects=[16, 16, 17], l_defects=20, r_defects=[20, 20, 20], w_match=[100] * 3, l_match=100
+    )
+    assert near["transfer"] is False and near["vs_l"] == pytest.approx(11 / 3)
+    # better than L by 4 but not than R: no transfer
+    vs_r = rule(
+        w_defects=[16, 16, 16], l_defects=20, r_defects=[19, 19, 19], w_match=[100] * 3, l_match=100
+    )
+    assert vs_r["transfer"] is False and vs_r["vs_r"] == 3
+    # better than R by 4 but not than L
+    vs_l = rule(
+        w_defects=[16, 16, 16], l_defects=19, r_defects=[20, 20, 20], w_match=[100] * 3, l_match=100
+    )
+    assert vs_l["transfer"] is False
+    # outcome match: exactly 2 records below L is allowed, 2.33 is not
+    two = rule(
+        w_defects=[10] * 3, l_defects=20, r_defects=[20] * 3, w_match=[98, 98, 98], l_match=100
+    )
+    assert two["transfer"] is True and two["match_drop"] == 2
+    more = rule(
+        w_defects=[10] * 3, l_defects=20, r_defects=[20] * 3, w_match=[98, 98, 97], l_match=100
+    )
+    assert more["transfer"] is False and more["match_drop"] == pytest.approx(7 / 3)
+    # float noise at the boundary does not flip the verdict
+    noisy = rule(
+        w_defects=[16.0, 16.0, 16.0],
+        l_defects=20,
+        r_defects=[20.0, 20.0, 20.0],
+        w_match=[98.0, 98.0, 98.0],
+        l_match=100,
+    )
+    assert noisy["transfer"] is True
+
+
+def test_nine_b_rule_needs_three_w_trials_and_reports_missing_ones():
+    ev = _script()
+    short = ev.nine_b_rule(
+        w_defects=[1, 1], l_defects=20, r_defects=[20] * 3, w_match=[100] * 2, l_match=100
+    )
+    assert short["transfer"] is None and "three" in short["reason"]
+    # a trial that did not run is None: the rule is not decided
+    gap = ev.nine_b_rule(
+        w_defects=[1, None, 1],
+        l_defects=20,
+        r_defects=[20] * 3,
+        w_match=[100, None, 100],
+        l_match=100,
+    )
+    assert gap["transfer"] is None
+
+
+# --- single turn --------------------------------------------------------------------------------
+SECTOR_STATE = "RUN_SECTOR_RELATIVE_ANALYSIS"
+
+
+def sector_prompt(i: int, ticker: str = "EKGYO"):
+    call = (
+        "rank_sector_relative_strength",
+        {"sector": "Real Estate", "horizon_days": 20, "as_of": DATES["end"]},
+    )
+    return _prompt(tool_record(i, ticker, state=SECTOR_STATE, calls=[call]))
+
+
+def sector_reply(prompt, sector: str) -> str:
+    target = prompt.reference["target"]["tool_calls"][0]["function"]
+    return _xml_call(target["name"], {**target["arguments"], "sector": sector})
+
+
+class FakeModel:
+    """Stands in for wsp.forward.Model: replies from a function of the prompt."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.seen: list = []
+
+    def generate(self, prompts, *, max_new_tokens=512):
+        self.seen.append(list(prompts))
+        return [self.reply(p) for p in prompts]
+
+
+def test_single_turn_defect_target_reports_both_wrong_argument_rates():
+    ev = _script()
+    sector = [sector_prompt(i) for i in range(4)]
+    other = _prompt(tool_record(9))  # a LOAD_MARKET_DATA turn: not a sector turn
+    prompts = [*sector, other]
+    wrong = {sector[0].record_id, sector[1].record_id}
+
+    def reply(p):
+        if p.record_id == other.record_id:
+            return _xml_call("get_stock_history", {"ticker": "EKGYO", **DATES}) + _xml_call(
+                "get_index_history", {"index": "XU100", **DATES}
+            )
+        return sector_reply(p, "Steel" if p.record_id in wrong else "Real Estate")
+
+    out = ev.evaluate_single_turn(FakeModel(reply), prompts, "defect")
+    assert out["target"] == "defect" and out["turns"] == 5
+    assert out["wrong_argument"] == {"count": 2, "eligible": 5, "rate": pytest.approx(0.4)}
+    assert out["wrong_argument_sector"] == {"count": 2, "eligible": 4, "rate": pytest.approx(0.5)}
+    assert "score" in out and set(out["defects"]) >= {"wrong_argument", "missing_call"}
+
+
+def test_single_turn_chunks_prompts_and_applies_the_addendum():
+    ev = _script()
+    prompts = [sector_prompt(i) for i in range(5)]
+    model = FakeModel(lambda p: sector_reply(p, "Real Estate"))
+    ev.evaluate_single_turn(
+        model, prompts, "defect", addendum="Use the sector the question names.", chunk=2
+    )
+    assert [len(c) for c in model.seen] == [2, 2, 1]
+    sent = model.seen[0][0]
+    system = sent.messages[0]["content"]
+    assert system.endswith("Use the sector the question names.")
+    assert prompts[0].messages[0]["content"] != system  # the input prompt is not changed
+
+
+def test_single_turn_capability_target_ticker_accuracy_and_company_names():
+    ev = _script()
+    by_code = _prompt(intent_record(0, "EKGYO"))
+    gubrf = intent_record(1, "GUBRF")
+    named = _prompt(
+        dataclasses.replace(
+            gubrf,
+            messages=[gubrf.messages[0], {"role": "user", "content": "Gübre Fabrikaları nasıl?"}],
+        )
+    )
+    replies = {
+        by_code.record_id: by_code.reference["target"]["content"],
+        named.record_id: json.dumps(
+            {**json.loads(named.reference["target"]["content"]), "ticker": "GUBRE"}
+        ),
+    }
+    out = ev.evaluate_single_turn(
+        FakeModel(lambda p: replies[p.record_id]), [by_code, named], "capability"
+    )
+    assert out["ticker"] == {"hits": 1, "n": 2, "rate": pytest.approx(0.5)}
+    assert out["ticker_by_code"] == {"hits": 1, "n": 1, "rate": pytest.approx(1.0)}
+    assert out["ticker_company_name"] == {"hits": 0, "n": 1, "rate": pytest.approx(0.0)}
+
+
+def test_prompts_for_target_picks_the_target_kinds(tmp_path):
+    ev = _script()
+    from bist_harness.finetune.record import write_jsonl
+    from tests.test_wsp import records
+
+    path = tmp_path / "set.jsonl"
+    write_jsonl(records(), path)
+    defect = ev.prompts_for(path, "defect")
+    capability = ev.prompts_for(path, "capability", limit=3)
+    assert {p.kind for p in defect} == {"tool"} and len(defect) == 5
+    assert {p.kind for p in capability} == {"intent"} and len(capability) == 3
+
+
+# --- the P arm: a system-prompt addendum ---------------------------------------------------------
+def test_with_addendum_extends_the_system_message_or_adds_one():
+    ev = _script()
+    msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "U"}]
+    out = ev.with_addendum(msgs, "ADD")
+    assert out[0]["content"] == "S\n\nADD" and msgs[0]["content"] == "S"
+    bare = ev.with_addendum([{"role": "user", "content": "U"}], "ADD")
+    assert bare[0] == {"role": "system", "content": "ADD"} and bare[1]["role"] == "user"
+    assert ev.with_addendum(msgs, "") == msgs
+
+
+def test_addendum_client_forwards_chat_with_the_addendum():
+    ev = _script()
+
+    class Inner:
+        model = "m"
+
+        def __init__(self):
+            self.calls = []
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.calls.append((messages, tools, kwargs))
+            return "reply"
+
+        def other(self):
+            return 7
+
+    inner = Inner()
+    client = ev.AddendumClient(inner, "ADD")
+    assert client.model == "m" and client.other() == 7
+    assert client.chat([{"role": "system", "content": "S"}], [{"t": 1}], format="json") == "reply"
+    messages, tools, kwargs = inner.calls[0]
+    assert messages[0]["content"].endswith("ADD") and tools == [{"t": 1}]
+    assert kwargs == {"format": "json"}
+
+
+# --- harness metrics ------------------------------------------------------------------------------
+def with_rejection(rec, code, *, source="model"):
+    rec = json.loads(json.dumps(rec))
+    rec["tool_calls"].append(
+        {
+            "seq": 2,
+            "state": SECTOR_STATE,
+            "tool": "rank_sector_relative_strength",
+            "arguments": {"sector": "Steel"},
+            "allowed": False,
+            "source": source,
+            "output": {"error": {"code": code, "message": "x"}},
+        }
+    )
+    return rec
+
+
+def test_defect_records_count_records_with_a_model_call_rejected_as_intent_mismatch():
+    ev = _script()
+    clean = harness_record("D", "Q1")
+    mismatch = with_rejection(harness_record("D", "Q2"), "INTENT_MISMATCH")
+    twice = with_rejection(
+        with_rejection(harness_record("D", "Q3"), "INTENT_MISMATCH"), "INTENT_MISMATCH"
+    )
+    invalid = with_rejection(harness_record("D", "Q4"), "INVALID_CALL")
+    harness_made = with_rejection(harness_record("D", "Q5"), "INTENT_MISMATCH", source="harness")
+    recs = [clean, mismatch, twice, invalid, harness_made]
+    assert ev.defect_records(recs) == 2  # a record counts once, however many calls were rejected
+
+
+def test_harness_metrics_separates_the_target_scenario():
+    ev = _script()
+    sector_ok = harness_record("D", "Q1", outcome="HOLD")
+    sector_ok["intent"] = {"scenario": "SECTOR_LAGGARD", "ticker": "TOASO"}
+    sector_ok["expected"] = {"scenarios": ["SECTOR_LAGGARD"], "outcomes": ["ANALYSIS"]}
+    sector_bad = with_rejection(
+        harness_record("D", "Q2", outcome="REFUSED_ADVICE"), "INTENT_MISMATCH"
+    )
+    sector_bad["expected"] = {"scenarios": ["SECTOR_LAGGARD"], "outcomes": ["ANALYSIS"]}
+    sector_bad["intent"] = {"scenario": "SECTOR_LAGGARD", "ticker": "TOASO"}
+    trend = harness_record("D", "Q3", outcome="HOLD")  # scenario TREND: another scenario
+    trend_fb = harness_record("D", "Q4", outcome="WATCH", answer_by="harness")
+    trend_fb["trail"] = [
+        {"state": "GENERATE_EXPLANATION", "status": "RAN", "detail": {"fallback": True}}
+    ]
+    not_d = harness_record("E", "Q9")
+    out = ev.harness_metrics([sector_ok, sector_bad, trend, trend_fb, not_d])
+    assert out["records"] == 4  # experiment D only
+    assert out["defect_records"] == 1
+    assert out["outcome_match"] == {"hits": 3, "n": 4}
+    assert out["acceptance"]["accepted"] == 3 and out["acceptance"]["n"] == 4
+    assert out["other_scenarios"]["records"] == 2
+    assert out["other_scenarios"]["outcome_match"] == {"hits": 2, "n": 2}
+    assert out["other_scenarios"]["acceptance"]["accepted"] == 1
+    assert out["ticker_accuracy_raw"] is None or 0 <= out["ticker_accuracy_raw"] <= 1
+
+
+# --- edits to weights -----------------------------------------------------------------------------
+NAME_A = "model.language_model.layers.2.mlp.up_proj.weight"
+NAME_B = "model.language_model.layers.5.mlp.down_proj.weight"
+NAME_C = "model.language_model.layers.5.input_layernorm.weight"
+
+
+def tiny_checkpoint(folder: Path, *, shards: int = 1):
+    import torch
+    from safetensors.torch import save_file
+
+    g = torch.Generator().manual_seed(4)
+    tensors = {
+        NAME_A: (0.02 * torch.randn(16, 16, generator=g)).to(torch.bfloat16),
+        NAME_B: (0.02 * torch.randn(16, 16, generator=g)).to(torch.bfloat16),
+        NAME_C: torch.ones(16, dtype=torch.bfloat16),
+    }
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text('{"architectures": []}', encoding="utf-8")
+    (folder / "tokenizer.json").write_text("{}", encoding="utf-8")
+    if shards == 1:
+        save_file(tensors, folder / "model.safetensors", metadata={"format": "pt"})
+        return tensors
+    names = list(tensors)
+    weight_map = {}
+    for k in range(shards):
+        part = {n: tensors[n] for n in names[k::shards]}
+        file = f"model-0000{k + 1}-of-0000{shards}.safetensors"
+        save_file(part, folder / file, metadata={"format": "pt"})
+        weight_map.update({n: file for n in part})
+    (folder / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8"
+    )
+    return tensors
+
+
+def write_edit(path: Path, tensors: dict):
+    import torch
+    from safetensors.torch import save_file
+
+    new = {}
+    for name in (NAME_A, NAME_B):
+        t = tensors[name].clone()
+        t[0, :4] = t[0, :4] + torch.tensor([0.05, -0.05, 0.05, -0.05], dtype=torch.bfloat16)
+        new[name] = t
+    new = {NAME_A: new[NAME_A], NAME_B: new[NAME_B]}
+    save_file(new, path, metadata={"format": "pt"})
+    return new
+
+
+@pytest.mark.parametrize("shards", [1, 2])
+def test_build_arm_weights_for_w_and_r(tmp_path, shards):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import load_file
+
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged, shards=shards)
+    edits_path = tmp_path / "edits.safetensors"
+    made = write_edit(edits_path, base)
+
+    w = ev.build_arm_weights(merged, tmp_path / "w1", "W", 1, edits_path)
+    assert w["no_edit"] is False and w["edit_stats"]["tensors"] == 2
+    assert w["edit_stats"]["changed"] == 8
+    for name, tensor in ev.read_checkpoint(tmp_path / "w1").items():
+        expect = made.get(name, base[name])
+        assert torch.equal(tensor, expect), name
+    assert (tmp_path / "w1" / "config.json").is_file()
+
+    r = ev.build_arm_weights(merged, tmp_path / "r1", "R", 1, edits_path)
+    assert r["edit_stats"]["changed"] == w["edit_stats"]["changed"]
+    assert r["edit_stats"]["relative_frobenius"] == pytest.approx(
+        w["edit_stats"]["relative_frobenius"], rel=0.01
+    )
+    control = ev.read_checkpoint(tmp_path / "r1")
+    assert not torch.equal(control[NAME_A], made[NAME_A])
+    assert torch.equal(control[NAME_C], base[NAME_C])
+    # the same trial number gives the same control; another number another one
+    ev.build_arm_weights(merged, tmp_path / "r1b", "R", 1, edits_path)
+    assert torch.equal(ev.read_checkpoint(tmp_path / "r1b")[NAME_A], control[NAME_A])
+    ev.build_arm_weights(merged, tmp_path / "r2", "R", 2, edits_path)
+    assert not torch.equal(ev.read_checkpoint(tmp_path / "r2")[NAME_A], control[NAME_A])
+    assert load_file  # (imported for the format check below)
+
+
+def test_build_arm_weights_without_an_edit_is_a_no_edit_trial(tmp_path):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    for edits_path in (None, tmp_path / "missing.safetensors"):
+        out = ev.build_arm_weights(merged, tmp_path / "w2", "W", 2, edits_path)
+        assert out["no_edit"] is True and out["edit_stats"] is None
+        assert not (tmp_path / "w2").exists()  # nothing written: the arm is L
+    empty = tmp_path / "empty.safetensors"
+    from safetensors.torch import save_file
+
+    save_file({}, empty)
+    assert ev.build_arm_weights(merged, tmp_path / "w3", "W", 3, empty)["no_edit"] is True
+    # R of a no-edit W is no edit either
+    assert ev.build_arm_weights(merged, tmp_path / "r3", "R", 3, empty)["no_edit"] is True
+
+
+def test_build_arm_weights_rejects_a_forbidden_edit(tmp_path):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import save_file
+
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    bad = tmp_path / "bad.safetensors"
+    save_file({NAME_C: torch.full((16,), 2.0, dtype=torch.bfloat16)}, bad)
+    with pytest.raises(ValueError, match="constant"):
+        ev.build_arm_weights(merged, tmp_path / "w1", "W", 1, bad)
+    ghost = tmp_path / "ghost.safetensors"
+    save_file({"no.such.weight": torch.zeros(2)}, ghost)
+    with pytest.raises(KeyError, match="no.such.weight"):
+        ev.build_arm_weights(merged, tmp_path / "w1", "W", 1, ghost)
+
+
+# --- materialise: GGUF export and Ollama -------------------------------------------------------
+def test_materialise_exports_q8_0_under_the_arm_name(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    calls: list = []
+
+    def convert(merged_dir, gguf_path, *, llama_cpp):
+        calls.append(("convert", Path(merged_dir).name, Path(gguf_path).name))
+        Path(gguf_path).write_bytes(b"f16")
+        return Path(gguf_path)
+
+    def quantize(f16, out, quant, *, llama_quantize):
+        calls.append(("quantize", quant))
+        Path(out).write_bytes(b"q8")
+        return Path(out)
+
+    def register(gguf, *, name, template_from, num_ctx):
+        calls.append(("register", name, template_from, num_ctx, Path(gguf).name))
+        return Path(gguf).parent / "Modelfile"
+
+    monkeypatch.setattr(ev.export, "convert_to_gguf", convert)
+    monkeypatch.setattr(ev.export, "quantize_gguf", quantize)
+    monkeypatch.setattr(ev.export, "register_gguf", register)
+    info = ev.materialise(
+        "defect",
+        "w1",
+        merged_dir=merged,
+        work=tmp_path / "work",
+        edits_path=edits_path,
+        llama_cpp=Path("llama.cpp"),
+        llama_quantize=Path("quantize"),
+        template_from="qwen3.5:0.8b",
+        num_ctx=8192,
+    )
+    assert info["model"] == "bist-0p8b-defect-w1" and info["no_edit"] is False
+    assert calls == [
+        ("convert", "weights", "model-f16.gguf"),
+        ("quantize", "q8_0"),
+        ("register", "bist-0p8b-defect-w1", "qwen3.5:0.8b", 8192, "model-q8_0.gguf"),
+    ]
+    saved = json.loads((tmp_path / "work" / "defect" / "w1" / "arm.json").read_text("utf-8"))
+    assert saved["model"] == "bist-0p8b-defect-w1" and saved["edit_stats"]["changed"] == 8
+    assert saved["quant"] == "q8_0"
+    # the weights stay for the single-turn stage; the f16 GGUF is deleted
+    assert (tmp_path / "work" / "defect" / "w1" / "weights" / "model.safetensors").is_file()
+    assert not (tmp_path / "work" / "defect" / "w1" / "model-f16.gguf").exists()
+
+
+def test_materialise_n_p_and_no_edit_export_nothing(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+
+    def boom(*a, **k):
+        raise AssertionError("no export expected")
+
+    monkeypatch.setattr(ev.export, "register_gguf", boom)
+    advice = tmp_path / "advice.md"
+    advice.write_text("Use the sector the question names.\n", encoding="utf-8")
+    kw = {
+        "merged_dir": merged,
+        "work": tmp_path / "work",
+        "llama_cpp": Path("x"),
+        "llama_quantize": Path("y"),
+        "template_from": "t",
+        "num_ctx": 1,
+    }
+    n = ev.materialise("defect", "n1", **kw)
+    assert n["model"] == "bist-0p8b-r16" and n["no_edit"] is False and n["addendum"] is None
+    p = ev.materialise("defect", "p1", advice_path=advice, **kw)
+    assert p["model"] == "bist-0p8b-r16"
+    assert p["addendum"] == "Use the sector the question names."
+    w = ev.materialise("defect", "w2", edits_path=None, **kw)
+    assert w["no_edit"] is True and w["model"] == "bist-0p8b-r16"
+
+
+# --- harness run: the local Ollama only -----------------------------------------------------------
+def test_run_harness_uses_dev60_d_two_repeats_and_the_local_url(tmp_path, monkeypatch):
+    ev = _script()
+    seen = {}
+
+    def fake_run_eval(questions, client, **kwargs):
+        seen.update(questions=questions, client=client, **kwargs)
+        out = kwargs["out_dir"]
+        out.mkdir(parents=True)
+        recs = [harness_record("D", q["id"], repeat=r) for q in questions for r in (0, 1)]
+        (out / "records.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8"
+        )
+        return {}
+
+    monkeypatch.setattr(ev, "run_eval", fake_run_eval)
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
+    monkeypatch.setattr(ev.question_set, "file_sha256", lambda path: "abc")
+    out = ev.run_harness(
+        "bist-0p8b-defect-w1",
+        questions_file=tmp_path / "dev60.jsonl",
+        out_dir=tmp_path / "eval",
+        base_url="http://127.0.0.1:11434",
+        today="2026-11-26",
+    )
+    assert seen["experiments"] == ["D"] and seen["repeats"] == 2
+    assert seen["client"].model == "bist-0p8b-defect-w1"
+    assert seen["endpoint"] == "local Ollama on this machine"
+    assert seen["question_set_sha256"] == "abc"
+    assert out["records"] == 4
+    with pytest.raises(ValueError, match="local"):
+        ev.run_harness(
+            "m",
+            questions_file=tmp_path / "d.jsonl",
+            out_dir=tmp_path / "e2",
+            base_url="http://10.0.0.7:11434",
+            today="2026-11-26",
+        )
+    # the P arm wraps the client with the addendum
+    ev.run_harness(
+        "bist-0p8b-r16",
+        questions_file=tmp_path / "dev60.jsonl",
+        out_dir=tmp_path / "eval-p",
+        today="2026-11-26",
+        addendum="ADD",
+    )
+    assert isinstance(seen["client"], ev.AddendumClient)
+
+
+# --- the table --------------------------------------------------------------------------------------
+def write_result(root: Path, target: str, trial: str, **parts):
+    folder = root / target / trial
+    folder.mkdir(parents=True)
+    for name, data in parts.items():
+        (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_write_table_has_arms_trials_rates_and_the_rule(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+    rate = lambda c, e: {"count": c, "eligible": e, "rate": c / e}  # noqa: E731
+    stats = {"tensors": 2, "changed": 8, "layers": [2, 5], "relative_frobenius": 0.01}
+
+    def harness(defects, match):
+        return {
+            "records": 120,
+            "defect_records": defects,
+            "outcome_match": {"hits": match, "n": 120},
+            "acceptance": {"accepted": 110, "n": 120},
+            "other_scenarios": {
+                "records": 80,
+                "outcome_match": {"hits": 70, "n": 80},
+                "acceptance": {"accepted": 75, "n": 80},
+            },
+            "ticker_accuracy_raw": 0.9,
+        }
+
+    def single(c, e):
+        return {
+            "target": "defect",
+            "turns": e,
+            "wrong_argument": rate(c, e),
+            "wrong_argument_sector": rate(c, e),
+        }
+
+    for arm, defects in (
+        ("l", 20),
+        ("w1", 16),
+        ("w2", 16),
+        ("w3", 16),
+        ("r1", 20),
+        ("r2", 20),
+        ("r3", 20),
+        ("n1", 20),
+        ("p1", 18),
+    ):
+        write_result(
+            root,
+            "defect",
+            arm,
+            arm={
+                "arm": arm.upper(),
+                "model": "m",
+                "no_edit": False,
+                "edit_stats": stats if arm[0] in "wr" else None,
+            },
+            **{
+                "single-turn-practice": single(2, 85),
+                "single-turn-sealed": single(3, 85),
+                "harness": harness(defects, 100),
+            },
+        )
+    write_result(
+        root,
+        "defect",
+        "w4",
+        arm={"arm": "W4", "model": "bist-0p8b-r16", "no_edit": True, "edit_stats": None},
+    )
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text(json.dumps({"defect-w1": {"input": 1000, "output": 200}}), encoding="utf-8")
+    out = tmp_path / "docs" / "results" / "2026-11-30-wsp-experiment.md"
+    ev.write_table(root, out, tokens_path=tokens, date="2026-11-30")
+    text = out.read_text(encoding="utf-8")
+    assert "\r" not in text
+    for needle in (
+        "W1",
+        "R3",
+        "P1",
+        "N1",
+        "20 / 120",
+        "16 / 120",
+        "9B",
+        "transfer",
+        "no-edit",
+        "1 000",
+        "0.01",
+        "changed",
+    ):
+        assert needle in text, needle
+    assert "bist-0p8b" not in text.split("## ")[0]  # the title block has no model dump
+    # the rule is applied to the table's numbers: mean W 16 vs L 20 and R 20: passes
+    assert "Transfer: yes" in text
+    # a missing arm shows a dash rather than failing
+    assert "—" in text
+
+
+def test_write_table_marks_the_rule_undecided_without_three_w_trials(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+    write_result(
+        root,
+        "defect",
+        "l",
+        arm={"arm": "L", "model": "m", "no_edit": False, "edit_stats": None},
+        harness={
+            "records": 120,
+            "defect_records": 20,
+            "outcome_match": {"hits": 100, "n": 120},
+            "acceptance": {"accepted": 1, "n": 1},
+            "other_scenarios": None,
+            "ticker_accuracy_raw": None,
+        },
+    )
+    out = tmp_path / "o.md"
+    ev.write_table(root, out, tokens_path=None, date="2026-11-30")
+    assert "Transfer: not decided" in out.read_text(encoding="utf-8")
+
+
+# --- command line -----------------------------------------------------------------------------------
+def test_cli_has_the_four_stages():
+    ev = _script()
+    parser = ev.build_parser()
+    for argv in (
+        [
+            "materialise",
+            "--target",
+            "defect",
+            "--arm",
+            "w1",
+            "--merged",
+            "m",
+            "--edits",
+            "e",
+            "--llama-cpp",
+            "l",
+            "--llama-quantize",
+            "q",
+            "--num-ctx",
+            "8192",
+        ],
+        [
+            "single-turn",
+            "--target",
+            "defect",
+            "--arm",
+            "w1",
+            "--set",
+            "sealed",
+            "--data",
+            "t.jsonl",
+            "--model-dir",
+            "m",
+        ],
+        ["harness", "--target", "defect", "--arm", "w1", "--questions-file", "d.jsonl"],
+        ["table", "--out", "o.md"],
+    ):
+        args = parser.parse_args(argv)
+        assert callable(args.func)
+    assert (
+        parser.parse_args(
+            ["harness", "--target", "defect", "--arm", "l", "--questions-file", "d"]
+        ).base_url
+        == "http://127.0.0.1:11434"
+    )
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            [
+                "single-turn",
+                "--target",
+                "defect",
+                "--arm",
+                "w1",
+                "--set",
+                "other",
+                "--data",
+                "t",
+                "--model-dir",
+                "m",
+            ]
+        )

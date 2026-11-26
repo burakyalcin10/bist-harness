@@ -106,6 +106,23 @@ def edit_stats(edits: Mapping[str, Tensor], base: Mapping[str, Tensor]) -> dict:
     }
 
 
+def _surviving_values(old: Tensor, dtype, scale: float, generator) -> Tensor:
+    """Fresh unscaled values (random sign) whose scaled change is 1 to 2 steps of ``dtype``.
+
+    ``old`` holds the entries' current values (float64); ``scale`` is what the values are
+    multiplied by before they are added, so the change survives the cast to ``dtype``.
+    """
+    import torch
+
+    tiny = torch.finfo(torch.float32).tiny
+    step = torch.finfo(dtype).eps * 2.0 ** torch.floor(torch.log2(old.abs().clamp_min(tiny)))
+    size = torch.rand(old.numel(), generator=generator, dtype=torch.float64) + 1.0
+    sign = torch.where(
+        torch.rand(old.numel(), generator=generator, dtype=torch.float64) < 0.5, -1.0, 1.0
+    )
+    return sign * size * step / scale
+
+
 def random_control(
     edits: Mapping[str, Tensor], base: Mapping[str, Tensor], *, seed: int
 ) -> dict[str, Tensor]:
@@ -113,7 +130,9 @@ def random_control(
 
     Counted as the parameters hold them: the edit ``W`` is cast to the tensor's dtype, and
     so is the control. Indices are drawn uniformly and the direction is Gaussian, both from
-    ``seed`` (tensors in name order), so a seed always gives the same control.
+    ``seed`` (tensors in name order), so a seed always gives the same control. A dense edit
+    leaves no untouched index to move a rounded-back entry to; its value is then redrawn in
+    place, large enough to survive the cast.
 
     In bf16 a small entry of the delta rounds back to the old value, so a plain random delta
     of ``W``'s norm changes fewer entries than ``W``. Each round therefore scales the delta
@@ -156,12 +175,19 @@ def random_control(
                     break
                 target *= norm / got
                 continue
-            redraw = int(lost.sum())
-            if used + redraw > pool.numel():
-                break
-            chosen[lost] = pool[used : used + redraw]
-            used += redraw
-            values[lost] = torch.randn(redraw, generator=generator, dtype=torch.float64)
+            lost_at = lost.nonzero().flatten()
+            # untouched indices first; when the pool runs dry (a dense edit) the rest of the
+            # lost entries keep their index and get a fresh value that survives rounding
+            take = min(int(lost_at.numel()), pool.numel() - used)
+            if take:
+                chosen[lost_at[:take]] = pool[used : used + take]
+                used += take
+                values[lost_at[:take]] = torch.randn(take, generator=generator, dtype=torch.float64)
+            stay = lost_at[take:]
+            if stay.numel():
+                values[stay] = _surviving_values(
+                    a[chosen[stay]], dtype, target / float(values.norm()), generator
+                )
         if result is None:
             raise RuntimeError(f"{name}: no control with {count} changed entries was found")
         new, got = result
