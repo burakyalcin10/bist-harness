@@ -881,6 +881,13 @@ def test_materialise_removes_the_f16_gguf_when_quantising_fails(tmp_path, monkey
     assert list((tmp_path / "work" / "defect" / "w1").glob("*.gguf")) == []
 
 
+def qfile(tmp_path: Path, text: str = "question set A\n") -> Path:
+    path = tmp_path / "dev60.jsonl"
+    if not path.exists():
+        path.write_text(text, encoding="utf-8")
+    return path
+
+
 def write_run_dir(folder: Path, name: str, count: int, experiment: str = "D", marker=None):
     out = folder / name
     out.mkdir(parents=True, exist_ok=True)
@@ -905,7 +912,7 @@ def test_harness_stage_skips_an_arm_whose_newest_run_is_complete(tmp_path, monke
     monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
     kw = {
         "work": tmp_path / "work",
-        "questions_file": tmp_path / "dev60.jsonl",
+        "questions_file": qfile(tmp_path),
         "base_url": ev.DEFAULT_BASE_URL,
         "repeats": 2,
         "today": "2026-11-26",
@@ -929,6 +936,9 @@ def test_harness_stage_skips_an_arm_whose_newest_run_is_complete(tmp_path, monke
 
 
 def pipeline_kwargs(tmp_path, merged, **extra):
+    for name in ("val.jsonl", "test.jsonl"):
+        if not (tmp_path / name).exists():
+            (tmp_path / name).write_text(f"synthetic {name}\n", encoding="utf-8")
     return {
         "target": "defect",
         "arm_text": "w1",
@@ -938,9 +948,9 @@ def pipeline_kwargs(tmp_path, merged, **extra):
         "llama_quantize": Path("q"),
         "template_from": "t",
         "num_ctx": 1,
-        "practice_data": Path("val.jsonl"),
-        "sealed_data": Path("test.jsonl"),
-        "questions_file": Path("dev60.jsonl"),
+        "practice_data": tmp_path / "val.jsonl",
+        "sealed_data": tmp_path / "test.jsonl",
+        "questions_file": qfile(tmp_path),
         **extra,
     }
 
@@ -956,7 +966,8 @@ def patch_stages(ev, monkeypatch, events: list, *, valid_harness: bool = True):
         folder = ev.arm_dir(work, target, arm, n)
         info = ev.load_arm(work, target, arm_text)
         stamp = {"inputs_hash": info.get("inputs_hash"), "model": info["model"]}
-        ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1, **stamp})
+        key = ev.single_turn_key(set_name, data, kw.get("limit"), kw.get("chunk", ev.CHUNK))
+        ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1, **stamp, "key": key})
         return {"turns": 1}
 
     def harness(target, arm_text, *, work, **kw):
@@ -966,9 +977,12 @@ def patch_stages(ev, monkeypatch, events: list, *, valid_harness: bool = True):
         ggufs = sorted(p.name for p in folder.glob("*.gguf"))
         events.append(("harness", (folder / "weights").exists(), ggufs))
         stamp = {"inputs_hash": info.get("inputs_hash"), "model": info["model"]}
+        key = ev.harness_key(kw["questions_file"], kw.get("repeats", 2))
         if valid_harness:
-            write_run_dir(folder, "eval-0001", 4, marker=stamp)
-        ev._write_json(folder / "harness.json", {"records": 4, "run": "eval-0001", **stamp})
+            write_run_dir(folder, "eval-0001", 4, marker={**stamp, "key": key})
+        ev._write_json(
+            folder / "harness.json", {"records": 4, "run": "eval-0001", **stamp, "key": key}
+        )
         return {"records": 4}
 
     monkeypatch.setattr(ev, "single_turn_stage", single)
@@ -1084,14 +1098,15 @@ def test_harness_stage_ignores_runs_of_other_models_inputs_or_counts(tmp_path, m
     monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
     kw = {
         "work": tmp_path / "work",
-        "questions_file": tmp_path / "dev60.jsonl",
+        "questions_file": qfile(tmp_path),
         "repeats": 2,
         "today": "2026-11-26",
     }
     folder = tmp_path / "work" / "defect" / "l"
     folder.mkdir(parents=True)
     ev._write_json(folder / "arm.json", {"arm": "L", "model": "bist-0p8b-r16", "inputs_hash": "H1"})
-    good = {"model": "bist-0p8b-r16", "inputs_hash": "H1"}
+    key = ev.harness_key(kw["questions_file"], 2)
+    good = {"model": "bist-0p8b-r16", "inputs_hash": "H1", "key": key}
     # a complete run of another model name, one of other inputs, one with too many records,
     # one without a marker: none is accepted
     write_run_dir(folder, "eval-0001", 4, marker={**good, "model": "bist-0p8b-defect-w1"})
@@ -1105,6 +1120,7 @@ def test_harness_stage_ignores_runs_of_other_models_inputs_or_counts(tmp_path, m
     assert len(ran) == 1
     marker = json.loads((folder / ran[0] / "marker.json").read_text(encoding="utf-8"))
     assert marker["model"] == "bist-0p8b-r16" and marker["inputs_hash"] == "H1"
+    assert marker["key"] == key and key["experiment"] == "D" and key["repeats"] == 2
     saved = json.loads((folder / "harness.json").read_text(encoding="utf-8"))
     assert saved["inputs_hash"] == "H1" and saved["model"] == "bist-0p8b-r16"
     # the arm's inputs change: the old run is not reused
@@ -1202,3 +1218,84 @@ def test_pipeline_reruns_a_stale_harness_and_does_not_rm_without_a_complete_run(
     patch_stages(ev, monkeypatch, events, valid_harness=False)
     ev.run_pipeline(**kw)
     assert not [e for e in events if isinstance(e, tuple) and e[0] == "rm"]
+
+
+# --- round 4: harness results keyed to the question set and repeats; single-turn inputs ----------
+def test_harness_stage_reruns_for_another_question_file_or_repeats(tmp_path, monkeypatch):
+    ev = _script()
+    ran = []
+    questions = {"n": 2}
+
+    def fake_run(model, **kw):
+        ran.append(kw["out_dir"].name)
+        write_run_dir(kw["out_dir"].parent, kw["out_dir"].name, 4)
+        return {"records": 4, "defect_records": 0}
+
+    monkeypatch.setattr(ev, "run_harness", fake_run)
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}] * questions["n"])
+    file = qfile(tmp_path, "aaaa\n")
+    kw = {"work": tmp_path / "work", "questions_file": file, "repeats": 2, "today": "2026-11-26"}
+    ev.harness_stage("defect", "l", **kw)
+    ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1  # the same file and repeats: reused
+    folder = tmp_path / "work" / "defect" / "l"
+    marker = json.loads((folder / ran[0] / "marker.json").read_text(encoding="utf-8"))
+    assert marker["key"]["questions_sha256"] and marker["key"]["repeats"] == 2
+    saved = json.loads((folder / "harness.json").read_text(encoding="utf-8"))
+    assert saved["key"] == marker["key"]
+    # the same size, other content: not reused
+    file.write_text("bbbb\n", encoding="utf-8")
+    ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 2
+    # the same record count (1 question x 4 repeats = 2 x 2) but other repeats: not reused
+    questions["n"] = 1
+    ev.harness_stage("defect", "l", **{**kw, "repeats": 4})
+    assert len(ran) == 3
+    # a legacy marker without a key is ignored: the valid run is reused, the legacy one is not
+    legacy = folder / "eval-9999"
+    write_run_dir(folder, "eval-9999", 4, marker={"model": "bist-0p8b-r16", "inputs_hash": None})
+    ev.harness_stage("defect", "l", **{**kw, "repeats": 4})
+    assert len(ran) == 3
+    assert json.loads((folder / "harness.json").read_text(encoding="utf-8"))["run"] == ran[2]
+    # a question file that is not there (unhashed) matches nothing
+    assert legacy.is_dir()
+    gone = {**kw, "questions_file": tmp_path / "missing.jsonl"}
+    ev.harness_stage("defect", "l", **gone)
+    ev.harness_stage("defect", "l", **gone)
+    assert len(ran) == 5
+
+
+def test_pipeline_reruns_single_turn_for_other_limit_chunk_or_data(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    kw = pipeline_kwargs(tmp_path, merged, arm_text="n1")
+
+    def singles():
+        found = [e[1] for e in events if isinstance(e, tuple) and e[0] == "single"]
+        events.clear()
+        return found
+
+    ev.run_pipeline(**kw)
+    assert singles() == ["practice", "sealed"]
+    ev.run_pipeline(**kw)
+    assert singles() == []
+    ev.run_pipeline(**kw, limit=100)  # another practice limit: only the practice set
+    assert singles() == ["practice"]
+    ev.run_pipeline(**kw, limit=100)
+    assert singles() == []
+    ev.run_pipeline(**kw, limit=100, chunk=4)
+    assert singles() == ["practice", "sealed"]
+    (tmp_path / "test.jsonl").write_text("synthetic TEST.jsonl\n", encoding="utf-8")  # same size
+    ev.run_pipeline(**kw, limit=100, chunk=4)
+    assert singles() == ["sealed"]
+    # a result without a key (legacy) never matches
+    folder = tmp_path / "work" / "defect" / "n1"
+    saved = json.loads((folder / "single-turn-practice.json").read_text(encoding="utf-8"))
+    saved.pop("key")
+    ev._write_json(folder / "single-turn-practice.json", saved)
+    ev.run_pipeline(**kw, limit=100, chunk=4)
+    assert singles() == ["practice"]

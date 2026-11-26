@@ -861,6 +861,37 @@ def write_table(
 
 
 # --- stages as functions (the commands and the pipeline call these) ---------------------
+def single_turn_key(set_name: str, data: Path, limit: int | None, chunk: int) -> dict:
+    """What a single-turn result depends on besides the arm: the data file (hashed now, only
+    when it exists), the effective prompt limit and the chunk size."""
+    effective = limit or (PRACTICE_LIMIT if set_name == "practice" else None)
+    return {
+        "set": set_name,
+        "data_sha256": file_sha256(Path(data)),
+        "limit": effective,
+        "chunk": chunk,
+    }
+
+
+def harness_key(questions_file: Path, repeats: int) -> dict:
+    """What a harness run depends on besides the arm: the question file (hashed now, only
+    when it exists), the repeats and the experiment."""
+    return {
+        "questions_sha256": file_sha256(Path(questions_file)),
+        "repeats": repeats,
+        "experiment": "D",
+    }
+
+
+def key_matches(stored, current: dict) -> bool:
+    """Equal keys; a missing (legacy) key or an unhashed file never matches."""
+    return (
+        isinstance(stored, dict)
+        and stored == current
+        and all(v is not None for k, v in current.items() if k.endswith("_sha256"))
+    )
+
+
 def single_turn_stage(
     target: str,
     arm_text: str,
@@ -891,7 +922,11 @@ def single_turn_stage(
     del model
     outputs = result.pop("outputs")
     result.update(
-        arm=info["arm"], set=set_name, model=info["model"], inputs_hash=info.get("inputs_hash")
+        arm=info["arm"],
+        set=set_name,
+        model=info["model"],
+        inputs_hash=info.get("inputs_hash"),
+        key=single_turn_key(set_name, data, limit, chunk),
     )
     _write_json(folder / f"single-turn-{set_name}.json", result)
     with (folder / f"single-turn-{set_name}.outputs.jsonl").open(
@@ -911,9 +946,14 @@ def _run_records(run: Path) -> list[dict]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def _marker_ok(run: Path, model: str, digest: str | None) -> bool:
+def _marker_ok(run: Path, model: str, digest: str | None, key: dict) -> bool:
     marker = _read_json(run / "marker.json")
-    return bool(marker) and marker.get("model") == model and marker.get("inputs_hash") == digest
+    return (
+        bool(marker)
+        and marker.get("model") == model
+        and marker.get("inputs_hash") == digest
+        and key_matches(marker.get("key"), key)
+    )
 
 
 def _d_records(run: Path) -> int:
@@ -921,7 +961,7 @@ def _d_records(run: Path) -> int:
 
 
 def newest_complete_run(
-    folder: Path, expected: int, *, model: str, inputs_hash: str | None
+    folder: Path, expected: int, *, model: str, inputs_hash: str | None, key: dict
 ) -> Path | None:
     """The newest ``eval-*`` folder of this model and inputs (its ``marker.json``) that holds
     exactly ``expected`` experiment-D records; folders of other models or inputs, without a
@@ -929,20 +969,22 @@ def newest_complete_run(
     runs = sorted(
         p
         for p in Path(folder).glob("eval-*")
-        if (p / "records.jsonl").is_file() and _marker_ok(p, model, inputs_hash)
+        if (p / "records.jsonl").is_file() and _marker_ok(p, model, inputs_hash, key)
     )
     if not runs:
         return None
     return runs[-1] if _d_records(runs[-1]) == expected else None
 
 
-def harness_valid(folder: Path, *, model: str, inputs_hash: str | None) -> bool:
+def harness_valid(folder: Path, *, model: str, inputs_hash: str | None, key: dict) -> bool:
     """``harness.json`` was made for this model and inputs and its eval folder is complete."""
     saved = _read_json(Path(folder) / "harness.json")
     if not saved or saved.get("model") != model or saved.get("inputs_hash") != inputs_hash:
         return False
+    if not key_matches(saved.get("key"), key):
+        return False
     run = Path(folder) / str(saved.get("run"))
-    if not (run / "records.jsonl").is_file() or not _marker_ok(run, model, inputs_hash):
+    if not (run / "records.jsonl").is_file() or not _marker_ok(run, model, inputs_hash, key):
         return False
     return _d_records(run) == saved.get("expected", saved.get("records"))
 
@@ -966,10 +1008,11 @@ def harness_stage(
     folder = arm_dir(work, target, arm, n)
     expected = len(load_question_set(Path(questions_file))) * repeats
     digest = info.get("inputs_hash")
+    key = harness_key(questions_file, repeats)
     run = (
         None
         if force
-        else newest_complete_run(folder, expected, model=info["model"], inputs_hash=digest)
+        else newest_complete_run(folder, expected, model=info["model"], inputs_hash=digest, key=key)
     )
     if run is not None:
         print(f"[wsp] {info['arm']} harness: complete in {run.name}, skipped", flush=True)
@@ -978,7 +1021,9 @@ def harness_stage(
         stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run = folder / f"eval-{stamp}"
         run.mkdir(parents=True, exist_ok=True)
-        _write_json(run / "marker.json", {"model": info["model"], "inputs_hash": digest})
+        _write_json(
+            run / "marker.json", {"model": info["model"], "inputs_hash": digest, "key": key}
+        )
         metrics = run_harness(
             info["model"],
             questions_file=questions_file,
@@ -995,6 +1040,7 @@ def harness_stage(
         inputs_hash=digest,
         run=run.name,
         expected=expected,
+        key=key,
     )
     _write_json(folder / "harness.json", metrics)
     print(
@@ -1029,6 +1075,7 @@ def run_pipeline(
     force: bool = False,
     min_free_gb: float = MIN_FREE_GB,
     chunk: int = CHUNK,
+    limit: int | None = None,
 ) -> dict:
     """One arm start to finish, cleaning up behind itself so one arm is on disk at a time:
     materialise -> single-turn (practice, sealed) -> delete the arm weights/ -> harness
@@ -1058,17 +1105,25 @@ def run_pipeline(
     # a result counts only when it carries this arm inputs hash and model name
     current = not force and info.get("inputs_hash") == digest
 
+    def set_limit(name: str) -> int | None:
+        return limit if name == "practice" else None
+
     def single_valid(name: str) -> bool:
         saved = _read_json(folder / f"single-turn-{name}.json")
+        wanted = single_turn_key(name, sets[name], set_limit(name), chunk)
         return bool(
             current
             and saved
             and saved.get("inputs_hash") == digest
             and saved.get("model") == info["model"]
+            and key_matches(saved.get("key"), wanted)
         )
 
     todo = [name for name in sets if not single_valid(name)]
-    harness_todo = not (current and harness_valid(folder, model=info["model"], inputs_hash=digest))
+    key = harness_key(questions_file, repeats)
+    harness_todo = not (
+        current and harness_valid(folder, model=info["model"], inputs_hash=digest, key=key)
+    )
     if todo or harness_todo:
         info = materialise(
             target,
@@ -1102,6 +1157,7 @@ def run_pipeline(
                 data=sets[name],
                 set_name=name,
                 model_dir=source,
+                limit=set_limit(name),
                 chunk=chunk,
             )
     if own_weights:
@@ -1119,7 +1175,7 @@ def run_pipeline(
             timeout=timeout,
             force=force,
         )
-    complete = harness_valid(folder, model=info["model"], inputs_hash=digest)
+    complete = harness_valid(folder, model=info["model"], inputs_hash=digest, key=key)
     if rm_model and own_weights and complete and info["model"] in ollama_models():
         ollama_rm(info["model"])
         print(f"[wsp] {info['arm']}: removed {info['model']} from Ollama", flush=True)
@@ -1211,6 +1267,7 @@ def _cmd_pipeline(args) -> int:
         force=args.force,
         min_free_gb=args.min_free_gb,
         chunk=args.chunk,
+        limit=args.limit,
     )
     return 0
 
@@ -1288,6 +1345,7 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--today", default=datetime.date.today().isoformat())
     pl.add_argument("--timeout", type=float, default=600.0)
     pl.add_argument("--chunk", type=int, default=CHUNK)
+    pl.add_argument("--limit", type=int, help="practice prompts (default 256 over all kinds)")
     pl.add_argument("--rm-model", action="store_true", help="ollama rm the arm model at the end")
     pl.add_argument("--force", action="store_true", help="redo every stage")
     pl.add_argument("--min-free-gb", type=float, default=MIN_FREE_GB)
