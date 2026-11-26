@@ -494,6 +494,44 @@ def check_disk(path: Path, *, minimum_gb: float = MIN_FREE_GB, usage=shutil.disk
     return free
 
 
+def arm_inputs(
+    target: str,
+    arm_text: str,
+    *,
+    merged_dir: Path,
+    template_from: str,
+    num_ctx: int,
+    edits_path: Path | None = None,
+    advice_path: Path | None = None,
+) -> dict:
+    """Everything the arm depends on; a result is valid only for the same inputs."""
+    arm, n = parse_arm(arm_text)
+    return {
+        "arm": arm_label(arm, n),
+        "target": target,
+        "trial": n,
+        "edits_sha256": file_sha256(edits_path),
+        "advice_sha256": file_sha256(advice_path),
+        "base": folder_fingerprint(merged_dir),
+        "template_from": template_from,
+        "num_ctx": num_ctx,
+        "quant": QUANT,
+    }
+
+
+def inputs_hash(inputs: dict) -> str:
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def purge_outputs(folder: Path) -> None:
+    """Delete an arm results: single-turn files, harness.json and the eval-* folders."""
+    for path in Path(folder).glob("single-turn-*"):
+        path.unlink()
+    (Path(folder) / "harness.json").unlink(missing_ok=True)
+    for run in Path(folder).glob("eval-*"):
+        shutil.rmtree(run, ignore_errors=True)
+
+
 def materialise(
     target: str,
     arm_text: str,
@@ -508,6 +546,7 @@ def materialise(
     advice_path: Path | None = None,
     drop_weights: bool = False,
     force: bool = False,
+    require_model: bool = True,
 ) -> dict:
     """Prepare one arm: weights -> GGUF q8_0 -> local Ollama (W and R with an edit), or just
     note which model it runs on (B0, L, N, P, a W/R without an edit). Writes ``arm.json``.
@@ -520,30 +559,32 @@ def materialise(
 
     Resumable: an ``arm.json`` whose ``inputs`` (arm, edit and advice hashes, base folder,
     export settings) equal this call's, and whose Ollama model exists (when the arm has
-    one), is returned as it is with ``skipped`` set, unless ``force``.
+    one and ``require_model``), is returned as it is with ``skipped`` set, unless ``force``.
+    Otherwise the arm old results (single-turn files, harness.json, eval folders) are deleted.
     """
     arm, n = parse_arm(arm_text)
     folder = arm_dir(work, target, arm, n)
-    inputs = {
-        "arm": arm_label(arm, n),
-        "target": target,
-        "trial": n,
-        "edits_sha256": file_sha256(edits_path),
-        "advice_sha256": file_sha256(advice_path),
-        "base": folder_fingerprint(merged_dir),
-        "template_from": template_from,
-        "num_ctx": num_ctx,
-        "quant": QUANT,
-    }
+    inputs = arm_inputs(
+        target,
+        arm_text,
+        merged_dir=merged_dir,
+        template_from=template_from,
+        num_ctx=num_ctx,
+        edits_path=edits_path,
+        advice_path=advice_path,
+    )
+    digest = inputs_hash(inputs)
     saved = _read_json(folder / "arm.json")
-    if saved and not force and saved.get("inputs") == inputs:
-        if not saved.get("quant") or saved["model"] in ollama_models():
+    if saved and not force and saved.get("inputs_hash") == digest:
+        if not (require_model and saved.get("quant")) or saved["model"] in ollama_models():
             return {**saved, "skipped": True}
+    purge_outputs(folder)  # results of other inputs (or --force) are never reused
     folder.mkdir(parents=True, exist_ok=True)
     info = {
         "arm": arm_label(arm, n),
         "target": target,
         "inputs": inputs,
+        "inputs_hash": digest,
         "no_edit": False,
         "edit_stats": None,
         "addendum": None,
@@ -849,7 +890,9 @@ def single_turn_stage(
     )
     del model
     outputs = result.pop("outputs")
-    result.update(arm=info["arm"], set=set_name)
+    result.update(
+        arm=info["arm"], set=set_name, model=info["model"], inputs_hash=info.get("inputs_hash")
+    )
     _write_json(folder / f"single-turn-{set_name}.json", result)
     with (folder / f"single-turn-{set_name}.outputs.jsonl").open(
         "w", encoding="utf-8", newline="\n"
@@ -868,13 +911,40 @@ def _run_records(run: Path) -> list[dict]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def newest_complete_run(folder: Path, expected: int) -> Path | None:
-    """The arm newest ``eval-*`` folder when it holds ``expected`` experiment-D records."""
-    runs = sorted(p for p in Path(folder).glob("eval-*") if (p / "records.jsonl").is_file())
+def _marker_ok(run: Path, model: str, digest: str | None) -> bool:
+    marker = _read_json(run / "marker.json")
+    return bool(marker) and marker.get("model") == model and marker.get("inputs_hash") == digest
+
+
+def _d_records(run: Path) -> int:
+    return sum(1 for r in _run_records(run) if r.get("experiment") == "D")
+
+
+def newest_complete_run(
+    folder: Path, expected: int, *, model: str, inputs_hash: str | None
+) -> Path | None:
+    """The newest ``eval-*`` folder of this model and inputs (its ``marker.json``) that holds
+    exactly ``expected`` experiment-D records; folders of other models or inputs, without a
+    marker, or with another count are ignored."""
+    runs = sorted(
+        p
+        for p in Path(folder).glob("eval-*")
+        if (p / "records.jsonl").is_file() and _marker_ok(p, model, inputs_hash)
+    )
     if not runs:
         return None
-    records = [r for r in _run_records(runs[-1]) if r.get("experiment") == "D"]
-    return runs[-1] if len(records) >= expected else None
+    return runs[-1] if _d_records(runs[-1]) == expected else None
+
+
+def harness_valid(folder: Path, *, model: str, inputs_hash: str | None) -> bool:
+    """``harness.json`` was made for this model and inputs and its eval folder is complete."""
+    saved = _read_json(Path(folder) / "harness.json")
+    if not saved or saved.get("model") != model or saved.get("inputs_hash") != inputs_hash:
+        return False
+    run = Path(folder) / str(saved.get("run"))
+    if not (run / "records.jsonl").is_file() or not _marker_ok(run, model, inputs_hash):
+        return False
+    return _d_records(run) == saved.get("expected", saved.get("records"))
 
 
 def harness_stage(
@@ -895,13 +965,20 @@ def harness_stage(
     info = load_arm(work, target, arm_text)
     folder = arm_dir(work, target, arm, n)
     expected = len(load_question_set(Path(questions_file))) * repeats
-    run = None if force else newest_complete_run(folder, expected)
+    digest = info.get("inputs_hash")
+    run = (
+        None
+        if force
+        else newest_complete_run(folder, expected, model=info["model"], inputs_hash=digest)
+    )
     if run is not None:
         print(f"[wsp] {info['arm']} harness: complete in {run.name}, skipped", flush=True)
         metrics = harness_metrics(_run_records(run))
     else:
         stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run = folder / f"eval-{stamp}"
+        run.mkdir(parents=True, exist_ok=True)
+        _write_json(run / "marker.json", {"model": info["model"], "inputs_hash": digest})
         metrics = run_harness(
             info["model"],
             questions_file=questions_file,
@@ -912,7 +989,13 @@ def harness_stage(
             addendum=info.get("addendum"),
             timeout=timeout,
         )
-    metrics.update(arm=info["arm"], model=info["model"], run=run.name)
+    metrics.update(
+        arm=info["arm"],
+        model=info["model"],
+        inputs_hash=digest,
+        run=run.name,
+        expected=expected,
+    )
     _write_json(folder / "harness.json", metrics)
     print(
         f"[wsp] {info['arm']} harness: {metrics['defect_records']} / {metrics['records']} "
@@ -960,9 +1043,32 @@ def run_pipeline(
     arm, n = parse_arm(arm_text)
     folder = arm_dir(work, target, arm, n)
     sets = {"practice": practice_data, "sealed": sealed_data}
-    todo = [name for name in sets if force or not (folder / f"single-turn-{name}.json").is_file()]
-    harness_todo = force or not (folder / "harness.json").is_file()
+    digest = inputs_hash(
+        arm_inputs(
+            target,
+            arm_text,
+            merged_dir=merged_dir,
+            template_from=template_from,
+            num_ctx=num_ctx,
+            edits_path=edits_path,
+            advice_path=advice_path,
+        )
+    )
     info = load_arm(work, target, arm_text)
+    # a result counts only when it carries this arm inputs hash and model name
+    current = not force and info.get("inputs_hash") == digest
+
+    def single_valid(name: str) -> bool:
+        saved = _read_json(folder / f"single-turn-{name}.json")
+        return bool(
+            current
+            and saved
+            and saved.get("inputs_hash") == digest
+            and saved.get("model") == info["model"]
+        )
+
+    todo = [name for name in sets if not single_valid(name)]
+    harness_todo = not (current and harness_valid(folder, model=info["model"], inputs_hash=digest))
     if todo or harness_todo:
         info = materialise(
             target,
@@ -976,6 +1082,7 @@ def run_pipeline(
             edits_path=edits_path,
             advice_path=advice_path,
             force=force,
+            require_model=harness_todo,
         )
     own_weights = arm in ("W", "R") and not info["no_edit"]
     if todo:
@@ -1012,7 +1119,8 @@ def run_pipeline(
             timeout=timeout,
             force=force,
         )
-    if rm_model and own_weights and info["model"] in ollama_models():
+    complete = harness_valid(folder, model=info["model"], inputs_hash=digest)
+    if rm_model and own_weights and complete and info["model"] in ollama_models():
         ollama_rm(info["model"])
         print(f"[wsp] {info['arm']}: removed {info['model']} from Ollama", flush=True)
     return result or _read_json(folder / "harness.json") or {}

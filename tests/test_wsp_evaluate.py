@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -880,13 +881,15 @@ def test_materialise_removes_the_f16_gguf_when_quantising_fails(tmp_path, monkey
     assert list((tmp_path / "work" / "defect" / "w1").glob("*.gguf")) == []
 
 
-def write_run_dir(folder: Path, name: str, count: int, experiment: str = "D"):
+def write_run_dir(folder: Path, name: str, count: int, experiment: str = "D", marker=None):
     out = folder / name
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
     rows = [harness_record(experiment, f"Q{i}") for i in range(count)]
     (out / "records.jsonl").write_text(
         "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
     )
+    if marker is not None:
+        (out / "marker.json").write_text(json.dumps(marker), encoding="utf-8")
 
 
 def test_harness_stage_skips_an_arm_whose_newest_run_is_complete(tmp_path, monkeypatch):
@@ -942,7 +945,7 @@ def pipeline_kwargs(tmp_path, merged, **extra):
     }
 
 
-def patch_stages(ev, monkeypatch, events: list):
+def patch_stages(ev, monkeypatch, events: list, *, valid_harness: bool = True):
     monkeypatch.setattr(ev, "check_disk", lambda *a, **k: events.append("disk") or 20.0)
     monkeypatch.setattr(ev, "ollama_rm", lambda name: events.append(("rm", name)))
 
@@ -951,15 +954,21 @@ def patch_stages(ev, monkeypatch, events: list):
         events.append(("single", set_name, files))
         arm, n = ev.parse_arm(arm_text)
         folder = ev.arm_dir(work, target, arm, n)
-        ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1})
+        info = ev.load_arm(work, target, arm_text)
+        stamp = {"inputs_hash": info.get("inputs_hash"), "model": info["model"]}
+        ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1, **stamp})
         return {"turns": 1}
 
     def harness(target, arm_text, *, work, **kw):
         arm, n = ev.parse_arm(arm_text)
         folder = ev.arm_dir(work, target, arm, n)
+        info = ev.load_arm(work, target, arm_text)
         ggufs = sorted(p.name for p in folder.glob("*.gguf"))
         events.append(("harness", (folder / "weights").exists(), ggufs))
-        ev._write_json(folder / "harness.json", {"records": 4})
+        stamp = {"inputs_hash": info.get("inputs_hash"), "model": info["model"]}
+        if valid_harness:
+            write_run_dir(folder, "eval-0001", 4, marker=stamp)
+        ev._write_json(folder / "harness.json", {"records": 4, "run": "eval-0001", **stamp})
         return {"records": 4}
 
     monkeypatch.setattr(ev, "single_turn_stage", single)
@@ -1059,3 +1068,137 @@ def test_cli_pipeline_and_force_options():
     mat = parser.parse_args(["materialise", *base, "--merged", "m", "--num-ctx", "1", "--force"])
     har = parser.parse_args(["harness", *base, "--questions-file", "d", "--force"])
     assert mat.force is True and har.force is True
+
+
+# --- round 3: results are never reused across other inputs --------------------------------------
+def test_harness_stage_ignores_runs_of_other_models_inputs_or_counts(tmp_path, monkeypatch):
+    ev = _script()
+    ran = []
+
+    def fake_run(model, **kw):
+        ran.append(kw["out_dir"].name)
+        write_run_dir(kw["out_dir"].parent, kw["out_dir"].name, 4)
+        return {"records": 4, "defect_records": 0}
+
+    monkeypatch.setattr(ev, "run_harness", fake_run)
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
+    kw = {
+        "work": tmp_path / "work",
+        "questions_file": tmp_path / "dev60.jsonl",
+        "repeats": 2,
+        "today": "2026-11-26",
+    }
+    folder = tmp_path / "work" / "defect" / "l"
+    folder.mkdir(parents=True)
+    ev._write_json(folder / "arm.json", {"arm": "L", "model": "bist-0p8b-r16", "inputs_hash": "H1"})
+    good = {"model": "bist-0p8b-r16", "inputs_hash": "H1"}
+    # a complete run of another model name, one of other inputs, one with too many records,
+    # one without a marker: none is accepted
+    write_run_dir(folder, "eval-0001", 4, marker={**good, "model": "bist-0p8b-defect-w1"})
+    write_run_dir(folder, "eval-0002", 4, marker={**good, "inputs_hash": "H0"})
+    write_run_dir(folder, "eval-0003", 5, marker=good)
+    write_run_dir(folder, "eval-0004", 4)
+    ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1
+    # now the new run (marker written by the stage) is accepted, exactly 4 records
+    ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1
+    marker = json.loads((folder / ran[0] / "marker.json").read_text(encoding="utf-8"))
+    assert marker["model"] == "bist-0p8b-r16" and marker["inputs_hash"] == "H1"
+    saved = json.loads((folder / "harness.json").read_text(encoding="utf-8"))
+    assert saved["inputs_hash"] == "H1" and saved["model"] == "bist-0p8b-r16"
+    # the arm's inputs change: the old run is not reused
+    ev._write_json(folder / "arm.json", {"arm": "L", "model": "bist-0p8b-r16", "inputs_hash": "H2"})
+    ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 2
+
+
+def test_pipeline_discards_old_results_when_the_edit_changes(tmp_path, monkeypatch):
+    import torch
+    from safetensors.torch import save_file
+
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    kw = pipeline_kwargs(tmp_path, merged, edits_path=edits_path)
+    ev.run_pipeline(**kw)
+    folder = tmp_path / "work" / "defect" / "w1"
+    first = json.loads((folder / "arm.json").read_text(encoding="utf-8"))["inputs_hash"]
+    sealed = json.loads((folder / "single-turn-sealed.json").read_text(encoding="utf-8"))
+    assert sealed["inputs_hash"] == first
+    assert (folder / "eval-0001" / "marker.json").is_file()
+    # another edit for the same arm: every old output is deleted and recomputed
+    t = base[NAME_A].clone()
+    t[2, :3] += torch.tensor([0.07, -0.07, 0.07], dtype=torch.bfloat16)
+    save_file({NAME_A: t}, edits_path)
+    events.clear()
+    ex.calls.clear()
+    ev.run_pipeline(**kw)
+    assert ex.calls[0] == "convert"
+    kinds = [e[:2] for e in events if isinstance(e, tuple)]
+    assert ("single", "practice") in kinds and ("single", "sealed") in kinds
+    assert any(e[0] == "harness" for e in events if isinstance(e, tuple))
+    second = json.loads((folder / "arm.json").read_text(encoding="utf-8"))["inputs_hash"]
+    assert second != first
+    for name in ("practice", "sealed"):
+        stored = json.loads((folder / f"single-turn-{name}.json").read_text(encoding="utf-8"))
+        assert stored["inputs_hash"] == second
+    assert (
+        json.loads((folder / "harness.json").read_text(encoding="utf-8"))["inputs_hash"] == second
+    )
+
+
+def test_materialise_purges_outputs_of_other_inputs(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    Exporter(ev, monkeypatch)
+    advice = tmp_path / "advice.md"
+    advice.write_text("A\n", encoding="utf-8")
+    kw = mat_kwargs(tmp_path, merged, advice_path=advice)
+    ev.materialise("defect", "p1", **kw)
+    folder = tmp_path / "work" / "defect" / "p1"
+    (folder / "single-turn-sealed.json").write_text("{}", encoding="utf-8")
+    (folder / "single-turn-sealed.outputs.jsonl").write_text("", encoding="utf-8")
+    (folder / "harness.json").write_text("{}", encoding="utf-8")
+    write_run_dir(folder, "eval-9", 4)
+    ev.materialise("defect", "p1", **kw)  # same inputs: skipped, the outputs stay
+    assert (folder / "harness.json").is_file() and (folder / "eval-9").is_dir()
+    advice.write_text("B\n", encoding="utf-8")
+    ev.materialise("defect", "p1", **kw)
+    assert not list(folder.glob("single-turn-*")) and not (folder / "harness.json").exists()
+    assert not list(folder.glob("eval-*"))
+
+
+def test_pipeline_reruns_a_stale_harness_and_does_not_rm_without_a_complete_run(
+    tmp_path, monkeypatch
+):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    kw = pipeline_kwargs(tmp_path, merged, edits_path=edits_path, rm_model=True)
+    ev.run_pipeline(**kw)
+    folder = tmp_path / "work" / "defect" / "w1"
+    # harness.json of other inputs: the harness runs again
+    saved = json.loads((folder / "harness.json").read_text(encoding="utf-8"))
+    ev._write_json(folder / "harness.json", {**saved, "inputs_hash": "stale"})
+    events.clear()
+    ev.run_pipeline(**kw)
+    assert any(isinstance(e, tuple) and e[0] == "harness" for e in events)
+    # harness.json fine but its eval dir is gone: not valid, no rm even if it ran badly
+    shutil.rmtree(folder / "eval-0001")
+    events.clear()
+    ex.models.add("bist-0p8b-defect-w1")
+    patch_stages(ev, monkeypatch, events, valid_harness=False)
+    ev.run_pipeline(**kw)
+    assert not [e for e in events if isinstance(e, tuple) and e[0] == "rm"]
