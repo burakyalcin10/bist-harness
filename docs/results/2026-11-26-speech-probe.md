@@ -48,3 +48,48 @@ yeniden koşulur ve sonuçlar bu belgeye eklenir.
 
 **Canlı testte beklenen davranış (düzeltmeden önce):** konuşma sorusu makro özetle
 cevaplanır; konuşma katmanı yalnız araç doğrudan çağrılırsa (demo, MCP) görülür.
+
+## Düzeltmeden sonra (K-109, Task 4b ve 4c)
+
+Harness iki adımda değişti; istem ve eğitim verisi değişmedi.
+
+- **4b (`84e2edb`):** soru onaylı bir kaynağı konuşmacı soyadıyla (ve tarih yazıyorsa o ayla)
+  ya da tam başlığıyla anıyorsa senaryo NEWS_CONTEXT olur ve harness
+  `get_speech_features(<kaynak>)`'ı kendisi çağırır. Konuşma sözcüğü içeren (podcast, konuşma,
+  röportaj, basın toplantısı…) ama onaylı kaynak anmayan, hisse ya da sektör de sormayan soru
+  "onaylı listede yok" cevabıyla durur ve onaylı kaynakları sıralar. Donmuş 120 soru, dev60,
+  geliştirme soruları ve A setinde hiçbir soru bu kurala takılmıyor (gerçek veriyle test).
+- **4c (`4fc1fea`):** transkript hakkındaki deterministik olgular (kaynak, incelenen bölüm,
+  konular, sezgisel tutum, belirsizlik, iddiaların doğrulama durumuna göre sayısı) committed
+  kanıta girer ve cevapta KAP satırından önce gelir. Konuşmacının ekonomiye dair doğrulanmamış
+  sayıları observed kalır, cevapta görünmez. Soru bir kaynak anıyorsa modelin başka bir
+  `source_id` ile yaptığı çağrı `INTENT_MISMATCH` ile reddedilir (hatalı çağrı sayılır).
+
+| Koşu | Kod | SP-01..04 senaryo | Konuşma aracı | Cevabın ilk satırı | SP-05 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `57e4f2a` | MACRO_CONTEXT | çağrılmadı | TCMB politika faizi | makro özet (yanlış) |
+| 2 | `84e2edb` | NEWS_CONTEXT | harness doğru kaynakla çağırdı; model uydurma kimlik denedi | KAP bildirim sayısı | onaylı listede yok (0,6 sn) |
+| 3 | `4fc1fea` | NEWS_CONTEXT | model önce uydurma kimlik (ret, `wrong_argument`), sonra doğru kimlik | konuşmanın kaynağı ve konuları | onaylı listede yok (0,6 sn) |
+
+Kayıtlar: `runs/speech-probe-2/rehearsal-20261126T004842Z/`, `runs/speech-probe-3/`.
+
+Örnek (SP-02, koşu 3): "Source: Tom Barkin, "Year in Review with Tom Barkin" (Federal Reserve
+Bank of Richmond, Speaking of the Economy (podcast)), published 2025-12-17; analysed segment
+09:28–13:08 (context only). Topics found in the transcript segment (mentions): employment (7),
+inflation (4), interest rates (2), …"
+
+**Kalan sınırlamalar.**
+
+- Model, eğitimde görmediği araç için önce bir kimlik uyduruyor; bu bir hatalı çağrı olarak
+  sayılıyor (SP-01..04'te birer tane). Ret mesajı doğru kimliği verdiği için ikinci deneme
+  doğru.
+- Gerçek veride 19 iddianın hepsi doğrulanamaz: bölümlerde Fed'in o günkü aralığı
+  söylenmiyor, faiz cümleleri geriye dönük. Doğrulanan ve çelişen yollar yalnız testlerde
+  kanıtlı.
+- Geçmiş zamanlı bir aralık cümlesi, aralık toplantı günüyle aynıysa "doğrulandı"
+  sayılabilir (zaman kipi denetimi yok; gerçek veride örnek yok).
+
+**Canlı testte beklenen davranış:** onaylı bir konuşma sorulursa cevap konuşmanın kaynağını,
+incelenen bölümü, konularını, sezgisel tutumunu ve iddiaların doğrulama durumunu "yalnızca
+bağlam" etiketiyle verir. Listede olmayan bir konuşma sorulursa sistem bunu söyler ve onaylı
+kaynakları sıralar.
