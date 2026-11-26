@@ -677,6 +677,10 @@ def build(inputs: Inputs, *, preregistered: Mapping, test_numbers: Mapping) -> R
         "warning, so no conclusion is drawn from it. Regime cells are untested; the windows "
         "count events and evaluate none (K-094)."
     )
+    report.line(
+        "- The sign tests in section 13 count a zero return as a success (no tie handling), "
+        "which tilts the bearish test slightly toward a pass."
+    )
     return report
 
 

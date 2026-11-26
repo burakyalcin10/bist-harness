@@ -686,6 +686,11 @@ def build(inputs: Inputs, *, test_numbers: Mapping) -> Report:
         f"cells under {SMALL_SAMPLE} reports carry a warning. The instructor's windows overlap "
         f"the test period and only count reports: {PREREG_NOTE} (K-094)."
     )
+    report.line(
+        '- Text caveats: the "No trend" count includes the 2022 Q4 annual reports (30 of the '
+        "120), whose year-ago quarter is outside the layer; the risk line carries no counts; "
+        "and the small-sample warning labels are not worded the same in every section."
+    )
     return report
 
 

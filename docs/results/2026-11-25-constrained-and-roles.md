@@ -108,3 +108,13 @@ kesildi ve baştan koşuldu; kesik koşu `runs/_partial/` altında, tabloya girm
 3. **Roller yalnız r16'da ölçüldü** (K-099). Kontrol modeli için ayrı bir sonuç yok.
 4. **Kontrol modelinin "açık" koşusu ikinci denemede tamamlandı;** ilk deneme bellek
    azlığıyla kesildi ve kullanılmadı.
+5. **Kısıtlı mod eğitimdeki araç çağrısı biçimini değiştirir.** r16 modelin eğitildiği yerel
+   araç çağrısı şablonu yerine, şemaya bağlı bir JSON içerik turu kullanılır (tasarım 4.3).
+   Modelin bu biçime uyumu ölçüldü (yukarıdaki tablo) ama eğitim bu biçimle yapılmadı.
+6. **Ayrıştırıcı yanıtı bütün olarak reddeder.** `parse_constrained`, bir yanıttaki çağrılardan
+   biri şemaya uymazsa yanıtın hepsini düşürür; kontrol modelinin 4 `MALFORMED_CALL` retinin
+   bir kısmı geçerli çağrılar da taşımış olabilir. Ayrı sayılmadı.
+7. **Bayrakla birlikte roller.** İkisi birlikte açıldığında rol satırı JSON yönergesinden sonra
+   gelir (son satır rol satırıdır); bu birleşim ölçülmedi ve testte yoktur.
+8. **Düzeltme sonrası kod.** Ters aralık denetimi ölçümlerden sonra değişti (bkz. A–E belgesi,
+   sınırlama 2); dev60 sorularının hiçbirinin kararı değişmedi.

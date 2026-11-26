@@ -382,3 +382,4 @@ Quoted from runs/study-test-20261117-211858.json (2025-01-01 to 2026-11-13), the
 - 3 of 17 families changed side of 50% between the first 70% and the last 30% of discovery.
 - The directional return after a 0.10% cost is the size that matters; a bounce rate above 50% with a near-zero directional return describes frequent small moves.
 - Combined events are rare: the strong combined reversal carries a small-sample warning, so no conclusion is drawn from it. Regime cells are untested; the windows count events and evaluate none (K-094).
+- The sign tests in section 13 count a zero return as a success (no tie handling), which tilts the bearish test slightly toward a pass.
