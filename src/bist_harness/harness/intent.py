@@ -411,13 +411,27 @@ def _iso(year: str, month: str | int, day: str | int) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
+# A cue that a date is a reference point, not a range end: "as of D", "since D", "D itibarıyla",
+# "D'den bu yana / beri" (matched on the folded text, where a date is a marker word).
+_CUE_BEFORE = re.compile(r"(?<![a-z])(?:as of|as at|since) qzq(\d+)qzq")
+_CUE_AFTER = re.compile(
+    r"qzq(\d+)qzq (?:itibariyla|itibaren|(?:(?:den|dan|ten|tan) )?(?:bu yana|beri))(?![a-z])"
+)
+
+
 def _scan_dates(question: str, *, years: bool) -> tuple[list[list[str]], set[str]]:
+    in_text, raw, _ = _scan_cued(question, years=years)
+    return in_text, raw
+
+
+def _scan_cued(question: str, *, years: bool) -> tuple[list[list[str]], set[str], list[bool]]:
     """Dates of a question, one list of ISO dates per match, in text order.
 
     A match that names a period (a month) lists its first and last day. Each match leaves a
     marker word in the text, so the markers keep the order of the question across forms.
     ``years`` adds the bounds of a year named alone, which have no place in a written order.
-    Also returns the raw spelling of numeric ISO dates.
+    Also returns the raw spelling of numeric ISO dates, and for each match whether an
+    "as of" / "since" cue is attached to it.
     """
     matches: list[list[str]] = []
     raw: set[str] = set()
@@ -453,11 +467,16 @@ def _scan_dates(question: str, *, years: bool) -> tuple[list[list[str]], set[str
     folded = _DAY_MONTH_YEAR.sub(day_month_year, folded)
     folded = _MONTH_DAY_YEAR.sub(month_day_year, folded)
     folded = _MONTH_YEAR.sub(month_year, folded)
-    in_text = [matches[int(n)] for n in re.findall(r"qzq(\d+)qzq", folded)]
+    order = [int(n) for n in re.findall(r"qzq(\d+)qzq", folded)]
+    in_text = [matches[n] for n in order]
+    cues = {int(m[1]) for m in _CUE_BEFORE.finditer(folded)}
+    cues |= {int(m[1]) for m in _CUE_AFTER.finditer(folded)}
+    cued = [n in cues for n in order]
     if years:
         for year in _YEAR.findall(folded):
             in_text.append([f"{year}-{bound}" for bound in _YEAR_BOUNDS])
-    return in_text, raw
+            cued.append(False)
+    return in_text, raw, cued
 
 
 def named_dates(question: str) -> set[str]:
@@ -474,6 +493,24 @@ def named_dates_in_order(question: str) -> list[str]:
     """
     found, _ = _scan_dates(question, years=False)
     return list(dict.fromkeys(dates[0] for dates in found))
+
+
+def written_range_reversed(question: str) -> bool:
+    """The question writes two dates as a range in descending order ("from 2025-09-30 to
+    2024-03-01"). The start of the first is compared with the *last* day of the second, so
+    "from 2025-03-20 to the end of March 2025" is in order. A date with an "as of" or "since"
+    cue ("as of D1 ... since D2", "D1 itibarıyla D2'den bu yana") is a reference point, not a
+    range end: such a question is never judged reversed."""
+    in_text, _, cued = _scan_cued(question, years=False)
+    seen: set[str] = set()
+    items = []
+    for dates, flag in zip(in_text, cued, strict=True):
+        if dates[0] not in seen:
+            seen.add(dates[0])
+            items.append((dates, flag))
+    if len(items) < 2 or items[0][1] or items[1][1]:
+        return False
+    return items[0][0][0] > items[1][0][-1]
 
 
 def _company_names() -> dict[str, tuple[str, ...]]:
@@ -841,13 +878,12 @@ def check_intent(intent: Intent, *, today: str, question: str = "") -> str | Non
     if any(d > today for d in given):
         return "FUTURE_DATE"
     # A date the question names counts even when the model returned none (the default period
-    # then hides it). In-order dates count a bare year or month by its first day, so
-    # "2026 Temmuz'undan bu yana" is not a future date.
+    # then hides it). In-order dates count a period by its first day and drop a bare year
+    # (it names no day), so "March 2026" is read as 2026-03-01.
     if any(d > today for d in named_dates_in_order(question)):
         return "FUTURE_DATE"
     # The model may silently reorder a reversed range; the question still shows the order.
-    written = named_dates_in_order(question) if intent.start and intent.end else []
-    if len(written) >= 2 and written[0] > written[1]:
+    if intent.start and intent.end and written_range_reversed(question):
         return "INVALID_DATE_RANGE"
     if intent.start and intent.end and intent.start > intent.end:
         return "INVALID_DATE_RANGE"

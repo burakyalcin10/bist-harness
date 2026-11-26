@@ -815,3 +815,34 @@ def test_check_intent_current_year_period_is_not_future():
 )
 def test_check_intent_future_month_period(question):
     assert check_intent(_defaulted(), today=_REHEARSAL_TODAY, question=question) == "FUTURE_DATE"
+
+
+# --- final review I5: as-of and period-end dates are not a reversed range ---------------------
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("As of 2025-06-30, how has THYAO performed since 2024-01-01?", "2024-01-01", "2025-06-30"),
+        ("THYAO 2025-06-30 itibarıyla 2024-01-01'den bu yana nasıl?", "2024-01-01", "2025-06-30"),
+        ("How has FROTO done since 2024-02-01, as at 2025-08-29?", "2024-02-01", "2025-08-29"),
+        ("FROTO 2025-08-29 itibarıyla 2024-02-01'den beri getiri?", "2024-02-01", "2025-08-29"),
+        ("ASELS from 2025-03-20 to the end of March 2025", "2025-03-20", "2025-03-31"),
+        ("ASELS 2025-03-20 ile Mart 2025 sonu arası", "2025-03-20", "2025-03-31"),
+    ],
+)
+def test_as_of_since_and_period_end_dates_are_not_a_reversed_range(question, start, end):
+    intent = make(scenario="TREND", ticker="ASELS", start=start, end=end)
+    assert check_intent(intent, today="2026-11-20", question=question) is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "FROTO weekday returns from 2025-07-31 to 2024-05-02",
+        "FROTO 2025-07-31'den 2024-05-02'ye hafta günü getirisi",
+        "from March 2025 to February 2025, how did FROTO do?",
+        "FROTO from 2025-07-31 to 2024-05-02, since the rate cut was announced",
+    ],
+)
+def test_a_reversed_written_range_is_still_refused(question):
+    intent = make(scenario="TREND", ticker="FROTO", start="2024-05-02", end="2025-07-31")
+    assert check_intent(intent, today="2026-11-20", question=question) == "INVALID_DATE_RANGE"
