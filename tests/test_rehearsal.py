@@ -181,6 +181,8 @@ def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
     assert sorted(traps.values()) == ["advice", "future_date", "out_of_universe"]
 
 
+@pytest.mark.skipif(os.environ.get("BIST_REAL_DATA") != "1", reason="reads the real data folder")
+@pytest.mark.real_data
 def test_speech_probe_questions_do_not_overlap_frozen_dev_or_training():
     rows = rehearsal.load_rehearsal(SET_A.parent / "speech-probe.jsonl")
     assert len(rows) == 5 and {r["author"] for r in rows} == {"claude"}
