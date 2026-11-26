@@ -41,6 +41,24 @@ from bist_harness.tools.events import sample_warning
 from bist_harness.universe import load_universe
 
 FILENAME = "macro-context-integration.md"
+PROBE_ROOT = RUNS_DIR / "speech-probe-3"
+S1_TITLE = "Scenario 1: secondary laggard days, 10-day outcome against peers (points)"
+S2_TITLE = "Scenario 2: THYAO daily return (%)"
+S3_TITLE = "Scenario 3: bullish reversal events, forward 5-day return (%)"
+# Tables whose value is the close-to-close return of the event day itself: a regime built
+# from a decision or a release of that day would already know part of the return.
+SAME_DAY_TITLES = (S2_TITLE,)
+ALIGNMENT = {
+    True: (
+        "Regime alignment: previous bar. The return is that of the day itself, so the "
+        "policy-rate and CPI regimes are those of the bar before (a decision or a release on "
+        "day t does not label day t); the FX regime already looks at day t-1."
+    ),
+    False: (
+        "Regime alignment: same day. The window starts after the day's close, so the regime "
+        "of the day itself is known before the window opens."
+    ),
+}
 FX_WINDOW_DAYS = 20
 SHOWN = "THYAO"  # Scenario 2's stock (the instructor's)
 EXPERIMENTS = ("D", "E")
@@ -96,6 +114,7 @@ class Inputs:
     speech: Mapping[str, dict] = field(default_factory=dict)
     speech_unavailable: str | None = None
     records: Mapping[str, list[dict]] = field(default_factory=dict)
+    probe: Sequence[dict] = ()
 
 
 # ---- regimes ------------------------------------------------------------------------
@@ -450,6 +469,7 @@ def load_inputs() -> Inputs:
         speech=outputs,
         speech_unavailable=unavailable,
         records=load_records(),
+        probe=load_probe(),
     )
 
 
@@ -476,24 +496,28 @@ def event_tables(inputs: Inputs) -> dict[str, pd.DataFrame]:
     obs = scenario1.laggard_observations(
         closes, peer_closes, lags, start=start, end=end, horizons=(10,)
     )
-    tables["Scenario 1: secondary laggard days, 10-day outcome against peers (points)"] = (
-        pd.DataFrame({"date": obs["date"], "value": obs["out_10"]}).dropna()
-    )
+    tables[S1_TITLE] = pd.DataFrame({"date": obs["date"], "value": obs["out_10"]}).dropna()
     if SHOWN in cut_closes:
         returns = cut_closes[SHOWN].pct_change(fill_method=None) * 100
-        tables[f"Scenario 2: {SHOWN} daily return (%)"] = (
-            returns.dropna().rename("value").rename_axis("date").reset_index()
-        )
+        tables[S2_TITLE] = returns.dropna().rename("value").rename_axis("date").reset_index()
     histories = {t: h.loc[: pd.Timestamp(end)] for t, h in inputs.histories.items()}
     events, _rejections = _reversals.event_table(
         scenario3.Inputs(histories, benchmark), start=start, end=end
     )
     if len(events):
         bullish = events[events["family"].str.endswith(":BULLISH")]
-        tables["Scenario 3: bullish reversal events, forward 5-day return (%)"] = pd.DataFrame(
+        tables[S3_TITLE] = pd.DataFrame(
             {"date": bullish["date"], "value": bullish["forward_5d_return_pct"]}
         ).dropna()
     return {name: table for name, table in tables.items() if len(table)}
+
+
+def regimes_for(title: str, regimes: Mapping[str, pd.Series]) -> dict[str, pd.Series]:
+    """The regimes a table uses: for a same-day return the policy-rate and CPI regimes of
+    the previous bar (the FX regime is already one day behind)."""
+    if title not in SAME_DAY_TITLES:
+        return dict(regimes)
+    return {name: series if name == FX_KEY else series.shift(1) for name, series in regimes.items()}
 
 
 def _regime_series(inputs: Inputs) -> dict[str, pd.Series]:
@@ -524,6 +548,15 @@ def _speech_section(report: Report, inputs: Inputs) -> None:
     report.line(
         f"{OPINION_SENTENCE} (§16). The speech tool returns transcript facts only; they never "
         "enter a price number, a regime or a backtest."
+    )
+    report.line()
+    report.line(
+        "K-109: a question that names an approved speaker (surname, and the month when a date "
+        "is written) or an exact title is routed to NEWS_CONTEXT and the harness itself calls "
+        "get_speech_features for that source; a call with another source_id than the one named "
+        "is rejected (INTENT_MISMATCH) and counted as a wrong call. A speech question that "
+        "names no approved source and no stock or sector is refused, and the reply lists the "
+        "approved list."
     )
     report.line()
     if not inputs.sources:
@@ -642,6 +675,69 @@ def _speech_section(report: Report, inputs: Inputs) -> None:
     for topic, words in features.TOPICS.items():
         report.line(f"- Topic {topic}: " + ", ".join(f"`{w}`" for w in words))
     report.line()
+    report.line("Speech probe records (not part of experiments D/E):")
+    report.line()
+    if not inputs.probe:
+        report.line("- speech probe records not available on this machine")
+    else:
+        report.line(
+            "Five questions put once to the delivered model after the K-109 change (rehearsal "
+            "run, questions written by the project team, not blind; four name an approved "
+            "source, one asks for a speech that is not on the list). The rows are quoted from "
+            "the recorded run; nothing was run for this report."
+        )
+        report.line()
+        report.table(
+            _frame_rows(probe_rows(inputs.probe), PROBE_COLUMNS),
+            [
+                "Question", "Scenario", "Model speech calls", "Harness speech calls",
+                "Committed speech items", "Outcome",
+            ],
+        )  # fmt: skip
+    report.line()
+
+
+PROBE_COLUMNS = ["question", "scenario", "model", "harness", "committed", "outcome"]
+
+
+def _calls(calls: Sequence[dict], source: str) -> str:
+    chosen = [
+        c for c in calls if c.get("tool") == "get_speech_features" and c.get("source") == source
+    ]
+    allowed = sum(bool(c.get("allowed")) for c in chosen)
+    return f"{allowed} allowed, {len(chosen) - allowed} rejected"
+
+
+def probe_rows(records: Iterable[dict]) -> list[dict]:
+    """Per probe question: scenario, speech calls (model, harness; allowed, rejected),
+    committed speech evidence items and outcome."""
+    rows = []
+    for record in records:
+        calls = record.get("tool_calls") or []
+        rows.append(
+            {
+                "question": record.get("question_id"),
+                "scenario": (record.get("intent") or {}).get("scenario"),
+                "model": _calls(calls, "model"),
+                "harness": _calls(calls, "harness"),
+                "committed": sum(
+                    1
+                    for item in record.get("evidence") or []
+                    if item.get("tool") == "get_speech_features" and item.get("committed")
+                ),
+                "outcome": record.get("outcome"),
+            }
+        )
+    return rows
+
+
+def load_probe(root: Path = PROBE_ROOT) -> list[dict]:
+    """The records of the newest ``*/rehearsal.jsonl`` of the speech probe; empty without."""
+    found = sorted(Path(root).glob("*/rehearsal.jsonl"))
+    if not found:
+        return []
+    lines = found[-1].read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
 
 
 def build(inputs: Inputs) -> Report:
@@ -714,7 +810,9 @@ def build(inputs: Inputs) -> Report:
     report.line()
     tables = event_tables(inputs)
     for title, table in tables.items():
-        for regime_name, series in regimes.items():
+        report.line(ALIGNMENT[title in SAME_DAY_TITLES])
+        report.line()
+        for regime_name, series in regimes_for(title, regimes).items():
             report.line(f"{title}, by {regime_name}:")
             report.line()
             rows = regime_breakdown(table, date_column="date", value_column="value", regimes=series)
@@ -726,7 +824,9 @@ def build(inputs: Inputs) -> Report:
     report.section("Sector sensitivity to the FX regime (§15, exploratory, descriptive)")
     report.line(
         "Mean daily return of the equal-weight group minus XU100, in basis points, by USD/TRY "
-        "regime. The days of each regime are shared by the groups; there is no significance test."
+        "regime. The days of each regime are shared by the groups; there is no significance test. "
+        "Regime alignment: previous bar. The return is that of the day itself, and the FX "
+        "regime of day t uses the change up to day t-1."
     )
     report.line()
     rows = group_relative_returns(inputs.closes, _cut(inputs.benchmark), regimes[FX_KEY])
@@ -798,8 +898,11 @@ def build(inputs: Inputs) -> Report:
         "cells are small, and the note column flags them (n below 20 is a limited sample).",
         "Regimes overlap in time (a high-inflation band and a rising policy rate often "
         "coincide), so a difference between regimes cannot be assigned to one of them.",
-        "The policy-rate regime of a day uses the rate in effect on that day, which includes "
-        "a decision taken on the day itself.",
+        "Alignment: where the return is that of the day itself (Scenario 2, section 6) the "
+        "policy-rate and CPI regimes are those of the previous bar, so a decision or a release "
+        "on day t does not label day t; for Scenarios 1 and 3 the window starts after the "
+        "close and the regime of the day itself is used (the policy-rate regime then includes "
+        "a decision taken on that day, known before the window opens).",
         "KAP tables are 2025 onward counts, not a pre-registered test, and carry no return.",
         "Events overlap in time (many stocks share a day, and forward windows overlap), so "
         "the event counts overstate the independent information in each cell.",

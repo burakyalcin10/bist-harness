@@ -394,3 +394,92 @@ def test_real_report_is_deterministic(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert validator.advice_language(text) == []
     assert "Expert opinion is contextual evidence, not ground truth" in text
+
+
+# ---- fix round 1 ---------------------------------------------------------------------
+
+
+def test_daily_return_tables_use_policy_and_cpi_regimes_of_the_previous_bar():
+    calendar = CALENDAR[:1300]
+    policy = mc.scenario1.policy_rate_regime(_policy(), calendar)
+    day = pd.Timestamp("2021-09-24")  # a policy hike takes effect on this day
+    previous = calendar[calendar.get_loc(day) - 1]
+    assert (policy[day], policy[previous]) == ("rising", "not rising")
+    regimes = {
+        mc.POLICY_KEY: policy,
+        mc.FX_KEY: mc.fx_regime(_fx(), calendar),
+        mc.CPI_KEY: mc.cpi_regime(_cpi(), calendar),
+    }
+    same_day = mc.regimes_for(mc.S2_TITLE, regimes)
+    assert same_day[mc.POLICY_KEY][day] == "not rising"  # the decision does not relabel day t
+    assert same_day[mc.POLICY_KEY][calendar[500]] == regimes[mc.POLICY_KEY][calendar[499]]
+    assert same_day[mc.CPI_KEY].iloc[1:].tolist() == regimes[mc.CPI_KEY].iloc[:-1].tolist()
+    assert same_day[mc.FX_KEY] is regimes[mc.FX_KEY]  # FX already looks at day t-1
+    later = mc.regimes_for(mc.S1_TITLE, regimes)
+    assert later[mc.POLICY_KEY][day] == "rising"  # windows that start after the close stay
+
+
+def test_report_states_the_alignment_rule_per_table(built):
+    _, report = built
+    text = report.render()
+    assert text.count("Regime alignment: previous bar") >= 1
+    assert "Regime alignment: same day" in text
+    assert "previous bar" in text[text.index("Interpretation and limits") :]
+
+
+PROBE_RECORDS = [
+    {
+        "question_id": "SP-01",
+        "intent": {"scenario": "NEWS_CONTEXT"},
+        "outcome": "WATCH",
+        "tool_calls": [
+            {"tool": "get_speech_features", "allowed": False, "source": "model"},
+            {"tool": "get_speech_features", "allowed": True, "source": "model"},
+            {"tool": "get_news_events", "allowed": True, "source": "harness"},
+        ],
+        "evidence": [
+            {"tool": "get_speech_features", "committed": True},
+            {"tool": "get_speech_features", "committed": False},
+            {"tool": "get_news_events", "committed": True},
+        ],
+    },
+    {
+        "question_id": "SP-05",
+        "intent": {"scenario": "MACRO_CONTEXT"},
+        "outcome": "ANALYSIS_UNSAFE",
+        "tool_calls": [],
+        "evidence": [],
+    },
+]
+
+
+def test_probe_rows_count_calls_and_committed_speech_items():
+    rows = mc.probe_rows(PROBE_RECORDS)
+    assert rows[0] == {
+        "question": "SP-01",
+        "scenario": "NEWS_CONTEXT",
+        "model": "1 allowed, 1 rejected",
+        "harness": "0 allowed, 0 rejected",
+        "committed": 1,
+        "outcome": "WATCH",
+    }
+    assert rows[1]["model"] == "0 allowed, 0 rejected" and rows[1]["committed"] == 0
+
+
+def test_load_probe_takes_the_newest_rehearsal_file(tmp_path):
+    assert mc.load_probe(tmp_path / "none") == []
+    for stamp, question in (("rehearsal-1", "SP-01"), ("rehearsal-2", "SP-02")):
+        folder = tmp_path / stamp
+        folder.mkdir()
+        (folder / "rehearsal.jsonl").write_text(f'{{"question_id": "{question}"}}\n', "utf-8")
+    assert mc.load_probe(tmp_path) == [{"question_id": "SP-02"}]
+
+
+def test_speech_section_describes_k109_and_labels_the_probe_table(speech_data):
+    inputs = _inputs()
+    text = mc.build(mc.Inputs(**{**inputs.__dict__, "probe": PROBE_RECORDS})).render()
+    assert "K-109" in text and "NEWS_CONTEXT" in text and "approved list" in text
+    assert "Speech probe records (not part of experiments D/E)" in text
+    assert "| SP-01 | NEWS_CONTEXT |" in text
+    absent = mc.build(inputs).render()
+    assert "speech probe records not available on this machine" in absent

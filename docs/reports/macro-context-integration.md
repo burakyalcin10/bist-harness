@@ -64,6 +64,8 @@ annual CPI band:
 
 Label: exploratory discovery analysis, not pre-registered. Each event takes the regime of its own day, which uses only information public before that day's close. No test is run and no rule is set; the tables only show how the event returns spread.
 
+Regime alignment: same day. The window starts after the day's close, so the regime of the day itself is known before the window opens.
+
 Scenario 1: secondary laggard days, 10-day outcome against peers (points), by policy-rate cycle (rate in effect against 60 bars earlier):
 
 | Regime | Events | Mean | Median | Positive share (%) | Note |
@@ -87,12 +89,14 @@ Scenario 1: secondary laggard days, 10-day outcome against peers (points), by an
 | 20–50% | 1,142 | 0.51 | 0.25 | 51.70 |  |
 | above 50% | 3,260 | 0.33 | 0.09 | 50.80 |  |
 
+Regime alignment: previous bar. The return is that of the day itself, so the policy-rate and CPI regimes are those of the bar before (a decision or a release on day t does not label day t); the FX regime already looks at day t-1.
+
 Scenario 2: THYAO daily return (%), by policy-rate cycle (rate in effect against 60 bars earlier):
 
 | Regime | Events | Mean | Median | Positive share (%) | Note |
 | --- | --- | --- | --- | --- | --- |
-| rising | 430 | 0.24 | 0.00 | 49.80 |  |
-| not rising | 757 | 0.38 | 0.14 | 51.90 |  |
+| rising | 430 | 0.23 | 0.00 | 49.50 |  |
+| not rising | 756 | 0.38 | 0.14 | 52.00 |  |
 
 Scenario 2: THYAO daily return (%), by USD/TRY 20-day change (discovery terciles):
 
@@ -106,9 +110,11 @@ Scenario 2: THYAO daily return (%), by annual CPI band:
 
 | Regime | Events | Mean | Median | Positive share (%) | Note |
 | --- | --- | --- | --- | --- | --- |
-| below 20% | 477 | 0.08 | 0.00 | 48.80 |  |
-| 20–50% | 209 | 0.57 | 0.09 | 51.70 |  |
-| above 50% | 560 | 0.34 | 0.14 | 51.60 |  |
+| below 20% | 478 | 0.08 | 0.00 | 49.00 |  |
+| 20–50% | 208 | 0.56 | 0.07 | 51.00 |  |
+| above 50% | 560 | 0.34 | 0.15 | 51.80 |  |
+
+Regime alignment: same day. The window starts after the day's close, so the regime of the day itself is known before the window opens.
 
 Scenario 3: bullish reversal events, forward 5-day return (%), by policy-rate cycle (rate in effect against 60 bars earlier):
 
@@ -135,7 +141,7 @@ Scenario 3: bullish reversal events, forward 5-day return (%), by annual CPI ban
 
 ## 6. Sector sensitivity to the FX regime (§15, exploratory, descriptive)
 
-Mean daily return of the equal-weight group minus XU100, in basis points, by USD/TRY regime. The days of each regime are shared by the groups; there is no significance test.
+Mean daily return of the equal-weight group minus XU100, in basis points, by USD/TRY regime. The days of each regime are shared by the groups; there is no significance test. Regime alignment: previous bar. The return is that of the day itself, and the FX regime of day t uses the change up to day t-1.
 
 | Group | Members with data | Regime | Days | Mean (bp) |
 | --- | --- | --- | --- | --- |
@@ -246,6 +252,8 @@ The sources are five audio episodes of the Richmond Fed podcast "Speaking of the
 
 Expert opinion is contextual evidence, not ground truth (§16). The speech tool returns transcript facts only; they never enter a price number, a regime or a backtest.
 
+K-109: a question that names an approved speaker (surname, and the month when a date is written) or an exact title is routed to NEWS_CONTEXT and the harness itself calls get_speech_features for that source; a call with another source_id than the one named is rejected (INTENT_MISMATCH) and counted as a wrong call. A speech question that names no approved source and no stock or sector is refused, and the reply lists the approved list.
+
 Approved sources (data/reference/approved_videos.csv):
 
 | Source | Speaker | Title | Date | Segment (s) | Rate series |
@@ -303,11 +311,24 @@ The stance is a count of the lexicon words below, not a reading of the speaker's
 - Topic growth: `economic growth`, `gdp`, `growth`, `recession`, `expansion`, `consumer spending`, `economic activity`
 - Topic financial_stability: `financial stability`, `financial conditions`, `financial system`, `banking system`, `bank failures`, `liquidity`, `systemic`, `stress`
 
+Speech probe records (not part of experiments D/E):
+
+Five questions put once to the delivered model after the K-109 change (rehearsal run, questions written by the project team, not blind; four name an approved source, one asks for a speech that is not on the list). The rows are quoted from the recorded run; nothing was run for this report.
+
+| Question | Scenario | Model speech calls | Harness speech calls | Committed speech items | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| SP-01 | NEWS_CONTEXT | 1 allowed, 1 rejected | 0 allowed, 0 rejected | 5 | WATCH |
+| SP-02 | NEWS_CONTEXT | 1 allowed, 1 rejected | 0 allowed, 0 rejected | 5 | WATCH |
+| SP-03 | NEWS_CONTEXT | 1 allowed, 1 rejected | 0 allowed, 0 rejected | 5 | WATCH |
+| SP-04 | NEWS_CONTEXT | 1 allowed, 1 rejected | 0 allowed, 0 rejected | 5 | WATCH |
+| SP-05 | MACRO_CONTEXT | 0 allowed, 0 rejected | 0 allowed, 0 rejected | 0 | ANALYSIS_UNSAFE |
+
+
 ## 10. Interpretation and limits
 
 - The regime tables describe 2020-2024 only; they are exploratory, set no rule and were not tested. With three regimes, three scenarios and three regime kinds many cells are small, and the note column flags them (n below 20 is a limited sample).
 - Regimes overlap in time (a high-inflation band and a rising policy rate often coincide), so a difference between regimes cannot be assigned to one of them.
-- The policy-rate regime of a day uses the rate in effect on that day, which includes a decision taken on the day itself.
+- Alignment: where the return is that of the day itself (Scenario 2, section 6) the policy-rate and CPI regimes are those of the previous bar, so a decision or a release on day t does not label day t; for Scenarios 1 and 3 the window starts after the close and the regime of the day itself is used (the policy-rate regime then includes a decision taken on that day, known before the window opens).
 - KAP tables are 2025 onward counts, not a pre-registered test, and carry no return.
 - Events overlap in time (many stocks share a day, and forward windows overlap), so the event counts overstate the independent information in each cell.
 - Speech: five podcast episodes are a very small sample and are not press conferences.
