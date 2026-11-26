@@ -276,6 +276,28 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         '{speaker} ({meeting_date}) şunu söyledi: "{sentence}" ({verification}; yalnızca bağlam, doğrulanmış sayı değil).',
         '{speaker} ({meeting_date}) said: "{sentence}" ({verification}; context only, not a verified number).',
     ),
+    # Facts about the transcript itself (deterministic tool output, committed in a news
+    # context); the speaker's own numbers stay in the claim items above.
+    ("get_speech_features", "transcript.source"): _t(
+        'Kaynak: {speaker}, "{title}" ({channel}), yayın tarihi {published}; incelenen bölüm {segment_from}–{segment_to} (yalnızca bağlam).',
+        'Source: {speaker}, "{title}" ({channel}), published {published}; analysed segment {segment_from}–{segment_to} (context only).',
+    ),
+    ("get_speech_features", "transcript.topics"): _t(
+        "Konuşma bölümünde geçen konular (anma sayısı): {topics_text} (yalnızca bağlam).",
+        "Topics found in the transcript segment (mentions): {topics_text} (context only).",
+    ),
+    ("get_speech_features", "transcript.stance_note"): _t(
+        "Sözcük sayımına dayalı sezgisel (heuristic) bir yöntemle konuşmanın dili {stance} sınıfında; bu, ekonomi hakkında bir bulgu değildir (yalnızca bağlam).",
+        "By a heuristic word count the wording of the transcript is {stance}; this is not a finding about the economy (context only).",
+    ),
+    ("get_speech_features", "transcript.uncertainty_note"): _t(
+        "Belirsizlik ifadesi sayısı {uncertainty_terms}, her yüz sözcükte {uncertainty_per_100_words} (yalnızca bağlam).",
+        "Uncertainty words: {uncertainty_terms}, {uncertainty_per_100_words} per hundred words (context only).",
+    ),
+    ("get_speech_features", "transcript.claims_summary"): _t(
+        "Konuşmada {claims_total} sayısal ifade var: {verified} doğrulandı, {contradicted} veriyle çelişiyor, {unverifiable} sistemde karşılığı yok; doğrulanmamış ifadeler kanıt olarak kullanılmaz (yalnızca bağlam).",
+        "The transcript contains {claims_total} numeric statements: {verified} verified, {contradicted} contradicted, {unverifiable} unverifiable; unverified statements are not used as evidence (context only).",
+    ),
     # --- backtest ---
     ("run_backtest", "trades"): _t(
         "{strategy} stratejisi {start} ile {end} arasında {trades} işlem yaptı.",
@@ -337,6 +359,9 @@ _TR_WORDS = {
     "policy_rate": "TCMB politika faizi",
     "contradicted": "veriyle çelişiyor",
     "unverifiable": "sistemde karşılığı yok",
+    "hawkish": "şahin (sıkılaştırıcı)",
+    "dovish": "güvercin (gevşetici)",
+    "neutral": "nötr",
 }
 _EN_WORDS = {
     "Above": "above",
@@ -358,6 +383,9 @@ _EN_WORDS = {
     "policy_rate": "TCMB policy-rate",
     "contradicted": "contradicted by the data",
     "unverifiable": "no matching data in the system",
+    "hawkish": "hawkish (tightening-leaning)",
+    "dovish": "dovish (easing-leaning)",
+    "neutral": "neutral",
 }
 WORDS = {"tr": _TR_WORDS, "en": _EN_WORDS}
 _YES_NO = {"tr": ("evet", "hayır"), "en": ("yes", "no")}
@@ -400,7 +428,62 @@ def _other_claims(output: dict) -> list[tuple[str, dict]]:
     return _speech_claims(output, verified=False)
 
 
+_TOPIC_NAMES = {
+    "tr": {
+        "inflation": "enflasyon",
+        "employment": "istihdam",
+        "interest_rates": "faiz",
+        "balance_sheet": "bilanço",
+        "growth": "büyüme",
+        "financial_stability": "finansal istikrar",
+    },
+    "en": {},
+}
+
+
+def _mm_ss(seconds: float) -> str:
+    whole = int(seconds)
+    return f"{whole // 60:02d}:{whole % 60:02d}"
+
+
+def _topics_text(topics: list[dict], language: str) -> str:
+    names = _TOPIC_NAMES[language]
+    return ", ".join(
+        f"{names.get(t['topic'], t['topic'].replace('_', ' '))} ({t['mentions']})" for t in topics
+    )
+
+
+def _transcript_facts(output: dict) -> list[tuple[str, dict]]:
+    """One row of derived facts about the transcript, language-free; the topic list is
+    written as text in the item's language by ``_topics_text`` (see ``_items_of_call``)."""
+    claims = output.get("claims")
+    if not isinstance(claims, list):
+        return []
+    count = {"verified": 0, "contradicted": 0, "unverifiable": 0}
+    for claim in claims:
+        if claim.get("verification") in count:
+            count[claim["verification"]] += 1
+    found = [t for t in output.get("topics") or [] if t.get("mentions")]
+    found.sort(key=lambda t: (-t["mentions"], t["topic"]))
+    start, end = output.get("segment_start_s"), output.get("segment_end_s")
+    row = {
+        "source": True,
+        "stance_note": True,
+        "uncertainty_note": True,
+        "claims_summary": True,
+        "topics": len(found) or None,  # the item's value; the rows below make its text
+        "topic_rows": found,
+        "claims_total": len(claims),
+        **count,
+        "published": str(output.get("published_at") or "")[:10] or None,
+        "segment_from": _mm_ss(start) if isinstance(start, int | float) else None,
+        "segment_to": _mm_ss(end) if isinstance(end, int | float) else None,
+    }
+    return [("facts", row)]
+
+
 ROWS = {
+    ("get_speech_features", "transcript"): _transcript_facts,
     ("get_speech_features", "verified_claims"): _verified_claims,
     ("get_speech_features", "other_claims"): _other_claims,
     ("rank_sector_relative_strength", "members"): _rank_rows,
@@ -481,7 +564,10 @@ def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
         for row_key, row in ROWS[(call.tool, container)](output):
             if not _usable(row.get(leaf)):
                 continue
-            sentence = _sentence(key, {**top, **row}, language)
+            scope = {**top, **row}
+            if row.get("topic_rows"):
+                scope["topics_text"] = _topics_text(row["topic_rows"], language)
+            sentence = _sentence(key, scope, language)
             if sentence:
                 found.append((f"{container}[{row_key}].{leaf}", row[leaf], sentence))
     return found
@@ -638,7 +724,15 @@ MINIMUM: dict[str, tuple[tuple[str, tuple[_Key, ...]], ...]] = {
 # analysis does not need them (missing_requirements ignores them), but a verified speech
 # claim may be cited. Only a verified claim has a template of the first kind.
 OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
-    "NEWS_CONTEXT": (("get_speech_features", "verified_claims.upper"),)
+    "NEWS_CONTEXT": (
+        ("get_speech_features", "verified_claims.upper"),
+        # facts about the transcript itself, not the speaker's claims about the economy
+        ("get_speech_features", "transcript.source"),
+        ("get_speech_features", "transcript.topics"),
+        ("get_speech_features", "transcript.stance_note"),
+        ("get_speech_features", "transcript.uncertainty_note"),
+        ("get_speech_features", "transcript.claims_summary"),
+    )
 }
 
 _ROW_PATH = re.compile(r"^(\w+)\[.+?\]\.(\w+)$")
@@ -678,7 +772,10 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     """
     language = language if language in LANGUAGES else "en"
     items = []
-    for call in _usable_calls(analysis):
+    # The speech facts come before the rest (a stable order), so the shown answer and the
+    # explanation turn read them ahead of the KAP line.
+    calls = sorted(_usable_calls(analysis), key=lambda c: c.tool != "get_speech_features")
+    for call in calls:
         for field, value, sentence in _items_of_call(call, language):
             items.append(
                 Evidence(

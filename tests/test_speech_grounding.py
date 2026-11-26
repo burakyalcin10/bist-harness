@@ -304,3 +304,184 @@ def test_said_alone_is_not_refused_and_takes_the_normal_path(approved):
     )
     assert analysis.intent["scenario"] == "MACRO_CONTEXT"
     assert record_of(analysis, "START").detail.get("reason") is None
+
+
+# --- Task 4c: transcript facts in the answer; speech calls bound to the named source ----
+FACTS = {
+    "title": "Year in Review",
+    "channel": "Speaking of the Economy (podcast)",
+    "published_at": "2025-12-17T13:50:00-05:00",
+    "segment_start_s": 75.0,
+    "segment_end_s": 3725.0,
+    "words": 9000,
+    "stance": "dovish",
+    "stance_method": "heuristic lexicon",
+    "uncertainty_terms": 31,
+    "uncertainty_per_100_words": 0.34,
+    "topics": [
+        {"topic": "inflation", "mentions": 5, "first_at_s": 80.0},
+        {"topic": "interest_rates", "mentions": 12, "first_at_s": 90.0},
+        {"topic": "employment", "mentions": 5, "first_at_s": 100.0},
+    ],
+}
+SECRET_SENTENCE = "He said the sticker price of rents rose 7.3 percent."
+
+
+def facts_analysis(language="en"):
+    from tests.test_evidence import make_analysis, speech_output
+
+    output = {**speech_output(), **FACTS}
+    output["claims"] = [
+        *output["claims"],
+        {
+            "at_s": 40.0,
+            "topic": "other",
+            "unit": "percent",
+            "kind": "level",
+            "lower": 7.3,
+            "upper": 7.3,
+            "verification": "unverifiable",
+            "checked_against": None,
+            "sentence": SECRET_SENTENCE,
+        },
+    ]
+    return make_analysis(
+        ("get_news_events", "get_speech_features"),
+        scenario="NEWS_CONTEXT",
+        language=language,
+        outputs={"get_speech_features": output},
+    )
+
+
+def test_speech_result_commits_transcript_facts():
+    from bist_harness.harness.evidence import build_evidence
+
+    items = build_evidence(facts_analysis(), language="en")
+    speech = {i.field: i for i in items if i.tool == "get_speech_features"}
+    kinds = [
+        "transcript[facts].source",
+        "transcript[facts].topics",
+        "transcript[facts].stance_note",
+        "transcript[facts].uncertainty_note",
+        "transcript[facts].claims_summary",
+    ]
+    for field in kinds:
+        assert speech[field].committed and speech[field].sentence.endswith("(context only).")
+    assert "Jane Speaker" in speech[kinds[0]].sentence
+    assert "01:15" in speech[kinds[0]].sentence and "62:05" in speech[kinds[0]].sentence
+    assert "2025-12-17" in speech[kinds[0]].sentence
+    assert "interest rates (12), employment (5), inflation (5)" in speech[kinds[1]].sentence
+    assert "heuristic" in speech[kinds[2]].sentence and "dovish" in speech[kinds[2]].sentence
+    assert "31" in speech[kinds[3]].sentence and "0.34" in speech[kinds[3]].sentence
+    claims = speech[kinds[4]].sentence
+    assert "1 verified, 1 contradicted, 2 unverifiable" in claims
+    assert "unverified statements are not used as evidence" in claims
+    others = [i for i in speech.values() if i.field.startswith("other_claims")]
+    assert others and not any(i.committed for i in others)
+
+
+def test_speech_facts_are_committed_only_in_news_context_and_keep_the_minimum():
+    from bist_harness.harness import evidence as ev
+
+    items = ev.build_evidence(facts_analysis(), language="en")
+    assert ev.missing_requirements(items, "NEWS_CONTEXT") == []
+    assert ev.MINIMUM["NEWS_CONTEXT"] == (("news_count", (("get_news_events", "total"),)),)
+    other = facts_analysis()
+    other.intent = {"scenario": "MACRO_CONTEXT", "language": "en"}
+    assert not any(
+        i.committed for i in ev.build_evidence(other, language="en") if "transcript" in i.field
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_speech_lines_precede_kap_line_in_template_answer(language):
+    from bist_harness.harness.evidence import build_evidence
+    from bist_harness.harness.validator import fallback_answer
+
+    items = build_evidence(facts_analysis(language), language=language)
+    committed = [i for i in items if i.committed]
+    text = fallback_answer(committed, language, False)
+    kap = "KAP"
+    lines = text.splitlines()
+    first_kap = next(n for n, line in enumerate(lines) if kap in line and "E" in line[:4])
+    speech_lines = [n for n, line in enumerate(lines) if "Jane Speaker" in line]
+    assert speech_lines and max(speech_lines) < first_kap
+    context = "yalnızca bağlam" if language == "tr" else "context only"
+    assert context in lines[speech_lines[0]]
+
+
+def test_unverified_claim_number_never_in_shown_answer():
+    from bist_harness.harness.evidence import build_evidence
+    from bist_harness.harness.validator import DISCLAIMER, fallback_answer, validate_explanation
+
+    items = build_evidence(facts_analysis(), language="en")
+    committed = [i for i in items if i.committed]
+    shown = fallback_answer(committed, "en", False)
+    assert "7.3" not in shown and "5.25" not in shown and SECRET_SENTENCE not in shown
+    labels = " ".join(f"[{i.label}]" for i in committed if "transcript" in i.field)
+    text = f"The transcript segment was analysed {labels}.\n{DISCLAIMER['en']}"
+    problems = validate_explanation(
+        text,
+        action="WATCH",
+        eligible=("WATCH", "INVESTIGATE"),
+        evidence=items,
+        question="What did the speaker say?",
+        language="en",
+    )
+    assert problems == []
+
+
+def named_intent():
+    from bist_harness.harness.intent import Intent
+
+    return Intent("NEWS_CONTEXT", None, None, "2026-08-19", "2026-11-17", None, "en")
+
+
+def test_model_speech_call_with_other_source_id_is_rejected_when_sources_named(approved):
+    bad = machine.check_call(
+        "LOAD_NEWS_AND_SPEECH_CONTEXT",
+        "get_speech_features",
+        {"source_id": "richmond_fed_jan_2026"},
+        named_intent(),
+        analysis_id="AN-1",
+        question=BARKIN_Q,
+    )
+    assert bad is not None and bad[0] == "INTENT_MISMATCH" and "RICH-20251217" in bad[1]
+    good = machine.check_call(
+        "LOAD_NEWS_AND_SPEECH_CONTEXT",
+        "get_speech_features",
+        {"source_id": "RICH-20251217"},
+        named_intent(),
+        analysis_id="AN-1",
+        question=BARKIN_Q,
+    )
+    assert good is None
+
+
+def test_a_rejected_model_speech_call_is_a_wrong_call_and_the_harness_call_runs(approved):
+    client = ScriptedClient(
+        macro_intent(),
+        [],
+        [call("get_speech_features", source_id="invented_id")],
+        *["{}"] * 6,
+    )
+    tools = FakeTools()
+    analysis = machine.run_analysis(BARKIN_Q, client, call_tool=tools, today=TODAY, max_attempts=1)
+    wrong = [c for c in analysis.tool_calls if not c.allowed]
+    assert [(c.tool, c.arguments["source_id"], c.source) for c in wrong] == [
+        ("get_speech_features", "invented_id", "model")
+    ]
+    ran = [c for c in analysis.tool_calls if c.allowed and c.tool == "get_speech_features"]
+    assert [(c.arguments["source_id"], c.source) for c in ran] == [("RICH-20251217", "harness")]
+
+
+def test_model_speech_call_unconstrained_without_named_source(approved):
+    problem = machine.check_call(
+        "LOAD_NEWS_AND_SPEECH_CONTEXT",
+        "get_speech_features",
+        {"source_id": "anything"},
+        named_intent(),
+        analysis_id="AN-1",
+        question="Bankacılıkla ilgili son haberler neler?",
+    )
+    assert problem is None

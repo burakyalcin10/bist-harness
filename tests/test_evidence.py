@@ -81,6 +81,8 @@ def scope_of(output: dict, field: str) -> dict:
             select = next(f for (_, name), f in ev.ROWS.items() if name == container)
             row = dict(select(output))[key]
         scope.update(row)
+        if row.get("topic_rows"):  # the topic list is written as text in the item's language
+            scope["topics_text"] = ev._topics_text(row["topic_rows"], "en")
     return scope
 
 
@@ -527,12 +529,13 @@ def speech_analysis(scenario="NEWS_CONTEXT", language="en"):
 def test_only_verified_speech_claims_are_committed():
     items = build_evidence(speech_analysis(), language="en")
     speech = [i for i in items if i.tool == "get_speech_features"]
-    assert len(speech) == 3
+    assert len(speech) == 4  # three claims and the claims summary of the transcript facts
     committed = {i.field: i.committed for i in speech}
     assert committed == {
         "verified_claims[12.0].upper": True,
         "other_claims[20.0].sentence": False,
         "other_claims[31.0].sentence": False,
+        "transcript[facts].claims_summary": True,
     }
     verified = next(i for i in speech if i.committed)
     assert verified.sentence == (

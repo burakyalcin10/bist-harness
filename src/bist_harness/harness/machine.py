@@ -445,7 +445,20 @@ def _intent_problem(
         group = _intent_group(intent)
         if group and _sector_group(arguments["sector"]) != group:
             return f"sector must be {group}"
+    problem = _speech_problem(arguments, question)
+    if problem:
+        return problem
     return _event_problem(arguments, question)
+
+
+def _speech_problem(arguments: dict, question: str) -> str | None:
+    """A speech call must name one of the approved sources the question names (K-109)."""
+    if "source_id" not in arguments or not question:
+        return None
+    named = speech_grounding.speech_sources_named(question)
+    if named and arguments["source_id"] not in named:
+        return f"source_id must be {' or '.join(named)}"
+    return None
 
 
 def check_call(
