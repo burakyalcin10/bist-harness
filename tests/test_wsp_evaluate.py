@@ -636,7 +636,7 @@ def test_write_table_has_arms_trials_rates_and_the_rule(tmp_path):
         arm={"arm": "W4", "model": "bist-0p8b-r16", "no_edit": True, "edit_stats": None},
     )
     tokens = tmp_path / "tokens.json"
-    tokens.write_text(json.dumps({"defect-w1": {"input": 1000, "output": 200}}), encoding="utf-8")
+    tokens.write_text(json.dumps({"defect-W1": {"tokens": 1000, "tool_uses": 3}}), encoding="utf-8")
     out = tmp_path / "docs" / "results" / "2026-11-30-wsp-experiment.md"
     ev.write_table(root, out, tokens_path=tokens, date="2026-11-30")
     text = out.read_text(encoding="utf-8")
@@ -1448,7 +1448,8 @@ def test_table_states_the_single_turn_mode_of_each_column(tmp_path):
     out = tmp_path / "o.md"
     text = ev.write_table(root, out, tokens_path=None, date="2026-11-30")
     header = next(line for line in text.splitlines() if line.startswith("| Arm |"))
-    assert "Practice wrong_argument" in header and "[focus: eligible prompts only]" in header
+    assert "Practice wrong_argument (sector tool turns, focus)" in header
+    assert "eligible prompts only" not in header and "all tool turns" not in header.split("|")[2]
     assert "Sealed single-turn wrong_argument" in header and "[mixed focus and full]" in header
     # a result without the field (written before --focus) is the full set
     write_result(
@@ -1507,3 +1508,176 @@ def test_cli_focus_option_defaults_off():
     ]
     assert parser.parse_args(pipe).focus is False
     assert parser.parse_args([*pipe, "--focus"]).focus is True
+
+
+# --- final review: tokens (I1), failure modes (I2), generated text (I4) -----------------------
+REAL_TOKENS = {
+    "defect-W1": {"tokens": 157913, "tool_uses": 34, "duration_s": 1879, "model": "opus"},
+    "defect-N1": {"tokens": 180712, "tool_uses": 31, "duration_s": 1444, "model": "opus"},
+    "capability-W1": {"tokens": 185652, "tool_uses": 40, "duration_s": 1200, "model": "opus"},
+}
+
+
+def harness_json(records=120, repeats=2, **extra):
+    return {
+        "records": records,
+        "expected": records,
+        "key": {"repeats": repeats, "experiment": "D", "questions_sha256": "x"},
+        "defect_records": 5,
+        "outcome_match": {"hits": records - 5, "n": records},
+        "acceptance": {"accepted": 50, "n": records},
+        "other_scenarios": None,
+        "ticker_accuracy_raw": None,
+        **extra,
+    }
+
+
+def test_tokens_column_reads_the_committed_tokens_file_shape(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+    arm = {"arm": "W1", "model": "m", "no_edit": False, "edit_stats": None}
+    write_result(root, "defect", "w1", arm=arm, harness=harness_json())
+    write_result(root, "capability", "w1", arm=arm, harness=harness_json())
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text(json.dumps(REAL_TOKENS), encoding="utf-8")
+    text = ev.write_table(root, tmp_path / "o.md", tokens_path=tokens, date="2026-11-30")
+    rows = [line for line in text.splitlines() if line.startswith("| W1")]
+    assert len(rows) == 2
+    assert "157 913 tokens" in rows[0] and "34 tool uses" in rows[0] and "31 min" in rows[0]
+    assert "185 652 tokens" in rows[1]
+    # a session without an arm folder (N1: evaluated as L, K-111) still gets its cost row
+    n1 = [line for line in text.splitlines() if line.startswith("| N1")]
+    assert len(n1) == 1 and "180 712 tokens" in n1[0] and "not evaluated" in n1[0]
+    # an arm without a token entry shows a dash, not zeros
+    write_result(root, "defect", "w2", arm={**arm, "arm": "W2"}, harness=harness_json())
+    text = ev.write_table(root, tmp_path / "o.md", tokens_path=tokens, date="2026-11-30")
+    w2 = next(line for line in text.splitlines() if line.startswith("| W2"))
+    assert w2.rstrip().endswith("— |") and "0 tokens" not in w2
+
+
+def test_harness_metrics_counts_failure_modes_beside_the_defect_records():
+    ev = _script()
+    mismatch = with_rejection(harness_record("D", "Q1"), "INTENT_MISMATCH")
+    malformed = with_rejection(harness_record("D", "Q2"), "MALFORMED_CALL")
+    invalid = with_rejection(
+        with_rejection(harness_record("D", "Q3"), "INVALID_CALL"), "INVALID_CALL"
+    )
+    not_allowed = with_rejection(harness_record("D", "Q4"), "TOOL_NOT_ALLOWED")
+    by_harness = with_rejection(harness_record("D", "Q5"), "MALFORMED_CALL", source="harness")
+    texty = harness_record("D", "Q6")
+    texty["trail"] = [
+        {
+            "state": "RUN_SECTOR_RELATIVE_ANALYSIS",
+            "status": "RAN",
+            "detail": {"attempts": 2, "rejected": 0, "text_replies": 2, "fallback": True},
+        },
+        {"state": "GENERATE_EXPLANATION", "status": "RAN", "detail": {"fallback": True}},
+    ]
+    out = ev.harness_metrics([mismatch, malformed, invalid, not_allowed, by_harness, texty])
+    modes = out["failure_modes"]
+    assert modes["rejected_records"] == {
+        "INTENT_MISMATCH": 1,
+        "MALFORMED_CALL": 1,  # the harness-sourced rejection does not count
+        "INVALID_CALL": 1,
+        "TOOL_NOT_ALLOWED": 1,
+    }
+    assert modes["text_reply_records"] == 1
+    assert modes["fallback_records"] == 1  # a tool-state fallback; the explanation one is not
+    assert out["defect_records"] == 1  # the pre-registered number is unchanged
+
+
+def test_harness_metrics_without_a_target_scenario_has_no_other_scenarios():
+    ev = _script()
+    sector = harness_record("D", "Q1")
+    sector["intent"] = {"scenario": "SECTOR_LAGGARD", "ticker": "TOASO"}
+    sector["expected"] = {"scenarios": ["SECTOR_LAGGARD"], "outcomes": ["ANALYSIS"]}
+    out = ev.harness_metrics([sector, harness_record("D", "Q2")], target_scenario=None)
+    assert out["records"] == 2 and out["other_scenarios"] is None
+    assert (
+        ev.harness_metrics([sector, harness_record("D", "Q2")])["other_scenarios"]["records"] == 1
+    )
+
+
+def test_harness_stage_scopes_other_scenarios_to_the_defect_target_only(tmp_path, monkeypatch):
+    ev = _script()
+    seen = []
+
+    def fake_run(model, **kw):
+        seen.append(kw.get("target_scenario", "missing"))
+        write_run_dir(kw["out_dir"].parent, kw["out_dir"].name, 4)
+        return {"records": 4, "defect_records": 0}
+
+    monkeypatch.setattr(ev, "run_harness", fake_run)
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
+    kw = {
+        "work": tmp_path / "work",
+        "questions_file": qfile(tmp_path),
+        "repeats": 2,
+        "today": "2026-11-26",
+    }
+    ev.harness_stage("defect", "l", **kw)
+    ev.harness_stage("capability", "l", **kw)
+    assert seen == [ev.TARGET_SCENARIO, None]
+    # recomputed from kept records (the skip path) the capability arm has no other scenarios
+    out = ev.harness_stage("capability", "l", **kw)
+    assert len(seen) == 2 and out["other_scenarios"] is None
+    assert "failure_modes" in out
+
+
+def test_table_shows_failure_modes_and_unparsed_beside_the_defect_numbers(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+    rate = lambda c, e: {"count": c, "eligible": e, "rate": c / e}  # noqa: E731
+    single = {
+        "target": "defect",
+        "turns": 30,
+        "score": 0.5,
+        "wrong_argument": rate(3, 30),
+        "wrong_argument_sector": rate(3, 30),
+        "defects": {"unparsed": rate(7, 30), "missing_call": rate(2, 30)},
+    }
+    modes = {
+        "rejected_records": {
+            "INTENT_MISMATCH": 5,
+            "MALFORMED_CALL": 9,
+            "INVALID_CALL": 1,
+            "TOOL_NOT_ALLOWED": 0,
+        },
+        "text_reply_records": 4,
+        "fallback_records": 11,
+    }
+    write_result(
+        root,
+        "defect",
+        "l",
+        arm={"arm": "L", "model": "m", "no_edit": False, "edit_stats": None},
+        harness=harness_json(failure_modes=modes),
+        **{"single-turn-sealed": single},
+    )
+    text = ev.write_table(root, tmp_path / "o.md", tokens_path=None, date="2026-11-30")
+    row = next(line for line in text.splitlines() if line.startswith("| L"))
+    for needle in (
+        "MALFORMED_CALL 9",
+        "INVALID_CALL 1",
+        "text replies 4",
+        "fallback 11",
+        "unparsed 7 / 30",
+        "missing_call 2 / 30",
+        "score 0.50",
+    ):
+        assert needle in row, needle
+    assert "W win" in text and "not a fix" in text  # the reading note beside the rule
+
+
+def test_table_text_follows_the_repeats_and_focus_of_the_results(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+    arm = {"arm": "L", "model": "m", "no_edit": False, "edit_stats": None}
+    write_result(root, "capability", "l", arm=arm, harness=harness_json(records=60, repeats=1))
+    text = ev.write_table(root, tmp_path / "o.md", tokens_path=None, date="2026-11-30")
+    assert "60 per arm (dev60, experiment D, 1 repeat)" in text
+    assert "120 per arm" not in text
+    root2 = tmp_path / "results2"
+    write_result(root2, "defect", "l", arm=arm, harness=harness_json(records=120, repeats=2))
+    text2 = ev.write_table(root2, tmp_path / "o2.md", tokens_path=None, date="2026-11-30")
+    assert "120 per arm (dev60, experiment D, 2 repeats)" in text2

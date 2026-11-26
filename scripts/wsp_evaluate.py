@@ -39,7 +39,12 @@ from _tables import acceptance, pct
 
 from bist_harness.bakeoff.run import endpoint_label
 from bist_harness.eval import questions as question_set
-from bist_harness.eval.metrics import outcome_matches, scoring_scenario, summarize_experiment
+from bist_harness.eval.metrics import (
+    MODEL_TOOL_STATES,
+    outcome_matches,
+    scoring_scenario,
+    summarize_experiment,
+)
 from bist_harness.eval.run_eval import _server_call_tool, load_question_set, run_eval
 from bist_harness.finetune import export
 from bist_harness.finetune.record import read_jsonl
@@ -357,12 +362,52 @@ def _group(records: list[dict]) -> dict:
     }
 
 
-def harness_metrics(records: list[dict], *, target_scenario: str = TARGET_SCENARIO) -> dict:
+REJECTION_CODES = (INTENT_MISMATCH, "MALFORMED_CALL", "INVALID_CALL", "TOOL_NOT_ALLOWED")
+
+
+def _rejected_with(record: dict, code: str) -> bool:
+    for call in record.get("tool_calls") or []:
+        output = call.get("output")
+        error = output.get("error") if isinstance(output, dict) else None
+        if call.get("source") == "model" and not call.get("allowed") and error:
+            if error.get("code") == code:
+                return True
+    return False
+
+
+def _tool_state_detail(record: dict, key: str) -> int:
+    """The sum of ``key`` over the trail entries of the states where the model calls tools."""
+    total = 0
+    for entry in record.get("trail") or []:
+        if entry.get("state") in MODEL_TOOL_STATES:
+            value = (entry.get("detail") or {}).get(key)
+            total += int(value) if isinstance(value, int | bool) else 0
+    return total
+
+
+def failure_modes(records: list[dict]) -> dict:
+    """Counter-evidence for the defect number: what else went wrong. Records with a model
+    call rejected per code, with a text reply in a tool state, and with a fallback there.
+    A W edit that turns each INTENT_MISMATCH into a malformed call or a text reply lowers
+    the pre-registered count but is not a fix."""
+    return {
+        "rejected_records": {
+            code: sum(1 for r in records if _rejected_with(r, code)) for code in REJECTION_CODES
+        },
+        "text_reply_records": sum(1 for r in records if _tool_state_detail(r, "text_replies")),
+        "fallback_records": sum(1 for r in records if _tool_state_detail(r, "fallback")),
+    }
+
+
+def harness_metrics(records: list[dict], *, target_scenario: str | None = TARGET_SCENARIO) -> dict:
     """Experiment D metrics of one arm: defect records, outcome match, explanation
-    acceptance, the same for the scenarios other than the target's, and raw ticker accuracy."""
+    acceptance, the same for the scenarios other than the target's (none when the target is
+    not bound to a scenario: ``target_scenario=None``), failure modes, and raw ticker accuracy."""
     rs = [r for r in records if r["experiment"] == "D"]
-    others = [r for r in rs if scoring_scenario(r) != target_scenario]
-    out = {"defect_records": defect_records(rs), **_group(rs)}
+    others = (
+        [] if target_scenario is None else [r for r in rs if scoring_scenario(r) != target_scenario]
+    )
+    out = {"defect_records": defect_records(rs), **_group(rs), "failure_modes": failure_modes(rs)}
     out["other_scenarios"] = _group(others) if others else None
     out["ticker_accuracy_raw"] = summarize_experiment(rs)["ticker_accuracy_raw"] if rs else None
     if others:
@@ -382,6 +427,7 @@ def run_harness(
     repeats: int = 2,
     addendum: str | None = None,
     timeout: float = 600.0,
+    target_scenario: str | None = TARGET_SCENARIO,
 ) -> dict:
     """Run dev60 under experiment D against the local Ollama and return its metrics.
 
@@ -407,7 +453,9 @@ def run_harness(
         question_set_sha256=question_set.file_sha256(Path(questions_file)),
     )
     lines = (Path(out_dir) / "records.jsonl").read_text(encoding="utf-8").splitlines()
-    return harness_metrics([json.loads(line) for line in lines if line.strip()])
+    return harness_metrics(
+        [json.loads(line) for line in lines if line.strip()], target_scenario=target_scenario
+    )
 
 
 # --- arm weights ------------------------------------------------------------------------------
@@ -709,11 +757,25 @@ def _collect(root: Path, target: str) -> dict[str, dict]:
     return dict(sorted(found.items(), key=lambda kv: _trial_key(kv[0])))
 
 
+def _token_entry(tokens: dict | None, target: str, label: str) -> dict | None:
+    """The session entry of ``tokens.json`` (keys like ``defect-W1``, any case)."""
+    wanted = f"{target}-{label}".lower()
+    for key, entry in (tokens or {}).items():
+        if key.lower() == wanted and isinstance(entry, dict):
+            return entry
+    return None
+
+
 def _tokens_cell(tokens: dict | None, target: str, label: str) -> str:
-    entry = (tokens or {}).get(f"{target}-{label.lower()}")
-    if not entry:
+    entry = _token_entry(tokens, target, label)
+    if not entry or not isinstance(entry.get("tokens"), int | float):
         return "—"
-    return f"{_num(entry.get('input', 0))} in / {_num(entry.get('output', 0))} out"
+    parts = [f"{_num(int(entry['tokens']))} tokens"]
+    if isinstance(entry.get("tool_uses"), int | float):
+        parts.append(f"{int(entry['tool_uses'])} tool uses")
+    if isinstance(entry.get("duration_s"), int | float):
+        parts.append(f"{round(entry['duration_s'] / 60)} min")
+    return ", ".join(parts)
 
 
 def _stats_cell(stats: dict | None, no_edit: bool) -> str:
@@ -729,6 +791,32 @@ def _stats_cell(stats: dict | None, no_edit: bool) -> str:
     )
 
 
+def _single_other(s: dict | None) -> str:
+    """Counter-evidence beside wrong_argument: replies that stop parsing and calls missed."""
+    if not s:
+        return "—"
+    defects = s.get("defects") or {}
+    parts = []
+    for name in ("unparsed", "missing_call"):
+        found = defects.get(name)
+        parts.append(f"{name} {found['count']} / {found['eligible']}" if found else f"{name} —")
+    score_value = s.get("score")
+    parts.append("score —" if score_value is None else f"score {score_value:.2f}")
+    return "; ".join(parts)
+
+
+def _harness_other(harness: dict | None) -> str:
+    """Counter-evidence beside the INTENT_MISMATCH count: other rejections, text, fallbacks."""
+    modes = (harness or {}).get("failure_modes")
+    if not modes:
+        return "—"
+    rejected = modes.get("rejected_records") or {}
+    parts = [f"{code} {rejected[code]}" for code in REJECTION_CODES[1:] if code in rejected]
+    parts.append(f"text replies {modes.get('text_reply_records', 0)}")
+    parts.append(f"fallback {modes.get('fallback_records', 0)}")
+    return "; ".join(parts)
+
+
 def _target_cells(target: str, d: dict) -> list[str]:
     practice, sealed, harness = d["practice"], d["sealed"], d["harness"]
     if target == "defect":
@@ -740,7 +828,14 @@ def _target_cells(target: str, d: dict) -> list[str]:
             return f"{_rate_cell(s['wrong_argument'])}; sector {sector}"
 
         mismatch = "—" if not harness else pct(harness["defect_records"], harness["records"])
-        return [single(practice), single(sealed), mismatch]
+        return [
+            single(practice),
+            single(sealed),
+            mismatch,
+            _single_other(practice),
+            _single_other(sealed),
+            _harness_other(harness),
+        ]
 
     def ticker(s):
         if not s:
@@ -755,34 +850,61 @@ def _target_cells(target: str, d: dict) -> list[str]:
     return [ticker(practice), ticker(sealed), raw]
 
 
-def _mode_label(arms: dict, which: str) -> str:
-    """Which prompts a single-turn column used: focus, the full set, or both (mixed)."""
-    modes = {bool(d[which].get("focus", False)) for d in arms.values() if d[which]}
-    if not modes:
-        return ""
+def _modes(arms: dict, which: str) -> set[bool]:
+    """Which prompts a single-turn column used: ``{True}`` focus, ``{False}`` the full set."""
+    return {bool(d[which].get("focus", False)) for d in arms.values() if d[which]}
+
+
+def _single_head(base: str, focus_text: str, arms: dict, which: str) -> str:
+    """A single-turn column head that says what its prompts were."""
+    modes = _modes(arms, which)
     if modes == {True}:
-        return " [focus: eligible prompts only]"
-    return " [full set]" if modes == {False} else " [mixed focus and full]"
+        return focus_text
+    if modes == {False}:
+        return f"{base} [full set]"
+    return f"{base} [mixed focus and full]" if modes else base
 
 
 def _target_section(root: Path, target: str, tokens: dict | None) -> tuple[list[str], dict]:
     arms = _collect(root, target)
     if target == "defect":
         heads = [
-            "Practice wrong_argument (all tool turns; sector turns)",
-            "Sealed single-turn wrong_argument (all; sector)",
+            _single_head(
+                "Practice wrong_argument (all tool turns; sector turns)",
+                "Practice wrong_argument (sector tool turns, focus)",
+                arms,
+                "practice",
+            ),
+            _single_head(
+                "Sealed single-turn wrong_argument (all; sector)",
+                "Sealed single-turn wrong_argument (sector tool turns, focus)",
+                arms,
+                "sealed",
+            ),
             "Sealed harness: records with a call rejected as INTENT_MISMATCH",
+            "Practice counter-evidence: unparsed; missing_call; turn score",
+            "Sealed counter-evidence: unparsed; missing_call; turn score",
+            "Sealed harness counter-evidence: records with other rejections, text replies, "
+            "fallbacks",
         ]
         title = "Defect target: wrong_argument (the sector argument)"
     else:
         heads = [
-            "Practice ticker accuracy (all; company-name questions)",
-            "Sealed single-turn ticker accuracy (all; company-name questions)",
+            _single_head(
+                "Practice ticker accuracy (all; company-name questions)",
+                "Practice ticker accuracy (company-name intent turns, focus)",
+                arms,
+                "practice",
+            ),
+            _single_head(
+                "Sealed single-turn ticker accuracy (all; company-name questions)",
+                "Sealed single-turn ticker accuracy (company-name intent turns, focus)",
+                arms,
+                "sealed",
+            ),
             "Sealed harness: ticker accuracy raw",
         ]
         title = "Capability target: ticker from a company name"
-    heads[0] += _mode_label(arms, "practice")
-    heads[1] += _mode_label(arms, "sealed")
     lines = [
         f"## {title}",
         "",
@@ -815,7 +937,36 @@ def _target_section(root: Path, target: str, tokens: dict | None) -> tuple[list[
             + f"{_stats_cell(d['arm'].get('edit_stats'), bool(d['arm'].get('no_edit')))} | "
             + f"{_tokens_cell(tokens, target, label)} |"
         )
+    # a session without an arm folder (N1: evaluated as L, K-111) still shows its cost
+    folders = {label.lower() for label in arms}
+    for key in sorted(tokens or {}, key=str.lower):
+        label = key.lower().removeprefix(f"{target}-")
+        if not key.lower().startswith(f"{target}-") or label in folders:
+            continue
+        dashes = " — |" * (len(heads) + 4)
+        lines.append(
+            f"| {label.upper()} (session only, not evaluated: taken as L) |{dashes} "
+            f"{_tokens_cell(tokens, target, label)} |"
+        )
     return lines, arms
+
+
+def _basis(arms: dict) -> str:
+    """The sealed harness set of these arms: records per arm and repeats, from ``harness.json``
+    (the capability target runs 1 repeat under K-111, the defect target 2)."""
+    found = set()
+    for d in arms.values():
+        harness = d["harness"] or {}
+        repeats = (harness.get("key") or {}).get("repeats")
+        records = harness.get("expected", harness.get("records"))
+        if repeats and records:
+            found.add((records, repeats))
+    if not found:
+        found = {(120, 2)}
+    return "; ".join(
+        f"{records} per arm (dev60, experiment D, {repeats} repeat{'s' if repeats != 1 else ''})"
+        for records, repeats in sorted(found)
+    )
 
 
 def _rule_lines(arms: dict) -> list[str]:
@@ -843,7 +994,7 @@ def _rule_lines(arms: dict) -> list[str]:
         "",
         "### 9B transfer rule (pre-registered)",
         "",
-        "Both conditions together, on the sealed harness set (dev60, D, 2 repeats): the mean "
+        f"Both conditions together, on the sealed harness set ({_basis(arms)}): the mean "
         "defect records of the three W trials is at least 4 below L's and below the mean of "
         "R's; the mean outcome-match records of W is not more than 2 below L's.",
         "",
@@ -860,7 +1011,21 @@ def _rule_lines(arms: dict) -> list[str]:
             "",
             f"Transfer: {answer}.",
         ]
+    lines += [
+        "",
+        "Reading note: the rule above counts only INTENT_MISMATCH records. A W win that comes "
+        "with more malformed calls, text replies or fallbacks (the counter-evidence columns), "
+        "or with a higher unparsed rate or a lower turn score in the single-turn columns, is "
+        "not a fix: the edit broke the calls instead of repairing the sector argument.",
+    ]
     return lines
+
+
+def _header_basis(root: Path) -> str:
+    per_target = {t: _basis(_collect(root, t)) for t in TARGETS if _collect(root, t)}
+    if len(set(per_target.values())) <= 1:
+        return next(iter(per_target.values()), _basis({}))
+    return "; ".join(f"{t} target: {text}" for t, text in per_target.items())
 
 
 def write_table(
@@ -874,7 +1039,7 @@ def write_table(
         "",
         "CSE-481 Engineering Economics, educational use only, not investment advice. Design and "
         "rules: `docs/wsp-preregistration.md`. Rates are `count / eligible (share)`; the sealed "
-        "harness column counts records, 120 per arm (dev60, experiment D, 2 repeats).",
+        f"harness column counts records, {_header_basis(Path(root))}.",
         "",
     ]
     all_arms: dict[str, dict] = {}
@@ -1067,6 +1232,7 @@ def harness_stage(
     expected = len(load_question_set(Path(questions_file))) * repeats
     digest = info.get("inputs_hash")
     key = harness_key(questions_file, repeats)
+    scope = TARGET_SCENARIO if target == "defect" else None  # capability is not scenario-bound
     run = (
         None
         if force
@@ -1074,7 +1240,7 @@ def harness_stage(
     )
     if run is not None:
         print(f"[wsp] {info['arm']} harness: complete in {run.name}, skipped", flush=True)
-        metrics = harness_metrics(_run_records(run))
+        metrics = harness_metrics(_run_records(run), target_scenario=scope)
     else:
         stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run = folder / f"eval-{stamp}"
@@ -1091,6 +1257,7 @@ def harness_stage(
             repeats=repeats,
             addendum=info.get("addendum"),
             timeout=timeout,
+            target_scenario=scope,
         )
     metrics.update(
         arm=info["arm"],
