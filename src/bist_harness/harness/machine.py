@@ -54,6 +54,7 @@ from bist_harness.harness.roles import RoleClient, role_instruction
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.harness.validator import generate_explanation
 from bist_harness.llm.client import ToolCall
+from bist_harness.speech import grounding as speech_grounding
 from bist_harness.tools.events import SINGLE_DIRECTION
 from bist_harness.tools.schemas import (
     REVERSAL_EVENT_TYPES,
@@ -260,6 +261,17 @@ def run_analysis(
         run.mark("START", "RAN", scenario=intent.scenario)
         answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
         run.close(GUARDED_ROUTE, guarded, answers[language])
+        return analysis
+    named_sources = speech_grounding.speech_sources_named(question)
+    if (
+        not named_sources
+        and intent.ticker is None
+        and intent.sector is None
+        and speech_grounding.is_speech_question(question)
+    ):  # a speech outside the approved list (K-109): no analysis of an unrelated topic
+        reason = speech_grounding.UNKNOWN_SPEECH_SOURCE
+        run.mark("START", "RAN", scenario=intent.scenario, reason=reason)
+        run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, speech_grounding.unknown_source_answer(language))
         return analysis
     problem = check_intent(intent, today=today, question=question)
     if problem is not None:
@@ -687,6 +699,10 @@ def _model_state(
         for name, arguments in top_up_calls(run.analysis, state, intent, question=question):
             run.execute(call_tool, state, name, arguments, "harness")
             topped_up.append(name)
+    if state == "LOAD_NEWS_AND_SPEECH_CONTEXT":  # K-109: the model never asks for speech
+        for name, arguments in speech_calls(run.analysis, question):
+            run.execute(call_tool, state, name, arguments, "harness")
+            topped_up.append(name)
     extra = {"topped_up": topped_up} if topped_up else {}
     run.mark(
         state,
@@ -705,6 +721,21 @@ def _same_call_key(arguments: dict) -> dict:
     return (
         {**arguments, "ticker": normalize_ticker(ticker)} if isinstance(ticker, str) else arguments
     )
+
+
+def speech_calls(analysis: session.Analysis, question: str) -> list[tuple[str, dict]]:
+    """``get_speech_features`` for each approved source the question names (K-109), unless
+    that call already ran (the model's own call is kept, never repeated)."""
+    ran = {
+        c.arguments.get("source_id")
+        for c in analysis.tool_calls
+        if c.tool == "get_speech_features" and c.allowed
+    }
+    return [
+        ("get_speech_features", {"source_id": source_id})
+        for source_id in speech_grounding.speech_sources_named(question)
+        if source_id not in ran
+    ]
 
 
 def top_up_calls(

@@ -808,7 +808,23 @@ def parse_intent(
             language=intent.language,
             grounded=intent.grounded,
         )
+    if guard and intent.scenario not in ("ADVICE_REQUEST", "PREDICTION_REQUEST"):
+        intent = _route_named_speech(intent, question)
     return _apply_default_period(intent, today)
+
+
+def _route_named_speech(intent: Intent, question: str) -> Intent:
+    """A question that names an approved speech source is a NEWS_CONTEXT question (K-109).
+
+    The machine then adds ``get_speech_features`` for each named source. The model's
+    scenario is kept in ``Intent.grounded`` as [model value, "NEWS_CONTEXT"].
+    """
+    from bist_harness.speech.grounding import speech_sources_named
+
+    if intent.scenario == "NEWS_CONTEXT" or not speech_sources_named(question):
+        return intent
+    grounded = {**intent.grounded, "scenario": [intent.scenario, "NEWS_CONTEXT"]}
+    return replace(intent, scenario="NEWS_CONTEXT", grounded=grounded)
 
 
 # --- code-side checks ------------------------------------------------------------------

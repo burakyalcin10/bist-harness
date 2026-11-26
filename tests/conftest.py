@@ -69,3 +69,6 @@ def isolated_data(request, monkeypatch, tmp_path_factory):
     # the repo's speech files are never read: the list and the transcripts live under tmp
     monkeypatch.setattr(server, "APPROVED_VIDEOS", data_dir / "approved_videos.csv")
     monkeypatch.setattr(server, "SPEECH_DIR", data_dir / "speech")
+    from bist_harness.speech import grounding
+
+    monkeypatch.setattr(grounding, "APPROVED_PATH", data_dir / "approved_videos.csv")
