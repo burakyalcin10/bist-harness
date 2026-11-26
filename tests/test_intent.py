@@ -837,12 +837,12 @@ def test_as_of_since_and_period_end_dates_are_not_a_reversed_range(question, sta
 @pytest.mark.parametrize(
     "question",
     [
-        "FROTO weekday returns from 2025-07-31 to 2024-05-02",
-        "FROTO 2025-07-31'den 2024-05-02'ye hafta günü getirisi",
+        "ASELS best months, listing 2025-06-12 until 2024-11-05",
+        "ASELS 2025-06-12'den 2024-11-05'e kadar en iyi aylar",
         "from March 2025 to February 2025, how did FROTO do?",
-        "FROTO from 2025-07-31 to 2024-05-02, since the rate cut was announced",
+        "ASELS 2025-06-12 until 2024-11-05, since the rate cut was announced",
     ],
 )
 def test_a_reversed_written_range_is_still_refused(question):
-    intent = make(scenario="TREND", ticker="FROTO", start="2024-05-02", end="2025-07-31")
+    intent = make(scenario="TREND", ticker="ASELS", start="2024-11-05", end="2025-06-12")
     assert check_intent(intent, today="2026-11-20", question=question) == "INVALID_DATE_RANGE"
