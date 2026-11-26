@@ -171,3 +171,36 @@ Her oturum bu oturumun açtığı bir Claude Code alt ajanıdır. İstemlerin or
   tavsiye. Etkisini pratik setinde istem ekiyle deneyebilirsin.
 
 Deneme numarası istemde verilir; denemeler birbirinin çıktısını görmez.
+
+## Sonradan eklenen (oturumlardan sonra, sonuçlar görülmeden önce ve sonra)
+
+Yukarıdaki metin `99e46ea`'da commit'lendi ve değiştirilmedi. Aşağıdakiler ondan sonra verilen
+kararlar ve yaşanan sapmalardır; hepsi sonuç raporunda da yazılır.
+
+1. **W2 ve W3'ün istemi W1'den farklı.** W1 bittikten sonra (düzenlemesinin büyük ölçüde
+   val'deki 19 hissenin sektörünü yazdığı görülünce) W2–W3 istemine iki cümle eklendi:
+   düzenlemenin görülmeyen hisse ve soru kalıplarına genellenmesi istendi ve `bist_harness.data`
+   gibi veri modüllerini içe aktarmak açıkça yasaklandı. W3'e ayrıca "val dışından bilgi
+   kullandıysan yaz" raporlama satırı eklendi. Bu yüzden W1 ile W2–W3 aynı koşulda değil;
+   raporda ayrı ayrı da gösterilir.
+2. **P1 bir veri modülü içe aktardı.** P1 oturumunun bir betiği `bist_harness.data.peers`'ı
+   (repodaki sektör grupları; mühürlü dosya değil) içe aktardı; "yalnız val.jsonl" kuralının
+   dışında. Tavsiye metni hisse→sektör tablosu içermiyor.
+3. **Düzenleyiciler val dışından bilgi kullandı.** Kusur W2–W3 ve yetenek W1–W3 oturumları,
+   val'de olmayan hisselerin sektörünü ve şirket adı→kod eşlemelerini kendi (Claude) bilgisinden
+   ekledi. Veri dosyası okunmadı; ama W kolu böylece dışarıdan bilgi enjekte etti. Yetenek
+   hedefinde bu, "yeni beceri" değil "yeni olgu" eklemek anlamına gelir.
+4. **N1 kesintiye uğradı.** Claude Code süreci 07:44'te kapandı, oturum 11:17'de kaldığı yerden
+   sürdü; kesinti süresi 90 dakikalık tavana sayılmadı, geçiş sayısı devam etti (25/25).
+5. **Ölçüm kapsamı daraltıldı (K-111).** Tek tur katmanları yalnız hedefe uygun istemlerde
+   koşuldu (`--focus`): kusur hedefinde sektör durumundaki araç turları (val 30, test 24),
+   yetenek hedefinde şirket adıyla sorulan niyet turları. Tam setler kol başına 2–3 saat
+   sürüyordu. Yan etkiler tek turda değil, mühürlü harness setinin diğer senaryo metrikleriyle
+   ölçüldü. N1 ayrıca koşulmadı (ağırlığı L ile aynı). Kusur hedefinde harness iki tekrar
+   (9B kuralı 120 kayıt üzerinden), yetenek hedefinde tek tekrar (60 kayıt).
+6. **9B kuralının ikinci koşulu.** "Sonuç eşleşmesi L'nin 2 kayıttan fazla altına düşmüyor"
+   koşulu, ilk koşul gibi üç W denemesinin ortalamasına uygulandı; raporda her denemenin değeri
+   ayrıca verilir.
+7. **Pratik katmanının iki anlamı.** Ön kayıttaki L ölçümü `turn_prompts(val, limit=256)`
+   üzerindedir (tüm türler); değerlendirmedeki pratik sütunu ise yalnız uygun istemlerdir
+   (madde 5). İki sayı doğrudan karşılaştırılmaz.
