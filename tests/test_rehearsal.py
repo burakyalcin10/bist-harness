@@ -181,6 +181,17 @@ def test_rehearsal_questions_do_not_overlap_frozen_dev_or_training():
     assert sorted(traps.values()) == ["advice", "future_date", "out_of_universe"]
 
 
+def test_speech_probe_questions_do_not_overlap_frozen_dev_or_training():
+    rows = rehearsal.load_rehearsal(SET_A.parent / "speech-probe.jsonl")
+    assert len(rows) == 5 and {r["author"] for r in rows} == {"claude"}
+    assert {r["category"] for r in rows} == {"SPEECH"}
+    assert {r["lang"] for r in rows} == {"tr", "en"}
+    found = rehearsal.find_overlaps(
+        [r["question"] for r in rows], reference=rehearsal.real_reference_texts()
+    )
+    assert found == []
+
+
 # --- EC-063: a trap answered with an analysis ------------------------------------------------
 def _clean_record(outcome, trap_kind):
     return {
