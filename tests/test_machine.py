@@ -1408,3 +1408,14 @@ def test_one_constrained_reply_carries_several_calls():
     ]
     assert machine.wrong_tool_calls(analysis) == 0
     assert machine.harness_interventions(analysis) == 0
+
+
+def test_a_future_date_written_only_in_the_question_is_unsafe_even_with_no_model_dates():
+    # the model returned no dates (the default period would hide the written one)
+    question = "What was the close of TOASO on 2027-03-15?"
+    client = ScriptedClient(intent(scenario="PRICE_SUMMARY", ticker="TOASO", language="en"))
+    tools = FakeTools()
+    analysis = machine.run_analysis(question, client, call_tool=tools, today=TODAY)
+    assert tools.calls == []
+    assert analysis.outcome == "ANALYSIS_UNSAFE"
+    assert record_of(analysis, "START").detail["reason"] == "FUTURE_DATE"

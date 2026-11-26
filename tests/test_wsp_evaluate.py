@@ -59,7 +59,7 @@ def test_base_url_must_be_local():
     ev = _script()
     assert ev.local_base_url("http://127.0.0.1:11434/") == "http://127.0.0.1:11434"
     assert ev.local_base_url("http://localhost:11434") == "http://localhost:11434"
-    for other in ("http://192.168.1.5:11434", "http://example.org:11434", "not a url"):
+    for other in ("http://192.0.2.1:11434", "http://example.org:11434", "not a url"):
         with pytest.raises(ValueError, match="local"):
             ev.local_base_url(other)
 
@@ -1681,3 +1681,26 @@ def test_table_text_follows_the_repeats_and_focus_of_the_results(tmp_path):
     write_result(root2, "defect", "l", arm=arm, harness=harness_json(records=120, repeats=2))
     text2 = ev.write_table(root2, tmp_path / "o2.md", tokens_path=None, date="2026-11-30")
     assert "120 per arm (dev60, experiment D, 2 repeats)" in text2
+
+
+def test_harness_json_records_the_day_and_the_code_version(tmp_path, monkeypatch):
+    ev = _script()
+
+    def fake_run(model, **kw):
+        write_run_dir(kw["out_dir"].parent, kw["out_dir"].name, 4)
+        return {"records": 4, "defect_records": 0}
+
+    monkeypatch.setattr(ev, "run_harness", fake_run)
+    monkeypatch.setattr(ev, "_code_version", lambda: "abc1234")
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
+    out = ev.harness_stage(
+        "defect",
+        "l",
+        work=tmp_path / "work",
+        questions_file=qfile(tmp_path),
+        repeats=2,
+        today="2026-11-26",
+    )
+    saved = json.loads((tmp_path / "work" / "defect" / "l" / "harness.json").read_text("utf-8"))
+    assert out["today"] == saved["today"] == "2026-11-26"
+    assert saved["code"] == "abc1234"

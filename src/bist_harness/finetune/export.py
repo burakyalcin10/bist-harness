@@ -506,7 +506,7 @@ def export(
     gguf = convert_to_gguf(merged, out_dir / "model-f16.gguf", llama_cpp=Path(llama_cpp))
     if not keep_merged:
         shutil.rmtree(out_dir / "merged", ignore_errors=True)
-    if quant and llama_quantize is not None:
+    if quant:  # a quant without llama-quantize was refused above
         gguf = quantize_gguf(
             gguf, out_dir / f"model-{quant}.gguf", quant, llama_quantize=Path(llama_quantize)
         )

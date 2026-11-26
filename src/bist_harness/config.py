@@ -17,7 +17,6 @@ from pathlib import Path
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen3.5:9b-q4_K_M"
-LLM_APIS = ("ollama", "openai")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

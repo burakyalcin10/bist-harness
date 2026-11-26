@@ -27,7 +27,6 @@ KINDS = ("intent", "tool", "explanation")
 _TURN = {"intent": "intent", "tool": "tool_call", "explanation": "explanation"}
 FORWARD_PASSES = 25
 MAX_PROMPTS = 64  # one forward pass; sized for the 4 GB laptop GPU
-CODE_RUNS = 300  # counted by the session's runner, not here
 
 
 @dataclass(frozen=True)

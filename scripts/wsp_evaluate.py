@@ -1212,6 +1212,24 @@ def harness_valid(folder: Path, *, model: str, inputs_hash: str | None, key: dic
     return _d_records(run) == saved.get("expected", saved.get("records"))
 
 
+def _code_version() -> str | None:
+    """The short commit this script runs from (recorded beside each result), or None."""
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=Path(__file__).resolve().parent,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() or None if done.returncode == 0 else None
+
+
 def harness_stage(
     target: str,
     arm_text: str,
@@ -1266,6 +1284,8 @@ def harness_stage(
         run=run.name,
         expected=expected,
         key=key,
+        today=today,
+        code=_code_version(),
     )
     _write_json(folder / "harness.json", metrics)
     print(
