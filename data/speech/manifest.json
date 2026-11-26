@@ -19,6 +19,7 @@
     "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_20211229_otrakoun.mp3?dest-id=3150782"
    },
    "reference": {
+    "sha256": "ab4cc937d871fb7b01b04244fdd6ac1575f61e7b6ded58499d5f791ad16d322c",
     "words_in_segment": 717,
     "words_total": 2833
    },
@@ -36,6 +37,7 @@
     "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2024_05_22_inflation_target.mp3?dest-id=3150782"
    },
    "reference": {
+    "sha256": "9b29267d19a001366e0b986aa69af7b8a477119aa521086d63ef7e3d1100abb3",
     "words_in_segment": 733,
     "words_total": 2016
    },
@@ -53,6 +55,7 @@
     "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2024_12_04_interest_rate_normalization.mp3?dest-id=3150782"
    },
    "reference": {
+    "sha256": "232d5bcdafd0e9af443375fbd098c2569b0e7ffdd6cdda18d831cd9bd3886840",
     "words_in_segment": 719,
     "words_total": 2496
    },
@@ -70,6 +73,7 @@
     "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2025_12_17_barkin_year_in_review.mp3?dest-id=3150782"
    },
    "reference": {
+    "sha256": "83939c7203f293a4c4f169f5404baf6a6d0d9fa370d60e9473004ab7a8993f99",
     "words_in_segment": 761,
     "words_total": 2612
    },
@@ -87,6 +91,7 @@
     "url": "https://traffic.libsyn.com/clean/secure/speakingoftheeconomy/speaking_2026_01_14_kovner_year_later.mp3?dest-id=3150782"
    },
    "reference": {
+    "sha256": "d2d5b7bb861f994942eaa43e40683fddc5d37d49a16c1627d370b43bfc8b77ed",
     "words_in_segment": 727,
     "words_total": 2541
    },

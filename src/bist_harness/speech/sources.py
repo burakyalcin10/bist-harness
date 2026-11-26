@@ -37,6 +37,7 @@ ALLOWED_HOSTS = (
     "www.tcmb.gov.tr",
     "www.richmondfed.org",
     "traffic.libsyn.com",
+    "content.libsyn.com",  # where the podcast host redirects its enclosures
 )
 RATE_SERIES = ("fed_target", "policy_rate")
 SPEECH_DIR = REPO_ROOT / "data" / "speech"

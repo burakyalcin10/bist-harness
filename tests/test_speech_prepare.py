@@ -124,8 +124,29 @@ def test_reference_span_is_inclusive_and_drops_page_headers():
         "Good afternoon. Sablik: The committee  decided\nto hold the rate. Page 3 of 9 "
         "Transcript of Press Conference Thank you very much. Later words."
     )
-    span = prepare.reference_span(text, "Good afternoon", "thank you very much")
-    assert span == "Good afternoon. The committee decided to hold the rate. Thank you very much"
+    span = prepare.reference_span(
+        text, "Good afternoon", "thank you very much", speakers=("Tim Sablik",)
+    )
+    assert span == "Good afternoon. The committee decided to hold the rate. Thank you very much."
+
+
+def test_reference_span_strips_only_known_speaker_labels():
+    text = "Start here. Tim Sablik: Note: rates matter. Sablik: Guest Person: ok. End here."
+    span = prepare.reference_span(
+        text, "start here", "end here", speakers=("Tim Sablik", "Guest Person")
+    )
+    assert span == "Start here. Note: rates matter. ok. End here."
+    unlabelled = prepare.reference_span("Start. Note: x. End.", "start", "end")
+    assert unlabelled == "Start. Note: x. End."
+
+
+def test_reference_span_matches_whole_words_only():
+    text = "the rates were low. rate cuts came later. the end of it"
+    assert prepare.reference_span(text, "rate cuts", "end of") == "rate cuts came later. the end of"
+    with pytest.raises(ValueError):
+        prepare.reference_span("overrate cuts here and the end", "rate cuts", "end")
+    with pytest.raises(ValueError):
+        prepare.reference_span("rate cuts here and the endless", "rate cuts", "end")
 
 
 def test_reference_span_missing_phrase_raises():
@@ -133,6 +154,39 @@ def test_reference_span_missing_phrase_raises():
         prepare.reference_span("alpha beta gamma", "alpha", "omega")
     with pytest.raises(ValueError):
         prepare.reference_span("alpha beta gamma", "zeta", "gamma")
+
+
+def test_fetch_checks_the_final_host_and_every_redirect_hop(tmp_path):
+    def response(final, hops=()):
+        return SimpleNamespace(
+            content=b"abc",
+            url=final,
+            history=[SimpleNamespace(url=h) for h in hops],
+            raise_for_status=lambda: None,
+        )
+
+    ok = response("https://content.libsyn.com/p/a.mp3", ["https://traffic.libsyn.com/a.mp3"])
+    assert prepare.fetch(GOOD["media_url"], tmp_path / "ok", get=lambda *a, **k: ok)["bytes"] == 3
+    for bad in (
+        response("https://evil.example.net/a.mp3"),
+        response("https://content.libsyn.com/a.mp3", ["https://evil.example.net/x"]),
+    ):
+        with pytest.raises(ValueError, match="redirect"):
+            prepare.fetch(GOOD["media_url"], tmp_path / "bad", get=lambda *a, _r=bad, **k: _r)
+    assert not (tmp_path / "bad").exists()
+
+
+def test_check_reference_hash_refuses_a_changed_reference(tmp_path):
+    ref = tmp_path / "r.txt"
+    ref.write_text("official text\n", encoding="utf-8", newline="\n")
+    sha = hashlib.sha256(ref.read_bytes()).hexdigest()
+    manifest = {"sources": {"S1": {"reference": {"sha256": sha}}}}
+    assert prepare.read_reference("S1", ref, manifest) == "official text\n"
+    ref.write_text("edited text\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="SHA-256"):
+        prepare.read_reference("S1", ref, manifest)
+    with pytest.raises(ValueError, match="SHA-256"):
+        prepare.read_reference("S2", ref, manifest)
 
 
 def test_transcribe_uses_the_fixed_settings():

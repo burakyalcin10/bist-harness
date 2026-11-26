@@ -47,17 +47,29 @@ TRANSCRIPT_DIR = SPEECH_DIR / "transcripts"
 MANIFEST_PATH = SPEECH_DIR / "manifest.json"
 
 _PAGE_HEADER = re.compile(r"Page \d+ of \d+(?: Transcript of Press Conference)?")
-_SPEAKER_LABEL = re.compile(r"(?<![\w.])[A-Z][A-Za-z.'-]+(?: [A-Z][A-Za-z.'-]+)?: ")
+
+
+def _approved(url: str) -> bool:
+    lowered = url.lower()
+    if "youtube" in lowered or "youtu.be" in lowered:
+        return False
+    return urlparse(url).hostname in ALLOWED_HOSTS
 
 
 def fetch(url: str, dest: Path, *, get=httpx.get) -> dict:
-    """Download one approved URL to ``dest``; return its URL, byte count and SHA-256."""
-    host = urlparse(url).hostname
-    lowered = url.lower()
-    if "youtube" in lowered or "youtu.be" in lowered or host not in ALLOWED_HOSTS:
+    """Download one approved URL to ``dest``; return its URL, byte count and SHA-256.
+
+    Redirects are followed, so every hop and the final URL are checked as well.
+    """
+    if not _approved(url):
         raise ValueError(f"refusing to download from a host that is not approved: {url}")
     response = get(url, headers={"User-Agent": USER_AGENT}, timeout=120, follow_redirects=True)
     response.raise_for_status()
+    hops = [str(r.url) for r in getattr(response, "history", [])]
+    hops.append(str(getattr(response, "url", url)))
+    for hop in hops:
+        if not _approved(hop):
+            raise ValueError(f"redirect leads to a host that is not approved: {hop}")
     data = response.content
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -82,21 +94,64 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def reference_span(text: str, start_words: str, end_words: str) -> str:
+HOSTS = ("Tim Sablik", "Jessie Romero")  # interviewers seen in the Richmond transcripts
+
+
+def speaker_names(source: Source) -> tuple[str, ...]:
+    """Names whose ``Name:`` turn labels are removed from this episode's reference text."""
+    return (source.speaker, *HOSTS)
+
+
+def _label_pattern(speakers: tuple[str, ...]) -> re.Pattern | None:
+    labels = {name for full in speakers for name in (full, full.split()[-1]) if name}
+    if not labels:
+        return None
+    alternatives = "|".join(re.escape(name) for name in sorted(labels, key=len, reverse=True))
+    return re.compile(rf"(?<![\w.])(?:{alternatives}): ")
+
+
+def reference_span(
+    text: str, start_words: str, end_words: str, *, speakers: tuple[str, ...] = ()
+) -> str:
     """The official text from ``start_words`` to ``end_words``, both included.
 
-    Page headers and speaker labels are removed and white space is collapsed first.
+    Page headers and the ``speakers``' turn labels are removed and white space is
+    collapsed first; the phrases are matched as whole words on the normalised word list.
     """
-    cleaned = _squash(_SPEAKER_LABEL.sub(" ", _PAGE_HEADER.sub(" ", _squash(text))))
-    lowered = cleaned.lower()
-    start = lowered.find(_squash(start_words).lower())
-    if start < 0:
-        raise ValueError(f"start phrase not found in the reference text: {start_words!r}")
-    needle = _squash(end_words).lower()
-    end = lowered.find(needle, start)
-    if end < 0:
-        raise ValueError(f"end phrase not found after the start phrase: {end_words!r}")
-    return cleaned[start : end + len(needle)]
+    cleaned = _squash(_PAGE_HEADER.sub(" ", _squash(text)))
+    pattern = _label_pattern(speakers)
+    if pattern is not None:
+        cleaned = _squash(pattern.sub(" ", cleaned))
+    words = cleaned.split()
+    tokens: list[str] = []
+    owner: list[int] = []  # index in ``words`` that each token came from
+    for index, word in enumerate(words):
+        for token in quality.normalise_words(word):
+            tokens.append(token)
+            owner.append(index)
+
+    def find(phrase: str, begin: int) -> int:
+        wanted = quality.normalise_words(phrase)
+        if not wanted:
+            raise ValueError("empty reference phrase")
+        for i in range(begin, len(tokens) - len(wanted) + 1):
+            if tokens[i : i + len(wanted)] == wanted:
+                return i
+        raise ValueError(f"phrase not found in the reference text: {phrase!r}")
+
+    start = find(start_words, 0)
+    end = find(end_words, start)
+    last = len(quality.normalise_words(end_words)) - 1
+    return " ".join(words[owner[start] : owner[end + last] + 1])
+
+
+def read_reference(source_id: str, path: Path, manifest: dict) -> str:
+    """The reference text on disk, refused unless it matches the manifest's SHA-256."""
+    expected = manifest.get("sources", {}).get(source_id, {}).get("reference", {}).get("sha256")
+    raw = Path(path).read_bytes()
+    if expected is None or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"{source_id}: reference text does not match the manifest SHA-256")
+    return raw.decode("utf-8")
 
 
 def reference_text(path: Path) -> str:
@@ -242,8 +297,11 @@ def _cmd_reference(chosen: list[Source]) -> None:
         path = REFERENCE_DIR / f"{source.source_id}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text + "\n", encoding="utf-8", newline="\n")
-        span = reference_span(text, source.ref_start_words, source.ref_end_words)
+        span = reference_span(
+            text, source.ref_start_words, source.ref_end_words, speakers=speaker_names(source)
+        )
         manifest["sources"].setdefault(source.source_id, {})["reference"] = {
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "words_total": len(quality.normalise_words(text)),
             "words_in_segment": len(quality.normalise_words(span)),
         }
@@ -261,9 +319,10 @@ def _cmd_transcribe(chosen: list[Source]) -> None:
         cut_audio(_audio_path(source), wav, source.segment_start_s, source.segment_end_s)
         segments = transcribe(wav, language=source.language, model=model)
         reference = reference_span(
-            (REFERENCE_DIR / f"{source.source_id}.txt").read_text(encoding="utf-8"),
+            read_reference(source.source_id, REFERENCE_DIR / f"{source.source_id}.txt", manifest),
             source.ref_start_words,
             source.ref_end_words,
+            speakers=speaker_names(source),
         )
         record = transcript_record(source, segments, reference=reference, asr=asr)
         _dump(TRANSCRIPT_DIR / f"{source.source_id}.json", record)
