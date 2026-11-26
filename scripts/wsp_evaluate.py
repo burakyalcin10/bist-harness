@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import hashlib
 import json
 import re
 import shutil
@@ -60,6 +61,7 @@ INTENT_MISMATCH = "INTENT_MISMATCH"
 PRACTICE_LIMIT = 256  # the pre-registered practice set: turn_prompts(val.jsonl, limit=256)
 CHUNK = 16  # prompts per generate call (sized for the 4 GB laptop GPU)
 QUANT = "q8_0"
+MIN_FREE_GB = 5  # the pipeline refuses to start with less free disk
 RULE_TRIALS = 3
 RULE_RECORDS = 4  # W must beat L and R by this many records (mean of three trials)
 RULE_MATCH_DROP = 2  # outcome match may be this many records below L
@@ -447,6 +449,51 @@ def build_arm_weights(
     }
 
 
+def file_sha256(path: Path | None) -> str | None:
+    """SHA-256 of a file's bytes, None for no file."""
+    if path is None or not Path(path).is_file():
+        return None
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def folder_fingerprint(folder: Path) -> str:
+    """A cheap identity of a checkpoint folder: its file names and sizes."""
+    rows = sorted(f"{p.name}:{p.stat().st_size}" for p in Path(folder).iterdir() if p.is_file())
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def ollama_models() -> set[str]:
+    """The names of the models in the local Ollama (``:latest`` dropped)."""
+    names = set()
+    for line in export._run(["ollama", "list"]).splitlines()[1:]:
+        if line.split():
+            names.add(line.split()[0].removesuffix(":latest"))
+    return names
+
+
+def ollama_rm(name: str) -> None:
+    export._run(["ollama", "rm", name])
+
+
+def check_disk(path: Path, *, minimum_gb: float = MIN_FREE_GB, usage=shutil.disk_usage) -> float:
+    """Print the free space of the drive holding ``path``; ``RuntimeError`` below the minimum."""
+    probe = Path(path).resolve()
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    free = usage(probe)[2] / 1024**3
+    print(f"[wsp] disk free: {free:.1f} GB at {probe}", flush=True)
+    if free < minimum_gb:
+        raise RuntimeError(
+            f"only {free:.1f} GB free on the work drive; at least {minimum_gb:g} GB are needed "
+            "(one arm's weights and GGUF). Free some space and run again."
+        )
+    return free
+
+
 def materialise(
     target: str,
     arm_text: str,
@@ -460,20 +507,43 @@ def materialise(
     edits_path: Path | None = None,
     advice_path: Path | None = None,
     drop_weights: bool = False,
+    force: bool = False,
 ) -> dict:
     """Prepare one arm: weights -> GGUF q8_0 -> local Ollama (W and R with an edit), or just
     note which model it runs on (B0, L, N, P, a W/R without an edit). Writes ``arm.json``.
 
     The GGUF and Ollama steps are ``finetune.export``'s own (``convert_to_gguf``,
-    ``quantize_gguf``, ``register_gguf``). The f16 GGUF is deleted; the arm's ``weights/``
-    folder stays (the single-turn stage loads it) unless ``drop_weights``.
+    ``quantize_gguf``, ``register_gguf``). Disk: the f16 GGUF is deleted whether the
+    quantiser fails or succeeds, the q8_0 GGUF as soon as ``ollama create`` succeeded (the
+    blob lives in the Ollama store). The arm's ``weights/`` folder stays (the single-turn
+    stage loads it) unless ``drop_weights``.
+
+    Resumable: an ``arm.json`` whose ``inputs`` (arm, edit and advice hashes, base folder,
+    export settings) equal this call's, and whose Ollama model exists (when the arm has
+    one), is returned as it is with ``skipped`` set, unless ``force``.
     """
     arm, n = parse_arm(arm_text)
     folder = arm_dir(work, target, arm, n)
+    inputs = {
+        "arm": arm_label(arm, n),
+        "target": target,
+        "trial": n,
+        "edits_sha256": file_sha256(edits_path),
+        "advice_sha256": file_sha256(advice_path),
+        "base": folder_fingerprint(merged_dir),
+        "template_from": template_from,
+        "num_ctx": num_ctx,
+        "quant": QUANT,
+    }
+    saved = _read_json(folder / "arm.json")
+    if saved and not force and saved.get("inputs") == inputs:
+        if not saved.get("quant") or saved["model"] in ollama_models():
+            return {**saved, "skipped": True}
     folder.mkdir(parents=True, exist_ok=True)
     info = {
         "arm": arm_label(arm, n),
         "target": target,
+        "inputs": inputs,
         "no_edit": False,
         "edit_stats": None,
         "addendum": None,
@@ -485,14 +555,15 @@ def materialise(
         info.update(no_edit=built["no_edit"], edit_stats=built["edit_stats"])
         if not built["no_edit"]:
             name = arm_model(target, arm, n)
-            f16 = export.convert_to_gguf(
-                folder / "weights", folder / "model-f16.gguf", llama_cpp=Path(llama_cpp)
-            )
-            gguf = export.quantize_gguf(
-                f16, folder / f"model-{QUANT}.gguf", QUANT, llama_quantize=llama_quantize
-            )
-            f16.unlink(missing_ok=True)
+            f16 = folder / "model-f16.gguf"
+            gguf = folder / f"model-{QUANT}.gguf"
+            try:
+                export.convert_to_gguf(folder / "weights", f16, llama_cpp=Path(llama_cpp))
+                export.quantize_gguf(f16, gguf, QUANT, llama_quantize=llama_quantize)
+            finally:
+                f16.unlink(missing_ok=True)
             export.register_gguf(gguf, name=name, template_from=template_from, num_ctx=num_ctx)
+            gguf.unlink(missing_ok=True)
             info.update(quant=QUANT, weights=str(folder / "weights"))
             if drop_weights:
                 shutil.rmtree(folder / "weights", ignore_errors=True)
@@ -748,11 +819,211 @@ def write_table(
     return text
 
 
+# --- stages as functions (the commands and the pipeline call these) ---------------------
+def single_turn_stage(
+    target: str,
+    arm_text: str,
+    *,
+    work: Path,
+    data: Path,
+    set_name: str,
+    model_dir: Path | None = None,
+    limit: int | None = None,
+    chunk: int = CHUNK,
+) -> dict:
+    """Single-turn rates of one arm on one set; writes ``single-turn-<set>.json`` (and the
+    outputs) into the arm folder."""
+    from bist_harness.wsp.forward import Model
+
+    arm, n = parse_arm(arm_text)
+    info = load_arm(work, target, arm_text)
+    folder = arm_dir(work, target, arm, n)
+    model_dir = model_dir or folder / "weights"
+    practice = set_name == "practice"
+    prompts = prompts_for(
+        data, target, limit=limit or (PRACTICE_LIMIT if practice else None), all_kinds=practice
+    )
+    model = Model.load(model_dir)
+    result = evaluate_single_turn(
+        model, prompts, target, addendum=info.get("addendum"), chunk=chunk
+    )
+    del model
+    outputs = result.pop("outputs")
+    result.update(arm=info["arm"], set=set_name)
+    _write_json(folder / f"single-turn-{set_name}.json", result)
+    with (folder / f"single-turn-{set_name}.outputs.jsonl").open(
+        "w", encoding="utf-8", newline="\n"
+    ) as handle:
+        for row in outputs:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(
+        f"[wsp] {info['arm']} {set_name}: {result['turns']} turns, score {result['score']}",
+        flush=True,
+    )
+    return result
+
+
+def _run_records(run: Path) -> list[dict]:
+    lines = (run / "records.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def newest_complete_run(folder: Path, expected: int) -> Path | None:
+    """The arm newest ``eval-*`` folder when it holds ``expected`` experiment-D records."""
+    runs = sorted(p for p in Path(folder).glob("eval-*") if (p / "records.jsonl").is_file())
+    if not runs:
+        return None
+    records = [r for r in _run_records(runs[-1]) if r.get("experiment") == "D"]
+    return runs[-1] if len(records) >= expected else None
+
+
+def harness_stage(
+    target: str,
+    arm_text: str,
+    *,
+    work: Path,
+    questions_file: Path,
+    today: str,
+    base_url: str = DEFAULT_BASE_URL,
+    repeats: int = 2,
+    timeout: float = 600.0,
+    force: bool = False,
+) -> dict:
+    """Harness metrics of one arm; writes ``harness.json``. An arm whose newest ``eval-*``
+    folder already has every record (questions x repeats) is not run again unless ``force``."""
+    arm, n = parse_arm(arm_text)
+    info = load_arm(work, target, arm_text)
+    folder = arm_dir(work, target, arm, n)
+    expected = len(load_question_set(Path(questions_file))) * repeats
+    run = None if force else newest_complete_run(folder, expected)
+    if run is not None:
+        print(f"[wsp] {info['arm']} harness: complete in {run.name}, skipped", flush=True)
+        metrics = harness_metrics(_run_records(run))
+    else:
+        stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        run = folder / f"eval-{stamp}"
+        metrics = run_harness(
+            info["model"],
+            questions_file=questions_file,
+            out_dir=run,
+            today=today,
+            base_url=base_url,
+            repeats=repeats,
+            addendum=info.get("addendum"),
+            timeout=timeout,
+        )
+    metrics.update(arm=info["arm"], model=info["model"], run=run.name)
+    _write_json(folder / "harness.json", metrics)
+    print(
+        f"[wsp] {info['arm']} harness: {metrics['defect_records']} / {metrics['records']} "
+        "records with an INTENT_MISMATCH call",
+        flush=True,
+    )
+    return metrics
+
+
+def run_pipeline(
+    target: str,
+    arm_text: str,
+    *,
+    merged_dir: Path,
+    work: Path,
+    llama_cpp: Path,
+    llama_quantize: Path | None,
+    template_from: str,
+    num_ctx: int,
+    practice_data: Path,
+    sealed_data: Path,
+    questions_file: Path,
+    edits_path: Path | None = None,
+    advice_path: Path | None = None,
+    model_dir: Path | None = None,
+    base_url: str = DEFAULT_BASE_URL,
+    repeats: int = 2,
+    today: str | None = None,
+    timeout: float = 600.0,
+    rm_model: bool = False,
+    force: bool = False,
+    min_free_gb: float = MIN_FREE_GB,
+    chunk: int = CHUNK,
+) -> dict:
+    """One arm start to finish, cleaning up behind itself so one arm is on disk at a time:
+    materialise -> single-turn (practice, sealed) -> delete the arm weights/ -> harness
+    -> with ``rm_model``, ``ollama rm`` the arm model once its harness records are complete.
+
+    Every stage whose result is already on disk is skipped (``force`` redoes all). The
+    weights of a W/R arm are rebuilt (no export) when a single-turn set is missing but an
+    earlier run deleted them. ``model_dir`` is the checkpoint the single-turn stage loads
+    for arms without their own weights (B0; default: ``merged_dir``).
+    """
+    check_disk(work, minimum_gb=min_free_gb)
+    arm, n = parse_arm(arm_text)
+    folder = arm_dir(work, target, arm, n)
+    sets = {"practice": practice_data, "sealed": sealed_data}
+    todo = [name for name in sets if force or not (folder / f"single-turn-{name}.json").is_file()]
+    harness_todo = force or not (folder / "harness.json").is_file()
+    info = load_arm(work, target, arm_text)
+    if todo or harness_todo:
+        info = materialise(
+            target,
+            arm_text,
+            merged_dir=merged_dir,
+            work=work,
+            llama_cpp=llama_cpp,
+            llama_quantize=llama_quantize,
+            template_from=template_from,
+            num_ctx=num_ctx,
+            edits_path=edits_path,
+            advice_path=advice_path,
+            force=force,
+        )
+    own_weights = arm in ("W", "R") and not info["no_edit"]
+    if todo:
+        if own_weights:
+            source = folder / "weights"
+            if not source.is_dir():
+                build_arm_weights(merged_dir, source, arm, n, edits_path)
+        elif arm == "B0" and model_dir is None:
+            raise ValueError("the B0 arm needs --model-dir (the merged base checkpoint)")
+        else:
+            source = model_dir or merged_dir
+        for name in todo:
+            single_turn_stage(
+                target,
+                arm_text,
+                work=work,
+                data=sets[name],
+                set_name=name,
+                model_dir=source,
+                chunk=chunk,
+            )
+    if own_weights:
+        shutil.rmtree(folder / "weights", ignore_errors=True)
+    result = None
+    if harness_todo:
+        result = harness_stage(
+            target,
+            arm_text,
+            work=work,
+            questions_file=questions_file,
+            base_url=base_url,
+            repeats=repeats,
+            today=today or datetime.date.today().isoformat(),
+            timeout=timeout,
+            force=force,
+        )
+    if rm_model and own_weights and info["model"] in ollama_models():
+        ollama_rm(info["model"])
+        print(f"[wsp] {info['arm']}: removed {info['model']} from Ollama", flush=True)
+    return result or _read_json(folder / "harness.json") or {}
+
+
 # --- command line -----------------------------------------------------------------------------
 def _cmd_materialise(args) -> int:
     if args.num_ctx is None:
         print("[wsp] --num-ctx is needed (the num_ctx of L's export.json)", file=sys.stderr)
         return 2
+    check_disk(args.work, minimum_gb=args.min_free_gb)
     info = materialise(
         args.target,
         args.arm,
@@ -765,66 +1036,73 @@ def _cmd_materialise(args) -> int:
         edits_path=args.edits,
         advice_path=args.advice,
         drop_weights=args.drop_weights,
+        force=args.force,
     )
     print(
-        f"[wsp] {info['arm']}: model {info['model']}" + (" (no edit)" if info["no_edit"] else ""),
+        f"[wsp] {info['arm']}: model {info['model']}"
+        + (" (no edit)" if info["no_edit"] else "")
+        + (" (unchanged inputs, skipped)" if info.get("skipped") else ""),
         flush=True,
     )
     return 0
 
 
 def _cmd_single_turn(args) -> int:
-    from bist_harness.wsp.forward import Model
-
-    arm, n = parse_arm(args.arm)
-    info = load_arm(args.work, args.target, args.arm)
-    model_dir = args.model_dir or (arm_dir(args.work, args.target, arm, n) / "weights")
-    practice = args.set == "practice"
-    prompts = prompts_for(
-        args.data,
+    single_turn_stage(
         args.target,
-        limit=args.limit or (PRACTICE_LIMIT if practice else None),
-        all_kinds=practice,
-    )
-    result = evaluate_single_turn(
-        Model.load(model_dir), prompts, args.target, addendum=info.get("addendum"), chunk=args.chunk
-    )
-    folder = arm_dir(args.work, args.target, arm, n)
-    outputs = result.pop("outputs")
-    result.update(arm=info["arm"], set=args.set)
-    _write_json(folder / f"single-turn-{args.set}.json", result)
-    with (folder / f"single-turn-{args.set}.outputs.jsonl").open(
-        "w", encoding="utf-8", newline="\n"
-    ) as handle:
-        for row in outputs:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(
-        f"[wsp] {info['arm']} {args.set}: {result['turns']} turns, score {result['score']}",
-        flush=True,
+        args.arm,
+        work=args.work,
+        data=args.data,
+        set_name=args.set,
+        model_dir=args.model_dir,
+        limit=args.limit,
+        chunk=args.chunk,
     )
     return 0
 
 
 def _cmd_harness(args) -> int:
-    arm, n = parse_arm(args.arm)
-    info = load_arm(args.work, args.target, args.arm)
-    folder = arm_dir(args.work, args.target, arm, n)
-    metrics = run_harness(
-        info["model"],
+    harness_stage(
+        args.target,
+        args.arm,
+        work=args.work,
         questions_file=args.questions_file,
-        out_dir=folder / "harness-run",
-        today=args.today,
         base_url=args.base_url,
         repeats=args.repeats,
-        addendum=info.get("addendum"),
+        today=args.today,
         timeout=args.timeout,
+        force=args.force,
     )
-    metrics.update(arm=info["arm"], model=info["model"], run="harness-run")
-    _write_json(folder / "harness.json", metrics)
-    print(
-        f"[wsp] {info['arm']} harness: {metrics['defect_records']} / {metrics['records']} "
-        "records with an INTENT_MISMATCH call",
-        flush=True,
+    return 0
+
+
+def _cmd_pipeline(args) -> int:
+    if args.num_ctx is None:
+        print("[wsp] --num-ctx is needed (the num_ctx of L's export.json)", file=sys.stderr)
+        return 2
+    run_pipeline(
+        args.target,
+        args.arm,
+        merged_dir=args.merged,
+        work=args.work,
+        llama_cpp=args.llama_cpp,
+        llama_quantize=args.llama_quantize or export.default_quantizer(),
+        template_from=args.template_from,
+        num_ctx=args.num_ctx,
+        practice_data=args.practice_data,
+        sealed_data=args.sealed_data,
+        questions_file=args.questions_file,
+        edits_path=args.edits,
+        advice_path=args.advice,
+        model_dir=args.model_dir,
+        base_url=args.base_url,
+        repeats=args.repeats,
+        today=args.today,
+        timeout=args.timeout,
+        rm_model=args.rm_model,
+        force=args.force,
+        min_free_gb=args.min_free_gb,
+        chunk=args.chunk,
     )
     return 0
 
@@ -857,6 +1135,8 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--template-from", default="qwen3.5:0.8b")
     m.add_argument("--num-ctx", type=int, help="the num_ctx of L's export.json")
     m.add_argument("--drop-weights", action="store_true", help="delete weights/ after the export")
+    m.add_argument("--force", action="store_true", help="redo an arm with unchanged inputs")
+    m.add_argument("--min-free-gb", type=float, default=MIN_FREE_GB)
     m.set_defaults(func=_cmd_materialise)
 
     s = sub.add_parser("single-turn", help="single-turn rates, transformers bf16")
@@ -877,7 +1157,33 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--repeats", type=int, default=2)
     h.add_argument("--today", default=datetime.date.today().isoformat())
     h.add_argument("--timeout", type=float, default=600.0)
+    h.add_argument("--force", action="store_true", help="run although the records are complete")
     h.set_defaults(func=_cmd_harness)
+
+    pl = sub.add_parser(
+        "pipeline", help="one arm: materialise, single-turn, delete weights, harness, cleanup"
+    )
+    common(pl)
+    pl.add_argument("--merged", type=Path, required=True, help="the merged L checkpoint folder")
+    pl.add_argument("--model-dir", type=Path, help="checkpoint for b0 (default: --merged)")
+    pl.add_argument("--edits", type=Path)
+    pl.add_argument("--advice", type=Path)
+    pl.add_argument("--llama-cpp", type=Path, default=Path("tools/llama.cpp"))
+    pl.add_argument("--llama-quantize", type=Path)
+    pl.add_argument("--template-from", default="qwen3.5:0.8b")
+    pl.add_argument("--num-ctx", type=int, help="the num_ctx of L's export.json")
+    pl.add_argument("--practice-data", type=Path, required=True, help="val.jsonl")
+    pl.add_argument("--sealed-data", type=Path, required=True, help="test.jsonl")
+    pl.add_argument("--questions-file", type=Path, required=True, help="dev60.jsonl")
+    pl.add_argument("--base-url", default=DEFAULT_BASE_URL, help="the local Ollama only")
+    pl.add_argument("--repeats", type=int, default=2)
+    pl.add_argument("--today", default=datetime.date.today().isoformat())
+    pl.add_argument("--timeout", type=float, default=600.0)
+    pl.add_argument("--chunk", type=int, default=CHUNK)
+    pl.add_argument("--rm-model", action="store_true", help="ollama rm the arm model at the end")
+    pl.add_argument("--force", action="store_true", help="redo every stage")
+    pl.add_argument("--min-free-gb", type=float, default=MIN_FREE_GB)
+    pl.set_defaults(func=_cmd_pipeline)
 
     t = sub.add_parser("table", help="docs/results/<date>-wsp-experiment.md and the 9B rule")
     common(t, need_target=False)

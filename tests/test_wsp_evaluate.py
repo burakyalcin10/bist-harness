@@ -746,3 +746,316 @@ def test_cli_has_the_four_stages():
                 "m",
             ]
         )
+
+
+# --- round 2: resume per arm, one arm on disk at a time ----------------------------------------------
+class Exporter:
+    """Records the export helpers' calls and writes small stand-in GGUF files."""
+
+    def __init__(self, ev, monkeypatch, *, fail_quantize=False):
+        self.calls: list = []
+        self.models: set = set()
+        self.fail_quantize = fail_quantize
+        self.ev = ev
+        monkeypatch.setattr(ev.export, "convert_to_gguf", self.convert)
+        monkeypatch.setattr(ev.export, "quantize_gguf", self.quantize)
+        monkeypatch.setattr(ev.export, "register_gguf", self.register)
+        monkeypatch.setattr(ev, "ollama_models", lambda: set(self.models))
+
+    def convert(self, merged_dir, gguf_path, *, llama_cpp):
+        self.calls.append("convert")
+        Path(gguf_path).write_bytes(b"f16")
+        return Path(gguf_path)
+
+    def quantize(self, f16, out, quant, *, llama_quantize):
+        self.calls.append("quantize")
+        if self.fail_quantize:
+            raise RuntimeError("quantize failed")
+        Path(out).write_bytes(b"q8")
+        return Path(out)
+
+    def register(self, gguf, *, name, template_from, num_ctx):
+        found = sorted(p.name for p in Path(gguf).parent.glob("*.gguf"))
+        self.calls.append(("register", name, found))
+        self.models.add(name)
+        return Path(gguf).parent / "Modelfile"
+
+
+def mat_kwargs(tmp_path, merged, **extra):
+    return {
+        "merged_dir": merged,
+        "work": tmp_path / "work",
+        "llama_cpp": Path("l"),
+        "llama_quantize": Path("q"),
+        "template_from": "t",
+        "num_ctx": 1,
+        **extra,
+    }
+
+
+def test_check_disk_refuses_below_the_minimum(tmp_path, capsys):
+    ev = _script()
+
+    def usage(path):
+        return (100, 90, 4 * 1024**3)
+
+    with pytest.raises(RuntimeError, match=r"4\.0 GB free.*at least 5"):
+        ev.check_disk(tmp_path, usage=usage)
+    ok = ev.check_disk(tmp_path / "not" / "yet", usage=lambda p: (1, 1, 17 * 1024**3))
+    assert ok == pytest.approx(17.0)
+    assert "17.0 GB" in capsys.readouterr().out
+    ev.check_disk(tmp_path, minimum_gb=2, usage=usage)  # 4 GB is enough for a 2 GB minimum
+
+
+def test_materialise_deletes_ggufs_and_resumes_only_on_the_same_inputs(tmp_path, monkeypatch):
+    import torch
+    from safetensors.torch import save_file
+
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    kw = mat_kwargs(tmp_path, merged, edits_path=edits_path)
+    first = ev.materialise("defect", "w1", **kw)
+    expected = ["convert", "quantize", ("register", "bist-0p8b-defect-w1", ["model-q8_0.gguf"])]
+    assert ex.calls == expected
+    folder = tmp_path / "work" / "defect" / "w1"
+    assert list(folder.glob("*.gguf")) == []  # the blob lives in the Ollama store now
+    assert first["inputs"]["edits_sha256"] and first.get("skipped") is not True
+    # same inputs, model present: nothing is redone
+    ex.calls.clear()
+    again = ev.materialise("defect", "w1", **kw)
+    assert ex.calls == [] and again["skipped"] is True and again["model"] == first["model"]
+    # --force redoes it
+    ev.materialise("defect", "w1", force=True, **kw)
+    assert ex.calls[0] == "convert"
+    # the model is gone from Ollama: redone
+    ex.calls.clear()
+    ex.models.clear()
+    ev.materialise("defect", "w1", **kw)
+    assert ex.calls[0] == "convert"
+    # another edit (other sha): redone
+    ex.calls.clear()
+    other = tmp_path / "other.safetensors"
+    t = base[NAME_A].clone()
+    t[1, :3] += torch.tensor([0.07, -0.07, 0.07], dtype=torch.bfloat16)
+    save_file({NAME_A: t}, other)
+    ev.materialise("defect", "w1", **mat_kwargs(tmp_path, merged, edits_path=other))
+    assert ex.calls[0] == "convert"
+    # another base checkpoint: redone
+    ex.calls.clear()
+    other_base = tmp_path / "merged2"
+    tiny_checkpoint(other_base)
+    (other_base / "extra.json").write_text("{}", encoding="utf-8")
+    ev.materialise("defect", "w1", **mat_kwargs(tmp_path, other_base, edits_path=other))
+    assert ex.calls[0] == "convert"
+
+
+def test_materialise_without_an_export_resumes_on_the_same_inputs(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    Exporter(ev, monkeypatch)
+    advice = tmp_path / "advice.md"
+    advice.write_text("Use the sector.\n", encoding="utf-8")
+    kw = mat_kwargs(tmp_path, merged, advice_path=advice)
+    assert ev.materialise("defect", "p1", **kw).get("skipped") is not True
+    assert ev.materialise("defect", "p1", **kw)["skipped"] is True
+    advice.write_text("Another advice.\n", encoding="utf-8")
+    again = ev.materialise("defect", "p1", **kw)
+    assert again.get("skipped") is not True and again["addendum"] == "Another advice."
+
+
+def test_materialise_removes_the_f16_gguf_when_quantising_fails(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    Exporter(ev, monkeypatch, fail_quantize=True)
+    with pytest.raises(RuntimeError, match="quantize failed"):
+        ev.materialise("defect", "w1", **mat_kwargs(tmp_path, merged, edits_path=edits_path))
+    assert list((tmp_path / "work" / "defect" / "w1").glob("*.gguf")) == []
+
+
+def write_run_dir(folder: Path, name: str, count: int, experiment: str = "D"):
+    out = folder / name
+    out.mkdir(parents=True)
+    rows = [harness_record(experiment, f"Q{i}") for i in range(count)]
+    (out / "records.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+
+
+def test_harness_stage_skips_an_arm_whose_newest_run_is_complete(tmp_path, monkeypatch):
+    ev = _script()
+    ran = []
+
+    def fake_run(model, **kw):
+        ran.append((model, kw["out_dir"].name))
+        write_run_dir(kw["out_dir"].parent, kw["out_dir"].name, 4)
+        return {"records": 4, "defect_records": 0}
+
+    monkeypatch.setattr(ev, "run_harness", fake_run)
+    monkeypatch.setattr(ev, "load_question_set", lambda path: [{"id": "A"}, {"id": "B"}])
+    kw = {
+        "work": tmp_path / "work",
+        "questions_file": tmp_path / "dev60.jsonl",
+        "base_url": ev.DEFAULT_BASE_URL,
+        "repeats": 2,
+        "today": "2026-11-26",
+        "timeout": 1.0,
+    }
+    folder = tmp_path / "work" / "defect" / "l"
+    write_run_dir(folder, "eval-20260101T000000Z", 3)  # an older, incomplete run
+    first = ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1 and ran[0][0] == "bist-0p8b-r16" and first["records"] == 4
+    assert (folder / "harness.json").is_file()
+    # the newest eval dir is complete now: no second run
+    second = ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1 and second["records"] == 4
+    # harness.json lost but the records are complete: rebuilt from them, no run
+    (folder / "harness.json").unlink()
+    third = ev.harness_stage("defect", "l", **kw)
+    assert len(ran) == 1 and third["records"] == 4 and (folder / "harness.json").is_file()
+    # --force runs again, into a newer dir
+    ev.harness_stage("defect", "l", force=True, **kw)
+    assert len(ran) == 2
+
+
+def pipeline_kwargs(tmp_path, merged, **extra):
+    return {
+        "target": "defect",
+        "arm_text": "w1",
+        "merged_dir": merged,
+        "work": tmp_path / "work",
+        "llama_cpp": Path("l"),
+        "llama_quantize": Path("q"),
+        "template_from": "t",
+        "num_ctx": 1,
+        "practice_data": Path("val.jsonl"),
+        "sealed_data": Path("test.jsonl"),
+        "questions_file": Path("dev60.jsonl"),
+        **extra,
+    }
+
+
+def patch_stages(ev, monkeypatch, events: list):
+    monkeypatch.setattr(ev, "check_disk", lambda *a, **k: events.append("disk") or 20.0)
+    monkeypatch.setattr(ev, "ollama_rm", lambda name: events.append(("rm", name)))
+
+    def single(target, arm_text, *, work, data, set_name, model_dir=None, **kw):
+        files = sorted(p.name for p in Path(model_dir).glob("*.safetensors"))
+        events.append(("single", set_name, files))
+        arm, n = ev.parse_arm(arm_text)
+        folder = ev.arm_dir(work, target, arm, n)
+        ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1})
+        return {"turns": 1}
+
+    def harness(target, arm_text, *, work, **kw):
+        arm, n = ev.parse_arm(arm_text)
+        folder = ev.arm_dir(work, target, arm, n)
+        ggufs = sorted(p.name for p in folder.glob("*.gguf"))
+        events.append(("harness", (folder / "weights").exists(), ggufs))
+        ev._write_json(folder / "harness.json", {"records": 4})
+        return {"records": 4}
+
+    monkeypatch.setattr(ev, "single_turn_stage", single)
+    monkeypatch.setattr(ev, "harness_stage", harness)
+
+
+def test_pipeline_cleans_up_behind_itself_and_resumes(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    folder = tmp_path / "work" / "defect" / "w1"
+    kw = pipeline_kwargs(tmp_path, merged, edits_path=edits_path, rm_model=True)
+    ev.run_pipeline(**kw)
+    assert events[0] == "disk"
+    # single-turn ran on the arm's own weights; they were gone before the harness started
+    assert events[1:3] == [
+        ("single", "practice", ["model.safetensors"]),
+        ("single", "sealed", ["model.safetensors"]),
+    ]
+    assert events[3] == ("harness", False, [])
+    assert events[4] == ("rm", "bist-0p8b-defect-w1")
+    assert not (folder / "weights").exists() and list(folder.glob("*.gguf")) == []
+    assert (folder / "arm.json").is_file() and ex.calls[0] == "convert"
+    # a second run: single-turn and harness results are on disk, nothing is rebuilt
+    events.clear()
+    ex.calls.clear()
+    ex.models.discard("bist-0p8b-defect-w1")  # --rm-model removed it from Ollama
+    ev.run_pipeline(**kw)
+    assert "single" not in [e[0] for e in events if isinstance(e, tuple)]
+    assert ex.calls == []
+
+
+def test_pipeline_without_rm_model_keeps_the_ollama_model(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    ev.run_pipeline(**pipeline_kwargs(tmp_path, merged, edits_path=edits_path))
+    assert not [e for e in events if isinstance(e, tuple) and e[0] == "rm"]
+
+
+def test_pipeline_n_arm_uses_the_merged_folder_and_removes_no_model(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    ev.run_pipeline(**pipeline_kwargs(tmp_path, merged, arm_text="n1", rm_model=True))
+    assert events[1] == ("single", "practice", ["model.safetensors"])
+    assert not [e for e in events if isinstance(e, tuple) and e[0] == "rm"]
+    assert merged.joinpath("model.safetensors").is_file()  # L's own folder is never deleted
+
+
+def test_pipeline_rebuilds_deleted_weights_when_single_turn_is_missing(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    kw = pipeline_kwargs(tmp_path, merged, edits_path=edits_path)
+    ev.run_pipeline(**kw)
+    folder = tmp_path / "work" / "defect" / "w1"
+    (folder / "single-turn-sealed.json").unlink()  # one set is missing, the weights are gone
+    (folder / "harness.json").unlink()
+    events.clear()
+    ex.calls.clear()
+    ev.run_pipeline(**kw)
+    assert ("single", "sealed", ["model.safetensors"]) in events
+    assert not (folder / "weights").exists()
+    assert ex.calls == []  # the model still exists in Ollama: only the weights were rebuilt
+
+
+def test_cli_pipeline_and_force_options():
+    ev = _script()
+    parser = ev.build_parser()
+    args = parser.parse_args(
+        ["pipeline", "--target", "defect", "--arm", "w1", "--merged", "m", "--edits", "e"]
+        + ["--num-ctx", "8", "--practice-data", "v", "--sealed-data", "t"]
+        + ["--questions-file", "d", "--rm-model", "--force"]
+    )
+    assert args.rm_model is True and args.force is True and callable(args.func)
+    assert args.min_free_gb == 5
+    base = ["--target", "defect", "--arm", "w1"]
+    mat = parser.parse_args(["materialise", *base, "--merged", "m", "--num-ctx", "1", "--force"])
+    har = parser.parse_args(["harness", *base, "--questions-file", "d", "--force"])
+    assert mat.force is True and har.force is True
