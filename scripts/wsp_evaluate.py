@@ -187,10 +187,23 @@ class AddendumClient:
 
 
 # --- sealed / practice single turn ------------------------------------------------------------
-def prompts_for(path: Path, target: str, *, limit: int | None = None, all_kinds: bool = False):
+def prompts_for(
+    path: Path,
+    target: str,
+    *,
+    limit: int | None = None,
+    all_kinds: bool = False,
+    focus: bool = False,
+):
     """Turn prompts of ``path`` for ``target``: its kinds only, or (``all_kinds``) all three
-    kinds as the pre-registered practice set draws them (``limit`` then applies to all)."""
+    kinds as the pre-registered practice set draws them (``limit`` then applies to all).
+
+    ``focus``: only the target eligible prompts (``is_focus_prompt``), all of them; ``limit``
+    and ``all_kinds`` do not apply."""
     records = read_jsonl(Path(path))
+    if focus:
+        every = turn_prompts(records, kinds=TARGET_KINDS[target], limit=len(records))
+        return [p for p in every if is_focus_prompt(p, target)]
     kinds = KINDS if all_kinds else TARGET_KINDS[target]
     return turn_prompts(records, kinds=kinds, limit=limit or len(records))
 
@@ -219,6 +232,22 @@ def _ratio(hits: int, n: int) -> dict:
     return {"hits": hits, "n": n, "rate": hits / n if n else None}
 
 
+def names_ticker_by_code(prompt: TurnPrompt, wanted: str) -> bool:
+    """The question writes the ticker ``wanted`` as a word (not only a company name)."""
+    return bool(re.search(rf"\b{re.escape(wanted)}\b", _question(prompt), re.IGNORECASE))
+
+
+def is_focus_prompt(prompt: TurnPrompt, target: str) -> bool:
+    """The target eligible prompts: defect, a tool turn in the sector state; capability, an
+    intent turn whose ticker the question gives by company name only."""
+    if target == "defect":
+        return prompt.kind == "tool" and prompt.reference.get("state") == SECTOR_STATE
+    if prompt.kind != "intent":
+        return False
+    wanted = _ticker(prompt.reference["target"])
+    return wanted is not None and not names_ticker_by_code(prompt, wanted)
+
+
 def ticker_accuracy(prompts, outputs) -> dict:
     """Ticker accuracy of intent turns, all and split by how the question names the stock:
     by its code (the code is a word of the question) or by its company name."""
@@ -228,7 +257,7 @@ def ticker_accuracy(prompts, outputs) -> dict:
         if wanted is None:
             continue
         hit = _ticker(output) == wanted
-        by_code = re.search(rf"\b{re.escape(wanted)}\b", _question(prompt), re.IGNORECASE)
+        by_code = names_ticker_by_code(prompt, wanted)
         for bucket in (both, code if by_code else name):
             bucket[0] += hit
             bucket[1] += 1
@@ -725,6 +754,16 @@ def _target_cells(target: str, d: dict) -> list[str]:
     return [ticker(practice), ticker(sealed), raw]
 
 
+def _mode_label(arms: dict, which: str) -> str:
+    """Which prompts a single-turn column used: focus, the full set, or both (mixed)."""
+    modes = {bool(d[which].get("focus", False)) for d in arms.values() if d[which]}
+    if not modes:
+        return ""
+    if modes == {True}:
+        return " [focus: eligible prompts only]"
+    return " [full set]" if modes == {False} else " [mixed focus and full]"
+
+
 def _target_section(root: Path, target: str, tokens: dict | None) -> tuple[list[str], dict]:
     arms = _collect(root, target)
     if target == "defect":
@@ -741,6 +780,8 @@ def _target_section(root: Path, target: str, tokens: dict | None) -> tuple[list[
             "Sealed harness: ticker accuracy raw",
         ]
         title = "Capability target: ticker from a company name"
+    heads[0] += _mode_label(arms, "practice")
+    heads[1] += _mode_label(arms, "sealed")
     lines = [
         f"## {title}",
         "",
@@ -861,12 +902,17 @@ def write_table(
 
 
 # --- stages as functions (the commands and the pipeline call these) ---------------------
-def single_turn_key(set_name: str, data: Path, limit: int | None, chunk: int) -> dict:
+def single_turn_key(
+    set_name: str, data: Path, limit: int | None, chunk: int, focus: bool = False
+) -> dict:
     """What a single-turn result depends on besides the arm: the data file (hashed now, only
-    when it exists), the effective prompt limit and the chunk size."""
+    when it exists), the effective prompt limit (none in focus mode), the chunk size and
+    the focus mode."""
     effective = limit or (PRACTICE_LIMIT if set_name == "practice" else None)
+    effective = None if focus else effective
     return {
         "set": set_name,
+        "focus": focus,
         "data_sha256": file_sha256(Path(data)),
         "limit": effective,
         "chunk": chunk,
@@ -902,9 +948,10 @@ def single_turn_stage(
     model_dir: Path | None = None,
     limit: int | None = None,
     chunk: int = CHUNK,
+    focus: bool = False,
 ) -> dict:
     """Single-turn rates of one arm on one set; writes ``single-turn-<set>.json`` (and the
-    outputs) into the arm folder."""
+    outputs) into the arm folder. ``focus``: only the target eligible prompts, no limit."""
     from bist_harness.wsp.forward import Model
 
     arm, n = parse_arm(arm_text)
@@ -913,7 +960,11 @@ def single_turn_stage(
     model_dir = model_dir or folder / "weights"
     practice = set_name == "practice"
     prompts = prompts_for(
-        data, target, limit=limit or (PRACTICE_LIMIT if practice else None), all_kinds=practice
+        data,
+        target,
+        limit=limit or (PRACTICE_LIMIT if practice else None),
+        all_kinds=practice,
+        focus=focus,
     )
     model = Model.load(model_dir)
     result = evaluate_single_turn(
@@ -926,7 +977,8 @@ def single_turn_stage(
         set=set_name,
         model=info["model"],
         inputs_hash=info.get("inputs_hash"),
-        key=single_turn_key(set_name, data, limit, chunk),
+        focus=focus,
+        key=single_turn_key(set_name, data, limit, chunk, focus),
     )
     _write_json(folder / f"single-turn-{set_name}.json", result)
     with (folder / f"single-turn-{set_name}.outputs.jsonl").open(
@@ -1076,6 +1128,7 @@ def run_pipeline(
     min_free_gb: float = MIN_FREE_GB,
     chunk: int = CHUNK,
     limit: int | None = None,
+    focus: bool = False,
 ) -> dict:
     """One arm start to finish, cleaning up behind itself so one arm is on disk at a time:
     materialise -> single-turn (practice, sealed) -> delete the arm weights/ -> harness
@@ -1110,7 +1163,7 @@ def run_pipeline(
 
     def single_valid(name: str) -> bool:
         saved = _read_json(folder / f"single-turn-{name}.json")
-        wanted = single_turn_key(name, sets[name], set_limit(name), chunk)
+        wanted = single_turn_key(name, sets[name], set_limit(name), chunk, focus)
         return bool(
             current
             and saved
@@ -1159,6 +1212,7 @@ def run_pipeline(
                 model_dir=source,
                 limit=set_limit(name),
                 chunk=chunk,
+                focus=focus,
             )
     if own_weights:
         shutil.rmtree(folder / "weights", ignore_errors=True)
@@ -1221,6 +1275,7 @@ def _cmd_single_turn(args) -> int:
         model_dir=args.model_dir,
         limit=args.limit,
         chunk=args.chunk,
+        focus=args.focus,
     )
     return 0
 
@@ -1268,6 +1323,7 @@ def _cmd_pipeline(args) -> int:
         min_free_gb=args.min_free_gb,
         chunk=args.chunk,
         limit=args.limit,
+        focus=args.focus,
     )
     return 0
 
@@ -1313,6 +1369,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--model-dir", type=Path, help="default: the arm's weights/ folder")
     s.add_argument("--limit", type=int, help="practice: 256 prompts over all kinds (the default)")
     s.add_argument("--chunk", type=int, default=CHUNK)
+    s.add_argument(
+        "--focus",
+        action="store_true",
+        help="only the target eligible prompts, no limit (defect: sector tool turns; "
+        "capability: company-name intents)",
+    )
     s.set_defaults(func=_cmd_single_turn)
 
     h = sub.add_parser("harness", help="dev60, experiment D, 2 repeats, the local Ollama")
@@ -1345,6 +1407,12 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--today", default=datetime.date.today().isoformat())
     pl.add_argument("--timeout", type=float, default=600.0)
     pl.add_argument("--chunk", type=int, default=CHUNK)
+    pl.add_argument(
+        "--focus",
+        action="store_true",
+        help="only the target eligible prompts, no limit (defect: sector tool turns; "
+        "capability: company-name intents)",
+    )
     pl.add_argument("--limit", type=int, help="practice prompts (default 256 over all kinds)")
     pl.add_argument("--rm-model", action="store_true", help="ollama rm the arm model at the end")
     pl.add_argument("--force", action="store_true", help="redo every stage")

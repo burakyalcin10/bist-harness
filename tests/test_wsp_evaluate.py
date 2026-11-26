@@ -966,7 +966,9 @@ def patch_stages(ev, monkeypatch, events: list, *, valid_harness: bool = True):
         folder = ev.arm_dir(work, target, arm, n)
         info = ev.load_arm(work, target, arm_text)
         stamp = {"inputs_hash": info.get("inputs_hash"), "model": info["model"]}
-        key = ev.single_turn_key(set_name, data, kw.get("limit"), kw.get("chunk", ev.CHUNK))
+        key = ev.single_turn_key(
+            set_name, data, kw.get("limit"), kw.get("chunk", ev.CHUNK), kw.get("focus", False)
+        )
         ev._write_json(folder / f"single-turn-{set_name}.json", {"turns": 1, **stamp, "key": key})
         return {"turns": 1}
 
@@ -1299,3 +1301,176 @@ def test_pipeline_reruns_single_turn_for_other_limit_chunk_or_data(tmp_path, mon
     ev._write_json(folder / "single-turn-practice.json", saved)
     ev.run_pipeline(**kw, limit=100, chunk=4)
     assert singles() == ["practice"]
+
+
+# --- round 5: --focus runs only the target's eligible single-turn prompts ------------------------------
+def focus_records(tmp_path: Path) -> Path:
+    from bist_harness.finetune.record import write_jsonl
+
+    gubrf = intent_record(1, "GUBRF")
+    named = dataclasses.replace(
+        gubrf,
+        messages=[gubrf.messages[0], {"role": "user", "content": "Gübre Fabrikaları nasıl?"}],
+    )
+    call = (
+        "rank_sector_relative_strength",
+        {"sector": "Real Estate", "horizon_days": 20, "as_of": DATES["end"]},
+    )
+    rows = [
+        intent_record(0, "EKGYO"),  # the code is in the question
+        named,  # the company name only
+        tool_record(2, state=SECTOR_STATE, calls=[call]),
+        tool_record(3, state=SECTOR_STATE, calls=[call]),
+        tool_record(4),  # a LOAD_MARKET_DATA tool turn
+    ]
+    path = tmp_path / "set.jsonl"
+    write_jsonl(rows, path)
+    return path
+
+
+def test_focus_selects_the_eligible_prompts_only(tmp_path):
+    ev = _script()
+    path = focus_records(tmp_path)
+    defect = ev.prompts_for(path, "defect", focus=True)
+    assert len(defect) == 2 and {p.reference["state"] for p in defect} == {SECTOR_STATE}
+    capability = ev.prompts_for(path, "capability", focus=True)
+    assert len(capability) == 1 and "Gübre" in capability[0].messages[-1]["content"]
+    # no limit in focus mode, whatever is asked; all kinds (practice) give the same subset
+    assert len(ev.prompts_for(path, "defect", focus=True, limit=1, all_kinds=True)) == 2
+    # without focus nothing changes
+    assert len(ev.prompts_for(path, "defect")) == 3
+    assert len(ev.prompts_for(path, "capability")) == 2
+    assert ev.is_focus_prompt(defect[0], "defect") and not ev.is_focus_prompt(
+        defect[0], "capability"
+    )
+    assert ev.is_focus_prompt(capability[0], "capability")
+
+
+def test_focus_is_part_of_the_single_turn_key(tmp_path):
+    ev = _script()
+    data = tmp_path / "d.jsonl"
+    data.write_text("x\n", encoding="utf-8")
+    plain = ev.single_turn_key("practice", data, None, 16)
+    focus = ev.single_turn_key("practice", data, None, 16, True)
+    assert plain["focus"] is False and focus["focus"] is True and plain != focus
+    assert focus["limit"] is None  # no limit applies in focus mode
+    assert ev.single_turn_key("practice", data, 100, 16, True) == focus
+    assert ev.key_matches(focus, focus) and not ev.key_matches(plain, focus)
+    legacy = {k: v for k, v in plain.items() if k != "focus"}
+    assert not ev.key_matches(legacy, plain)
+
+
+def test_pipeline_focus_never_mixes_with_full_results(tmp_path, monkeypatch):
+    ev = _script()
+    merged = tmp_path / "merged"
+    tiny_checkpoint(merged)
+    Exporter(ev, monkeypatch)
+    events: list = []
+    patch_stages(ev, monkeypatch, events)
+    kw = pipeline_kwargs(tmp_path, merged, arm_text="n1")
+
+    def singles():
+        found = [e[1] for e in events if isinstance(e, tuple) and e[0] == "single"]
+        events.clear()
+        return found
+
+    ev.run_pipeline(**kw)
+    assert singles() == ["practice", "sealed"]
+    ev.run_pipeline(**kw, focus=True)  # full results are not reused for focus
+    assert singles() == ["practice", "sealed"]
+    ev.run_pipeline(**kw, focus=True)
+    assert singles() == []
+    ev.run_pipeline(**kw)  # and back
+    assert singles() == ["practice", "sealed"]
+
+
+def test_table_states_the_single_turn_mode_of_each_column(tmp_path):
+    ev = _script()
+    root = tmp_path / "results"
+
+    def single(focus):
+        rate = {"count": 1, "eligible": 4, "rate": 0.25}
+        return {
+            "target": "defect",
+            "turns": 4,
+            "focus": focus,
+            "wrong_argument": rate,
+            "wrong_argument_sector": rate,
+        }
+
+    write_result(
+        root,
+        "defect",
+        "l",
+        arm={"arm": "L", "model": "m", "no_edit": False, "edit_stats": None},
+        **{"single-turn-practice": single(True), "single-turn-sealed": single(False)},
+    )
+    write_result(
+        root,
+        "defect",
+        "w1",
+        arm={"arm": "W1", "model": "m", "no_edit": False, "edit_stats": None},
+        **{"single-turn-practice": single(True), "single-turn-sealed": single(True)},
+    )
+    out = tmp_path / "o.md"
+    text = ev.write_table(root, out, tokens_path=None, date="2026-11-30")
+    header = next(line for line in text.splitlines() if line.startswith("| Arm |"))
+    assert "Practice wrong_argument" in header and "[focus: eligible prompts only]" in header
+    assert "Sealed single-turn wrong_argument" in header and "[mixed focus and full]" in header
+    # a result without the field (written before --focus) is the full set
+    write_result(
+        root,
+        "capability",
+        "l",
+        arm={"arm": "L", "model": "m", "no_edit": False, "edit_stats": None},
+        **{
+            "single-turn-sealed": {
+                "target": "capability",
+                "turns": 2,
+                "ticker": {"hits": 1, "n": 2, "rate": 0.5},
+                "ticker_company_name": {"hits": 0, "n": 1, "rate": 0.0},
+            }
+        },
+    )
+    text = ev.write_table(root, out, tokens_path=None, date="2026-11-30")
+    cap = [line for line in text.splitlines() if line.startswith("| Arm |")][1]
+    assert "[full set]" in cap
+
+
+def test_cli_focus_option_defaults_off():
+    ev = _script()
+    parser = ev.build_parser()
+    single = [
+        "single-turn",
+        "--target",
+        "defect",
+        "--arm",
+        "l",
+        "--set",
+        "sealed",
+        "--data",
+        "t",
+        "--model-dir",
+        "m",
+    ]
+    assert parser.parse_args(single).focus is False
+    assert parser.parse_args([*single, "--focus"]).focus is True
+    pipe = [
+        "pipeline",
+        "--target",
+        "defect",
+        "--arm",
+        "l",
+        "--merged",
+        "m",
+        "--num-ctx",
+        "1",
+        "--practice-data",
+        "v",
+        "--sealed-data",
+        "t",
+        "--questions-file",
+        "d",
+    ]
+    assert parser.parse_args(pipe).focus is False
+    assert parser.parse_args([*pipe, "--focus"]).focus is True
