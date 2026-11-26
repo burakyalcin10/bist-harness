@@ -883,4 +883,4 @@ def test_test_period_numbers_can_read_another_key(tmp_path):
 def test_cli_knows_every_report():
     from bist_harness.reports.__main__ import REPORTS
 
-    assert list(REPORTS) == ["1", "2", "3", "4", "backtest"]
+    assert list(REPORTS) == ["1", "2", "3", "4", "backtest", "macro"]

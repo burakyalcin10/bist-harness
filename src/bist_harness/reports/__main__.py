@@ -1,6 +1,6 @@
 """Write the scenario reports.
 
-    uv run python -m bist_harness.reports {1,2,3,4,backtest,all} [--out docs/reports]
+    uv run python -m bist_harness.reports {1,2,3,4,backtest,macro,all} [--out docs/reports]
 
 Reads the local price data (``BIST_DATA_DIR``) and the recorded test run; no model, no
 network.
@@ -15,6 +15,7 @@ from pathlib import Path
 from bist_harness.config import REPO_ROOT
 from bist_harness.reports import (
     backtest_comparison,
+    macro_context,
     scenario1,
     scenario2,
     scenario3,
@@ -27,10 +28,11 @@ REPORTS: dict[str, Callable[[Path], Path]] = {
     "3": scenario3.generate,
     "4": scenario4.generate,
     "backtest": backtest_comparison.generate,
+    "macro": macro_context.generate,
 }
 CHOICES = (*REPORTS, "all")
 DEFAULT_OUT = REPO_ROOT / "docs" / "reports"
-USAGE = "usage: python -m bist_harness.reports {1,2,3,4,backtest,all} [--out docs/reports]"
+USAGE = "usage: python -m bist_harness.reports {1,2,3,4,backtest,macro,all} [--out docs/reports]"
 
 
 def main(argv: list[str] | None = None) -> int:
