@@ -28,11 +28,10 @@ SPEECH_NOUNS = (
     "basin toplantisi",
     "roportaj",
     "soylesi",
-    "bolum",
 )
-# Verbs of reported speech; whole words only ("dedikodu" is not "dedi").
-SPEECH_VERBS = ("said", "soyledi", "dedi")
-SPEECH_MARKERS = (*SPEECH_NOUNS, *SPEECH_VERBS)
+# Only nouns count: "said"/"dedi" alone are everyday words in macro questions, and "bolum"
+# ("section", "part") is too generic. A speaker's name already routes by itself.
+SPEECH_MARKERS = SPEECH_NOUNS
 
 UNKNOWN_SPEECH_SOURCE = "UNKNOWN_SPEECH_SOURCE"
 _INTRO = {
@@ -60,8 +59,9 @@ def speech_sources_named(
     """The approved ``source_id`` the question names, in list order.
 
     A source is named by its speaker's surname (whole word), or by its whole title. When
-    several approved sources share a surname, a date the question names picks the one
-    published in that month; with no date, all of them are returned.
+    a date the question names (month-year counts by its month) must fit the month a source
+    was published, else the speaker names none; with no date, all of the speaker's sources
+    are returned. A whole title skips the date check.
     """
     folded = fold_text(question)
     approved = _approved() if approved is None else approved
@@ -76,7 +76,7 @@ def speech_sources_named(
         if not _whole(folded, surname):
             continue
         for source in group:
-            if len(group) == 1 or not months or source.published_at[:7] in months:
+            if not months or source.published_at[:7] in months:  # a named date must fit
                 chosen.add(source.source_id)
     for source in approved.values():
         title = fold_text(source.title).strip()
@@ -88,9 +88,7 @@ def speech_sources_named(
 def is_speech_question(question: str) -> bool:
     """Does the question talk about a speech, podcast, press conference or interview?"""
     folded = fold_text(question)
-    if any(f" {noun}" in folded for noun in SPEECH_NOUNS):
-        return True
-    return any(_whole(folded, verb) for verb in SPEECH_VERBS)
+    return any(f" {noun}" in folded for noun in SPEECH_NOUNS)
 
 
 def unknown_source_answer(language: str, approved: dict[str, sources.Source] | None = None) -> str:

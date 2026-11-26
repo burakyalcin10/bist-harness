@@ -116,11 +116,8 @@ def test_speech_sources_named_without_a_readable_list_is_empty(tmp_path, monkeyp
         "Başkan konuşmasında faizi nasıl anlattı?",
         "Röportajda ne söyledi?",
         "Söyleşide neler anlatıldı?",
-        "Bu bölümde ne dedi?",
         "What did the governor say at the press conference?",
         "The interview and the speech",
-        "He said rates stay high",
-        "Faiz için ne dedi?",
     ],
 )
 def test_is_speech_question_markers(question):
@@ -130,6 +127,9 @@ def test_is_speech_question_markers(question):
 @pytest.mark.parametrize(
     "question",
     [
+        "The central bank said it would hold rates; what happened to USDTRY?",
+        "Merkez bankası faizi sabit tutacağını söyledi, dedi; USDTRY ne oldu?",
+        "Bankanın bu bölümü nasıl performans gösterdi?",
         "THYAO son 90 günde nasıl performans gösterdi?",
         "How did the price of ASELS move last quarter?",
         "Bankacılık sektöründe en geride kalan hisse hangisi?",
@@ -256,3 +256,51 @@ def test_news_context_without_a_named_source_is_unchanged(approved):
     assert result.scenario == "NEWS_CONTEXT" and "scenario" not in result.grounded
     names = [n for n, _ in machine.canonical_calls("LOAD_NEWS_AND_SPEECH_CONTEXT", result)]
     assert names == ["get_news_events"]
+
+
+def test_a_named_date_must_match_a_source_of_the_speaker(approved):
+    assert grounding.speech_sources_named("Tom Barkin, March 2026?") == []
+    assert grounding.speech_sources_named("Barkin, December 2025") == ["RICH-20251217"]
+    assert grounding.speech_sources_named("Barkin on 17 December 2025?") == ["RICH-20251217"]
+    # a whole title skips the date check
+    assert grounding.speech_sources_named("The Fed's Inflation Target, March 2026") == [
+        "RICH-20240522"
+    ]
+
+
+def test_a_speaker_with_a_wrong_date_and_no_stock_is_refused(approved):
+    client = ScriptedClient(macro_intent(language="en"))
+    tools = FakeTools()
+    analysis = machine.run_analysis(
+        "What did Tom Barkin say in the podcast in March 2026?",
+        client,
+        call_tool=tools,
+        today=TODAY,
+    )
+    assert analysis.outcome == "ANALYSIS_UNSAFE" and tools.calls == []
+    assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_SPEECH_SOURCE"
+
+
+def test_a_wrong_date_beside_a_stock_is_unaffected(approved):
+    client = ScriptedClient(intent(scenario="PRICE_SUMMARY"), *[[]] * 8, *["{}"] * 4)
+    analysis = machine.run_analysis(
+        "THYAO nasıl hareket etti, Barkin podcast'i Mart 2026?",
+        client,
+        call_tool=FakeTools(),
+        today=TODAY,
+        max_attempts=1,
+    )
+    assert record_of(analysis, "START").detail.get("reason") != "UNKNOWN_SPEECH_SOURCE"
+
+
+def test_said_alone_is_not_refused_and_takes_the_normal_path(approved):
+    client = ScriptedClient(macro_intent(), *[[]] * 8, *["{}"] * 4)
+    analysis = machine.run_analysis(
+        "The central bank said it would hold rates; what happened to USDTRY?",
+        client,
+        call_tool=FakeTools(),
+        today=TODAY,
+        max_attempts=1,
+    )
+    assert analysis.intent["scenario"] == "MACRO_CONTEXT"
+    assert record_of(analysis, "START").detail.get("reason") is None

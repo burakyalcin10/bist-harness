@@ -355,6 +355,7 @@ def run_analysis(
                     max_attempts,
                     constrained=constrained_tools,
                     roles=roles,
+                    speech_sources=named_sources,
                 )
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
@@ -606,6 +607,7 @@ def _model_state(
     *,
     constrained: bool = False,
     roles: bool = False,
+    speech_sources: list[str] | None = None,
 ) -> None:
     """One model turn in a tool state: propose, check and execute; retry, then fall back.
 
@@ -700,7 +702,7 @@ def _model_state(
             run.execute(call_tool, state, name, arguments, "harness")
             topped_up.append(name)
     if state == "LOAD_NEWS_AND_SPEECH_CONTEXT":  # K-109: the model never asks for speech
-        for name, arguments in speech_calls(run.analysis, question):
+        for name, arguments in speech_calls(run.analysis, speech_sources or []):
             run.execute(call_tool, state, name, arguments, "harness")
             topped_up.append(name)
     extra = {"topped_up": topped_up} if topped_up else {}
@@ -723,9 +725,9 @@ def _same_call_key(arguments: dict) -> dict:
     )
 
 
-def speech_calls(analysis: session.Analysis, question: str) -> list[tuple[str, dict]]:
-    """``get_speech_features`` for each approved source the question names (K-109), unless
-    that call already ran (the model's own call is kept, never repeated)."""
+def speech_calls(analysis: session.Analysis, source_ids: list[str]) -> list[tuple[str, dict]]:
+    """``get_speech_features`` for each named approved source (K-109), unless that call
+    already ran (the model's own call is kept, never repeated)."""
     ran = {
         c.arguments.get("source_id")
         for c in analysis.tool_calls
@@ -733,7 +735,7 @@ def speech_calls(analysis: session.Analysis, question: str) -> list[tuple[str, d
     }
     return [
         ("get_speech_features", {"source_id": source_id})
-        for source_id in speech_grounding.speech_sources_named(question)
+        for source_id in source_ids
         if source_id not in ran
     ]
 
