@@ -44,8 +44,8 @@ kesildi ve baştan koşuldu; kesik koşu `runs/_partial/` altında, tabloya girm
 
 **Okuma.**
 
-- **Niyet uyuşmazlığı ortadan kalkıyor.** Sprint 5'te ve A–E'de reddedilen önerilerin hepsi
-  niyet uyuşmazlığıydı (K-096). Şema hisse, sektör ve tarihleri sabitlediği için bu tür ret
+- **Niyet uyuşmazlığı ortadan kalkıyor.** Sprint 5'te ve A–E'nin C–E deneylerinde reddedilen önerilerin
+  hepsi niyet uyuşmazlığıydı (K-096; B'de ayrıca `INVALID_CALL` retleri var: r16'da 3, kontrolde 1). Şema hisse, sektör ve tarihleri sabitlediği için bu tür ret
   iki modelde de sıfıra iniyor.
 - **Kontrol modelinde kalan 4 ret biçim hatası.** Model şemaya uymayan bir yanıt verdi; bunlar
   hatalı çağrı sayıldı (Task 5 kararı). Ollama'nın şema zorlaması yanıtı her zaman

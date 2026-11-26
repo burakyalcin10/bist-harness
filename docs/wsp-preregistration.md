@@ -204,3 +204,12 @@ kararlar ve yaşanan sapmalardır; hepsi sonuç raporunda da yazılır.
 7. **Pratik katmanının iki anlamı.** Ön kayıttaki L ölçümü `turn_prompts(val, limit=256)`
    üzerindedir (tüm türler); değerlendirmedeki pratik sütunu ise yalnız uygun istemlerdir
    (madde 5). İki sayı doğrudan karşılaştırılmaz.
+8. **Sonuç tablosuna karşı-kanıt sütunları eklendi (26 Kasım, sonuçlar görülmeden önce).**
+   Kural ve eşikler değişmedi. Tabloya, INTENT_MISMATCH sayısının yanında kolların kusuru
+   düzeltmeden bozup bozmadığını gösteren sütunlar eklendi: harness'te diğer ret kodları
+   (`MALFORMED_CALL`, `INVALID_CALL`, `TOOL_NOT_ALLOWED`), metin yanıtı ve yedek çağrı sayıları;
+   tek turda `unparsed`, `missing_call` oranları ve tur puanı. Bozuk çağrı ya da yedek çağrı
+   artışıyla gelen bir W "kazancı" düzeltme sayılmaz.
+9. **Ters aralık denetimi ölçümlerden sonra değişti (26 Kasım).** `check_intent`'in ters tarih
+   aralığı kuralı "X itibarıyla ... Y'den bu yana" ve "tarih ... ayın sonu" biçimlerini artık
+   reddetmiyor. WSP'nin dev60 ve mühürlü sorularının hiçbirinin kararı değişmedi.
