@@ -88,8 +88,11 @@ def discovery_inputs(
     )
 
 
-def load_inputs() -> Inputs:
-    """The real data (``BIST_DATA_DIR``), loaded as ``server.run_backtest`` loads it."""
+def load_inputs(*, with_features: bool = True) -> Inputs:
+    """The real data (``BIST_DATA_DIR``), loaded as ``server.run_backtest`` loads it.
+
+    ``with_features=False`` skips the per-stock feature tables (the ML study builds its
+    own, without the fundamental layer)."""
     from bist_harness.mcp_server import server
 
     histories: dict[str, pd.DataFrame] = {}
@@ -112,7 +115,7 @@ def load_inputs() -> Inputs:
     inputs = discovery_inputs(
         histories, peer_closes, snapshot.load_history("XU100")["Close"], layers
     )
-    if layers is None:
+    if layers is None or not with_features:
         return inputs
     features = {
         ticker: build_feature_table(

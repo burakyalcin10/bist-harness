@@ -379,7 +379,7 @@ def test_report_sections_and_limitations(built):
 def test_cli_knows_every_report():
     from bist_harness.reports import __main__ as cli
 
-    assert list(cli.CHOICES) == ["1", "2", "3", "4", "backtest", "macro", "all"]
+    assert list(cli.CHOICES) == ["1", "2", "3", "4", "backtest", "macro", "ml", "all"]
     assert cli.REPORTS["macro"] is mc.generate
 
 
