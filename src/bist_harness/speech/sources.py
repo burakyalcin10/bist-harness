@@ -81,7 +81,9 @@ def load_sources(path: Path) -> dict[str, Source]:
             raise ValueError(f"approved list is missing columns: {', '.join(missing)}")
         rows = list(reader)
     sources: dict[str, Source] = {}
-    for row in rows:
+    for number, row in enumerate(rows, 2):  # the header is line 1
+        if any(value is None for value in row.values()) or None in row:
+            raise ValueError(f"approved list line {number}: a cell is missing or extra")
         source_id = row["source_id"]
         if source_id in sources:
             raise ValueError(f"duplicate source_id {source_id}")

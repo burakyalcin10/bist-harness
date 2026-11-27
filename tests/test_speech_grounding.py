@@ -133,6 +133,10 @@ def test_is_speech_question_markers(question):
         "THYAO son 90 günde nasıl performans gösterdi?",
         "How did the price of ASELS move last quarter?",
         "Bankacılık sektöründe en geride kalan hisse hangisi?",
+        "Enflasyon hakkında konuşmak ister misin?",
+        "Dün faiz hakkında konuştu ama USDTRY ne yaptı?",
+        "Merkez bankası genelde faiz hakkında konuşur; kur nasıl?",
+        "Faiz üzerine konuşmaktadır, USDTRY nasıl?",
     ],
 )
 def test_is_speech_question_negative(question):
@@ -263,7 +267,7 @@ def test_a_named_date_must_match_a_source_of_the_speaker(approved):
     assert grounding.speech_sources_named("Barkin, December 2025") == ["RICH-20251217"]
     assert grounding.speech_sources_named("Barkin on 17 December 2025?") == ["RICH-20251217"]
     # a whole title skips the date check
-    assert grounding.speech_sources_named("The Fed's Inflation Target, March 2026") == [
+    assert grounding.speech_sources_named("The Fed's Inflation Target episode, March 2026") == [
         "RICH-20240522"
     ]
 
@@ -485,3 +489,59 @@ def test_model_speech_call_unconstrained_without_named_source(approved):
         question="Bankacılıkla ilgili son haberler neler?",
     )
     assert problem is None
+
+
+# --- final fix wave: M2, M5, M6 ---------------------------------------------------------------
+def test_a_malformed_list_row_means_no_list_not_an_exception(tmp_path, monkeypatch):
+    path = write_list(tmp_path / "list.csv", ROWS)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[2] = ",".join(lines[2].split(",")[:3])  # a short row: the other cells are missing
+    path.write_text(chr(10).join(lines) + chr(10), encoding="utf-8", newline="")
+    with pytest.raises(ValueError):
+        sources.load_sources(path)
+    monkeypatch.setattr(grounding, "APPROVED_PATH", path)
+    assert grounding.speech_sources_named("Barkin said so") == []
+    assert grounding.unknown_source_answer("en").startswith("This speech is not")
+
+
+def test_an_exact_title_alone_does_not_ground_an_ordinary_macro_question(approved):
+    assert grounding.speech_sources_named("What is the Fed's inflation target?") == []
+    assert grounding.speech_sources_named("Fed'in inflation target nedir?") == []
+    # with a speech noun, or in quotation marks, the title routes
+    for question in (
+        "What did the Fed's Inflation Target podcast say?",
+        "The Fed's Inflation Target episode: summary?",
+        "The Fed's Inflation Target röportajında ne söylendi?",
+        'Summarise "The Fed\'s Inflation Target"',
+        "Summarise “The Fed's Inflation Target”",
+    ):
+        assert grounding.speech_sources_named(question) == ["RICH-20240522"], question
+
+
+def test_a_listed_speaker_with_an_unmatched_date_is_told_which_dates_exist(approved):
+    client = ScriptedClient(macro_intent(language="en"))
+    tools = FakeTools()
+    question = (
+        "What did Wolman say in the podcast, and how did XU100 move between "
+        "2024-06-01 and 2024-06-28?"
+    )
+    analysis = machine.run_analysis(question, client, call_tool=tools, today=TODAY)
+    assert analysis.outcome == "ANALYSIS_UNSAFE" and tools.calls == []  # no other date grounds
+    assert "not in the approved list" not in analysis.answer
+    assert "Alexander Wolman" in analysis.answer and "2024-05-22" in analysis.answer
+    assert "Tom Barkin" not in analysis.answer  # only the speaker's own episodes
+    turkish = machine.run_analysis(
+        "Wolman podcast'inde ne dedi, XU100 2024-06-01 ile 2024-06-28 arasında?",
+        ScriptedClient(macro_intent(language="tr")),
+        call_tool=FakeTools(),
+        today=TODAY,
+    )
+    assert "onaylı listede yok" not in turkish.answer and "2024-05-22" in turkish.answer
+    # a really unlisted speaker keeps the old answer
+    other = machine.run_analysis(
+        "What did Powell say at his March 2026 press conference?",
+        ScriptedClient(macro_intent(language="en")),
+        call_tool=FakeTools(),
+        today=TODAY,
+    )
+    assert "not in the approved list" in other.answer

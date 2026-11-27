@@ -271,7 +271,11 @@ def run_analysis(
     ):  # a speech outside the approved list (K-109): no analysis of an unrelated topic
         reason = speech_grounding.UNKNOWN_SPEECH_SOURCE
         run.mark("START", "RAN", scenario=intent.scenario, reason=reason)
-        run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, speech_grounding.unknown_source_answer(language))
+        run.close(
+            GUARDED_ROUTE,
+            ANALYSIS_UNSAFE,
+            speech_grounding.unknown_source_answer(language, question=question),
+        )
         return analysis
     problem = check_intent(intent, today=today, question=question)
     if problem is not None:
