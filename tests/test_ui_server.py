@@ -1,0 +1,485 @@
+"""CSE-481 Engineering Economics — Educational use only. Not investment advice.
+
+The local UI server: real server on port 0, a background thread, ``http.client``.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import sqlite3
+import threading
+import time
+
+import pytest
+
+from bist_harness import demo
+from bist_harness.config import REPO_ROOT
+from bist_harness.finetune import questions as fq
+from bist_harness.finetune.teacher import TeacherClient
+from bist_harness.harness import session
+from bist_harness.storage import db
+from bist_harness.ui import __main__ as ui_main
+from bist_harness.ui import jobs, server
+
+from .test_demo import snapshot_verifies, synthetic  # noqa: F401
+from .test_finetune_build import TODAY_RANGE
+from .test_offline import no_network  # noqa: F401  (fixture)
+
+TODAY = "2024-06-28"
+
+
+def _analysis(outcome: str = "WATCH") -> session.Analysis:
+    a = session.Analysis(
+        analysis_id="a1",
+        question="q",
+        created_at="t",
+        model="m",
+        snapshot_id="s",
+        adjustments_id="j",
+    )
+    a.outcome = outcome
+    return a
+
+
+def _fake_run(question, observer):
+    observer("state", session.StateRecord("START", "RAN", {"scenario": "SECTOR_LAGGARD"}))
+    return _analysis()
+
+
+@pytest.fixture(autouse=True)
+def _simple_view(request, monkeypatch):
+    if request.node.name == "test_end_to_end_offline":
+        return  # the real view is wanted there
+    monkeypatch.setattr(
+        jobs.view,
+        "build_view",
+        lambda a, *, today, review=None, data_until=None: {
+            "id": a.analysis_id,
+            "question": a.question,
+        },
+    )
+
+
+class Live:
+    """A running server and a tiny client."""
+
+    def __init__(self, runner, *, probe=lambda: "ready", store=None):
+        self.runner = runner
+        self.srv = server.make_server(
+            runner=runner,
+            model_label="m:1",
+            today=TODAY,
+            constrained_tools=False,
+            model_probe=probe,
+            store=store or (lambda: pytest.fail("store not expected")),
+            port=0,
+        )
+        self.port = self.srv.server_address[1]
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def request(self, method, path, body=None, headers=None, *, raw=None, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = dict(headers or {})
+        if host is not None:
+            h["Host"] = host
+        data = raw
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            h.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=data, headers=h)
+        resp = conn.getresponse()
+        payload = resp.read()
+        out = (resp.status, dict(resp.getheaders()), payload)
+        conn.close()
+        return out
+
+    def json(self, method, path, body=None, **kw):
+        status, _, payload = self.request(method, path, body, **kw)
+        return status, json.loads(payload.decode("utf-8")) if payload else None
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+@pytest.fixture
+def live():
+    made = []
+
+    def make(run=_fake_run, **kw):
+        runner = jobs.JobRunner(run, today=kw.pop("today", TODAY))
+        item = Live(runner, **kw)
+        made.append(item)
+        return item
+
+    yield make
+    for item in made:
+        item.close()
+
+
+def _stream(lv, job_id):
+    conn = http.client.HTTPConnection("127.0.0.1", lv.port, timeout=10)
+    conn.request("GET", f"/api/stream?job={job_id}")
+    resp = conn.getresponse()
+    body = resp.read().decode("utf-8")
+    conn.close()
+    events = [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+    return resp, events
+
+
+def _env_url() -> str | None:
+    env = REPO_ROOT / ".env"
+    if not env.is_file():
+        return None
+    for line in env.read_text(encoding="utf-8").splitlines():
+        if line.startswith("BIST_LLM_BASE_URL="):
+            return line.split("=", 1)[1].strip().strip("'\"") or None
+    return None
+
+
+def test_status_has_no_address(live):
+    lv = live()
+    status, _, payload = lv.request("GET", "/api/status")
+    text = payload.decode("utf-8")
+    assert status == 200
+    assert "://" not in text
+    assert not re.search(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text)
+    url = _env_url()
+    if url:
+        assert url not in text
+    data = json.loads(text)
+    assert data["model_state"] == "ready"
+    assert data["model"] == "m:1"
+    assert data["today"] == TODAY
+    assert data["data_until_tr"] == "Veri 28 Haziran 2024'e kadar"
+    assert len(data["chips"]) == 7
+    assert data["busy"] is False
+    assert data["constrained_tools"] is False
+
+
+def test_status_does_not_block_when_model_is_down(live):
+    calls = []
+
+    def probe():
+        calls.append(1)
+        time.sleep(0.1)
+        return "down"
+
+    lv = live(probe=probe)
+    start = time.monotonic()
+    for _ in range(2):
+        _, data = lv.json("GET", "/api/status")
+        assert data["model_state"] == "down"
+    assert time.monotonic() - start < 3
+    assert len(calls) == 1
+
+
+def test_probe_exception_is_down(live):
+    def probe():
+        raise RuntimeError("boom")
+
+    _, data = live(probe=probe).json("GET", "/api/status")
+    assert data["model_state"] == "down"
+
+
+def test_review_and_replay_409_while_running(live):
+    release = threading.Event()
+
+    def slow(question, observer):
+        release.wait(5)
+        return _analysis()
+
+    lv = live(run=slow)
+    status, _ = lv.json("POST", "/api/ask", {"question": "soru"})
+    assert status == 202
+    try:
+        for path, body in (
+            ("/api/review", {"analysis_id": "a1", "verdict": "ACCEPT", "reason": "x"}),
+            ("/api/replay", {"analysis_id": "a1"}),
+        ):
+            status, data = lv.json("POST", path, body)
+            assert status == 409 and data == {"error": "busy"}
+    finally:
+        release.set()
+
+
+def test_second_ask_while_busy_is_409(live):
+    release = threading.Event()
+
+    def slow(question, observer):
+        release.wait(5)
+        return _analysis()
+
+    lv = live(run=slow)
+    first, _ = lv.json("POST", "/api/ask", {"question": "bir"})
+    second, data = lv.json("POST", "/api/ask", {"question": "iki"})
+    release.set()
+    assert (first, second) == (202, 409)
+    assert data["error"] == "busy"
+
+
+def test_ask_validation(live):
+    lv = live()
+    for bad in (
+        {"question": ""},
+        {"question": "   "},
+        {"question": 5},
+        {},
+        {"question": "x" * 501},
+    ):
+        assert lv.json("POST", "/api/ask", bad)[0] == 400, bad
+    json_type = {"Content-Type": "application/json"}
+    assert lv.request("POST", "/api/ask", raw=b"{nope", headers=json_type)[0] == 400
+    assert lv.request("POST", "/api/ask", raw=b"[1]", headers=json_type)[0] == 400
+    text_type = {"Content-Type": "text/plain"}
+    assert lv.request("POST", "/api/ask", raw=b'{"question": "x"}', headers=text_type)[0] == 415
+    assert lv.request("POST", "/api/ask", raw=b'{"question": "x"}')[0] == 415
+    big = b'{"question": "' + b"x" * 17000 + b'"}'
+    assert lv.request("POST", "/api/ask", raw=big, headers=json_type)[0] == 413
+    assert lv.json("POST", "/api/ask", {"question": "x" * 500})[0] == 202
+
+
+def _echo(question, observer):
+    a = _analysis()
+    a.question = question
+    return a
+
+
+def test_ask_with_turkish_and_markup_roundtrips(live):
+    question = 'İş "Bankası" <script>'
+    lv = live(run=_echo)
+    status, data = lv.json("POST", "/api/ask", {"question": question})
+    assert status == 202
+    resp, events = _stream(lv, data["job_id"])
+    assert resp.getheader("Content-Type") == "text/event-stream; charset=utf-8"
+    assert events[-1]["type"] == "done"
+    assert events[-1]["view"]["question"] == question
+
+
+def test_stream_sends_events_then_done(live):
+    lv = live()
+    _, data = lv.json("POST", "/api/ask", {"question": "soru"})
+    _, events = _stream(lv, data["job_id"])
+    assert [e["type"] for e in events] == ["state", "done"]
+    _, again = _stream(lv, data["job_id"])  # a late subscriber gets everything
+    assert again == events
+    assert lv.request("GET", "/api/stream?job=nope")[0] == 404
+    assert lv.request("GET", "/api/stream")[0] == 404
+
+
+def test_host_and_origin_checks(live):
+    lv = live()
+    assert lv.request("GET", "/api/status", host="evil.example:80")[0] == 421
+    assert lv.request("GET", "/api/status", host=f"localhost:{lv.port}")[0] == 200
+    assert lv.request("GET", "/api/status", host=f"127.0.0.1:{lv.port}")[0] == 200
+    assert lv.request("GET", "/api/status", host="127.0.0.1:1")[0] == 421
+    evil = {"Origin": "http://evil.example"}
+    assert lv.request("POST", "/api/ask", {"question": "x"}, headers=evil)[0] == 403
+    own = {"Origin": f"http://127.0.0.1:{lv.port}"}
+    assert lv.request("POST", "/api/ask", {"question": "x"}, headers=own)[0] == 202
+
+
+def test_static_traversal_404(live):
+    lv = live()
+    for path in (
+        "/static/../server.py",
+        "/static/%2e%2e/server.py",
+        "/static/..%2fserver.py",
+        "/static/fonts/../../server.py",
+        "/static/nope.js",
+        "/static/fonts",
+        "/static/index.py",
+        "/nope",
+        "/api/nope",
+    ):
+        assert lv.request("GET", path)[0] == 404, path
+
+
+CSP = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+    "connect-src 'self'; font-src 'self'; frame-ancestors 'none'"
+)
+
+
+def test_security_headers(live):
+    lv = live()
+    for path in ("/", "/api/status", "/nope", "/static/app.css"):
+        _, headers, _ = lv.request("GET", path)
+        assert headers["Content-Security-Policy"] == CSP
+        assert headers["X-Content-Type-Options"] == "nosniff"
+    assert lv.request("GET", "/api/status")[1]["Cache-Control"] == "no-store"
+
+
+def test_static_types(live):
+    lv = live()
+    expect = {
+        "/": "text/html; charset=utf-8",
+        "/static/app.css": "text/css; charset=utf-8",
+        "/static/app.js": "text/javascript; charset=utf-8",
+        "/static/charts.js": "text/javascript; charset=utf-8",
+        "/static/fonts/Tektur-latin.woff2": "font/woff2",
+        "/static/fonts/OFL-Tektur.txt": "text/plain; charset=utf-8",
+    }
+    for path, ctype in expect.items():
+        status, headers, _ = lv.request("GET", path)
+        assert status == 200, path
+        assert headers["Content-Type"] == ctype
+
+
+def test_port_in_use_raises(live):
+    lv = live()
+    with pytest.raises(OSError):
+        server.make_server(
+            runner=lv.runner,
+            model_label="m",
+            today=TODAY,
+            constrained_tools=False,
+            model_probe=lambda: "ready",
+            store=lambda: None,
+            port=lv.port,
+        )
+
+
+def test_binds_loopback_only(live):
+    assert live().srv.server_address[0] == "127.0.0.1"
+
+
+def test_replay_skipped_for_model_unavailable(live, tmp_path):
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        session.save(_analysis("MODEL_UNAVAILABLE"), conn)
+        conn.close()
+        lv = live(store=lambda: db.connect(session._store_path()))
+        status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
+    assert (status, data) == (200, {"status": "SKIPPED"})
+
+
+def test_replay_exception_is_error_status(live, tmp_path, monkeypatch):
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        a = _analysis()
+        a.tool_calls.append(session.ToolCallRecord(1, "S", "t", {}, {}, "r", allowed=True))
+        session.save(a, conn)
+        conn.close()
+
+        def boom(analysis):
+            raise RuntimeError("down at http://10.1.2.3:11434 now")
+
+        monkeypatch.setattr(server.replay, "replay", boom)
+        lv = live(store=lambda: db.connect(session._store_path()))
+        status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
+    assert status == 200 and data["status"] == "ERROR"
+    assert "10.1.2.3" not in data["message"]
+
+
+def test_review_validation_and_unknown(live, tmp_path):
+    with synthetic(tmp_path):
+        lv = live(store=lambda: db.connect(session._store_path()))
+        ok = {"analysis_id": "zzz", "verdict": "ACCEPT", "reason": "iyi"}
+        assert lv.json("POST", "/api/review", ok)[0] == 404
+        assert lv.json("POST", "/api/review", {**ok, "reason": "  "})[0] == 400
+        assert lv.json("POST", "/api/review", {**ok, "verdict": "MAYBE"})[0] == 400
+        assert lv.json("POST", "/api/review", {"verdict": "ACCEPT", "reason": "x"})[0] == 400
+        assert lv.json("POST", "/api/replay", {"analysis_id": "zzz"})[0] == 404
+        assert lv.json("POST", "/api/replay", {})[0] == 400
+
+
+def test_database_busy_is_503(live):
+    def store():
+        raise sqlite3.OperationalError("database is locked")
+
+    lv = live(store=store)
+    body = {"analysis_id": "a", "verdict": "ACCEPT", "reason": "x"}
+    status, data = lv.json("POST", "/api/review", body)
+    assert status == 503
+    assert data["message"] == "Veritabanı meşgul, birazdan yeniden deneyin."
+
+
+def test_end_to_end_offline(live, tmp_path, no_network, snapshot_verifies):  # noqa: F811
+    with synthetic(tmp_path):
+        q = next(
+            x for x in fq.generate(4, today_range=TODAY_RANGE) if x.family == "sector_laggard_dated"
+        )
+        teacher = TeacherClient(q.gold, question_id=q.question_id)
+
+        def run(question, observer):
+            conn = db.connect(session._store_path())
+            try:
+                return demo.run_question(
+                    question,
+                    client=teacher,
+                    conn=conn,
+                    call_tool=demo.run_eval._server_call_tool,
+                    today=q.today,
+                    observer=observer,
+                )
+            finally:
+                conn.close()
+
+        lv = live(run=run, today=q.today, store=lambda: db.connect(session._store_path()))
+        status, data = lv.json("POST", "/api/ask", {"question": q.text})
+        assert status == 202
+        _, events = _stream(lv, data["job_id"])
+        assert events[-1]["type"] == "done", events[-1]
+        view = events[-1]["view"]
+        assert "sector_bars" in json.dumps(view)
+        aid = view["analysis_id"]
+        body = {"analysis_id": aid, "verdict": "ACCEPT", "reason": "tamam"}
+        status, data = lv.json("POST", "/api/review", body)
+        assert status == 200
+        assert data["verdict_tr"] == "Kabul edildi"
+        assert list(data["log"]) == list(demo.LOG_FIELDS)
+        assert data["log"]["human_review_result"] == "ACCEPT"
+        status, data = lv.json("POST", "/api/replay", {"analysis_id": aid})
+        assert status == 200 and data["status"] == "MATCH", data
+
+
+def test_main_rejects_bad_today():
+    assert ui_main.main(["--today", "28-06-2024"]) == 2
+    assert ui_main.main(["--today", "2024-13-40"]) == 2
+
+
+class _FakeServer:
+    server_address = ("127.0.0.1", 8765)
+
+    def serve_forever(self):
+        raise KeyboardInterrupt
+
+    def server_close(self):
+        pass
+
+
+def test_main_prints_no_address(monkeypatch, capsys):
+    monkeypatch.setenv("BIST_LLM_BASE_URL", "http://10.9.8.7:11434")
+    opened = []
+    monkeypatch.setattr(ui_main, "make_server", lambda **kw: _FakeServer())
+    monkeypatch.setattr(ui_main.webbrowser, "open", lambda url: opened.append(url))
+    assert ui_main.main(["--today", TODAY]) == 0
+    out = capsys.readouterr()
+    assert "http://127.0.0.1:8765/" in out.out
+    assert TODAY in out.out
+    assert "10.9.8.7" not in out.out + out.err
+    assert opened == ["http://127.0.0.1:8765/"]
+    opened.clear()
+    assert ui_main.main(["--no-browser"]) == 0
+    assert opened == []
+
+
+def test_probe_states():
+    class Fake:
+        def __init__(self, names=None, exc=None):
+            self.names, self.exc = names, exc
+
+        def list_models(self):
+            if self.exc:
+                raise self.exc
+            return self.names
+
+    probe = ui_main.make_probe
+    assert probe(Fake(["m:1", "x"]), "m:1", "ollama")() == "ready"
+    assert probe(Fake(["x"]), "m:1", "ollama")() == "missing"
+    assert probe(Fake(exc=OSError("no")), "m:1", "ollama")() == "down"
+    assert probe(Fake(["m:1"]), "m:1", "openai")() == "unknown"
