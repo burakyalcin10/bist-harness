@@ -173,10 +173,31 @@ def _warning(summary: Mapping) -> str:
     return "; ".join(notes) or "none"
 
 
+class _BlockReport(Report):
+    """A report whose paragraphs, lists and tables never render glued to each other: a blank
+    line separates blocks of different kinds and two paragraphs."""
+
+    @staticmethod
+    def _kind(line: str) -> str:
+        if line.startswith("|"):
+            return "table"
+        if line.startswith("- "):
+            return "list"
+        return "text"
+
+    def _add(self, text: str) -> None:
+        last = self._lines[-1] if self._lines else ""
+        if text and last and not last.startswith(("#", ">")):
+            kind = self._kind(text)
+            if kind != self._kind(last) or kind == "text":
+                self._lines.append("")
+        super()._add(text)
+
+
 def build(results: Mapping) -> Report:
     folds = results["folds"]
     dropped = results["dropped"]
-    report = Report(
+    report = _BlockReport(
         "Optional ML study: predicting a 10-day outperformance label",
         note=[
             EXPLORATORY_NOTE,

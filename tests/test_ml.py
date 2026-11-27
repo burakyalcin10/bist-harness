@@ -537,3 +537,33 @@ def test_single_class_training_falls_back_to_that_class(data):
     assert np.array_equal(first, second) and (first == 1.0).all() and len(first) == 7
     train["label"] = 0.0
     assert (model.fit_predict(train, valid) == 0.0).all()
+
+
+def _merged_blocks(text: str) -> list[str]:
+    """Markdown lines that would render glued to the line above (no blank line between a
+    paragraph and a following paragraph, list or table, or a list or table and a paragraph)."""
+
+    def kind(line: str) -> str:
+        if line.startswith("|"):
+            return "table"
+        if line.startswith("- "):
+            return "list"
+        if line.startswith(("#", ">")):
+            return line[0]
+        return "text"
+
+    lines, found = text.splitlines(), []
+    for before, now in zip(lines, lines[1:], strict=False):
+        if not before.strip() or not now.strip():
+            continue
+        a, b = kind(before), kind(now)
+        if a == b and a in ("table", "list", ">"):
+            continue
+        if a == "#" or b == "#":
+            continue
+        found.append(now[:60])
+    return found
+
+
+def test_the_report_has_blank_lines_between_blocks(results):
+    assert _merged_blocks(mlp.build(results).render()) == []
