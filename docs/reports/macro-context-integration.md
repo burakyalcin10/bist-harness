@@ -6,6 +6,9 @@
 ## 1. Settings
 
 - Discovery days: **1,248** — XU100 trading days of 2020-2024 that carry the regime tables
+
+Recorded evaluation runs quoted in the evidence-flow section (pinned, not the latest): bist-r16-e2 eval-20261120T083747Z; bist-base-9b eval-20261120T110901Z.
+
 - FX window: **20** — observations of the USD/TRY change, shifted by one day
 
 The FX groups were fixed before any regime result was computed. Their reason is economic, not statistical:
@@ -218,7 +221,7 @@ By ticker (30 tickers with disclosures):
 
 ## 8. Evidence flow in the recorded runs
 
-Evidence items of the last recorded evaluation run of each model, experiments D and E (the structured and the contextual variants). Committed items may appear in an answer; observed items are recorded but not committed to the answer. Nothing was run for this report.
+Evidence items of the pinned recorded evaluation run of each model (see Settings), experiments D and E (the structured and the contextual variants). Committed items may appear in an answer; observed items are recorded but not committed to the answer. Nothing was run for this report.
 
 bist-r16-e2 (480 records):
 
@@ -252,7 +255,7 @@ The sources are five audio episodes of the Richmond Fed podcast "Speaking of the
 
 Expert opinion is contextual evidence, not ground truth (§16). The speech tool returns transcript facts only; they never enter a price number, a regime or a backtest.
 
-K-109: a question that names an approved speaker (surname, and the month when a date is written) or an exact title is routed to NEWS_CONTEXT and the harness itself calls get_speech_features for that source; a call with another source_id than the one named is rejected (INTENT_MISMATCH) and counted as a wrong call. A speech question that names no approved source and no stock or sector is refused, and the reply lists the approved list.
+K-109: a question that names an approved speaker (surname, and the month when a date is written) or an exact title (beside a speech noun, or in quotation marks) is routed to NEWS_CONTEXT. The harness tops up the get_speech_features call for that source only when the model did not call the named source itself (in the speech probe below the model's own corrected call satisfied the requirement and the harness added none); a call with another source_id than the one named is rejected (INTENT_MISMATCH) and counted as a wrong call. A speech question that names no approved source and no stock or sector is refused, and the reply lists the approved list.
 
 Approved sources (data/reference/approved_videos.csv):
 

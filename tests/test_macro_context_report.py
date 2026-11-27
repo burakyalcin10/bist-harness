@@ -298,15 +298,28 @@ def test_evidence_flow_counts_committed_and_observed():
 
 
 def test_load_records_without_files_is_empty(tmp_path):
-    assert mc.load_records(tmp_path, models=("m",)) == {"m": []}
+    assert mc.load_records(tmp_path, runs={"m": "eval-1"}) == {"m": []}
 
 
-def test_load_records_takes_the_last_eval(tmp_path):
+def test_load_records_reads_the_pinned_run_not_the_latest(tmp_path):
     for stamp, experiment in (("eval-1", "D"), ("eval-2", "E")):
         folder = tmp_path / "m" / stamp
         folder.mkdir(parents=True)
-        (folder / "records.jsonl").write_text(f'{{"experiment": "{experiment}"}}\n', "utf-8")
-    assert mc.load_records(tmp_path, models=("m",))["m"] == [{"experiment": "E"}]
+        (folder / "records.jsonl").write_text(
+            f'{{"experiment": "{experiment}"}}' + chr(10), "utf-8"
+        )
+    # a later eval-3 written under the model folder must not change the report
+    later = tmp_path / "m" / "eval-3"
+    later.mkdir()
+    (later / "records.jsonl").write_text('{"experiment": "X"}' + chr(10), "utf-8")
+    assert mc.load_records(tmp_path, runs={"m": "eval-1"})["m"] == [{"experiment": "D"}]
+
+
+def test_the_pinned_runs_are_named_in_the_settings_section(speech_data):
+    text = mc.build(_inputs()).render()
+    settings = text.split("## 2.")[0]
+    for model, run in mc.EVAL_RUNS.items():
+        assert model in settings and run in settings
 
 
 def test_report_without_records_says_so(speech_data):
@@ -483,3 +496,9 @@ def test_speech_section_describes_k109_and_labels_the_probe_table(speech_data):
     assert "| SP-01 | NEWS_CONTEXT |" in text
     absent = mc.build(inputs).render()
     assert "speech probe records not available on this machine" in absent
+
+
+def test_k109_paragraph_says_the_harness_tops_up_only_when_the_model_did_not_call(speech_data):
+    text = mc.build(_inputs()).render()
+    assert "only when the model did not call the named source itself" in text
+    assert "the harness itself calls" not in text

@@ -63,7 +63,9 @@ FX_WINDOW_DAYS = 20
 SHOWN = "THYAO"  # Scenario 2's stock (the instructor's)
 EXPERIMENTS = ("D", "E")
 CONTEXT_TOOLS = ("get_macro_context", "get_news_events", "get_speech_features")
-MODELS = ("bist-r16-e2", "bist-base-9b")
+# The recorded evaluation run each model's evidence-flow table quotes, pinned by name (a
+# later eval written under the model's folder must not change section 8 on regeneration).
+EVAL_RUNS = {"bist-r16-e2": "eval-20261120T083747Z", "bist-base-9b": "eval-20261120T110901Z"}
 FX_LABELS = ("low", "mid", "high")
 POLICY_LABELS = ("rising", "not rising")
 CPI_BANDS = (
@@ -396,16 +398,16 @@ def evidence_flow(records: Iterable[dict]) -> list[dict]:
 
 
 def load_records(
-    root: Path = RUNS_DIR / "finetune-comparison", models: Sequence[str] = MODELS
+    root: Path = RUNS_DIR / "finetune-comparison", runs: Mapping[str, str] = EVAL_RUNS
 ) -> dict[str, list[dict]]:
-    """The records of the last ``eval-*`` run of each model; an empty list without them."""
+    """The records of the pinned ``eval-*`` run of each model; an empty list without them."""
     out: dict[str, list[dict]] = {}
-    for model in models:
-        found = sorted((Path(root) / model).glob("eval-*/records.jsonl"))
-        if not found:
+    for model, run in runs.items():
+        path = Path(root) / model / run / "records.jsonl"
+        if not path.is_file():
             out[model] = []
             continue
-        lines = found[-1].read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").splitlines()
         out[model] = [json.loads(line) for line in lines if line.strip()]
     return out
 
@@ -552,9 +554,12 @@ def _speech_section(report: Report, inputs: Inputs) -> None:
     report.line()
     report.line(
         "K-109: a question that names an approved speaker (surname, and the month when a date "
-        "is written) or an exact title is routed to NEWS_CONTEXT and the harness itself calls "
-        "get_speech_features for that source; a call with another source_id than the one named "
-        "is rejected (INTENT_MISMATCH) and counted as a wrong call. A speech question that "
+        "is written) or an exact title (beside a speech noun, or in quotation marks) is "
+        "routed to NEWS_CONTEXT. The harness tops up the get_speech_features call for that "
+        "source only when the model did not call the named source itself (in the speech probe "
+        "below the model's own corrected call satisfied the requirement and the harness added "
+        "none); a call with another source_id than the one named is rejected "
+        "(INTENT_MISMATCH) and counted as a wrong call. A speech question that "
         "names no approved source and no stock or sector is refused, and the reply lists the "
         "approved list."
     )
@@ -760,6 +765,11 @@ def build(inputs: Inputs) -> Report:
         int(len(days)),
         "XU100 trading days of 2020-2024 that carry the regime tables",
     )
+    report.line(
+        "Recorded evaluation runs quoted in the evidence-flow section (pinned, not the "
+        "latest): " + "; ".join(f"{model} {run}" for model, run in EVAL_RUNS.items()) + "."
+    )
+    report.line()
     report.value(
         "FX window", FX_WINDOW_DAYS, "observations of the USD/TRY change, shifted by one day"
     )
@@ -862,7 +872,8 @@ def build(inputs: Inputs) -> Report:
 
     report.section("Evidence flow in the recorded runs")
     report.line(
-        "Evidence items of the last recorded evaluation run of each model, experiments D and "
+        "Evidence items of the pinned recorded evaluation run of each model (see Settings), "
+        "experiments D and "
         "E (the structured and the contextual variants). Committed items may appear in an "
         "answer; observed items are recorded but not committed to the answer. Nothing was "
         "run for this report."
