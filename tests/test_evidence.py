@@ -604,3 +604,83 @@ def test_unverified_speech_number_in_answer_is_a_problem():
     assert any("5.25" in p for p in bad)
     good = problems(f"The speaker stated a range of 4.75 to 5.00 percent [{verified.label}].")
     assert not any("4.75" in p or "5.00" in p for p in good)
+
+
+def full_speech_output() -> dict:
+    """A speech result as the real tool returns it: topic counts, segment times and a
+    stance, next to one verified and two unverifiable ("2%", "7%") claims."""
+    output = speech_output()
+    output.update(
+        {
+            "title": "Interview",
+            "channel": "Example Bank",
+            "published_at": "2024-05-22T00:00:00",
+            "segment_start_s": 179,
+            "segment_end_s": 469,
+            "stance": "dovish",
+            "uncertainty_terms": 1,
+            "uncertainty_per_100_words": 0.2,
+            "topics": [
+                {"topic": "inflation", "mentions": 19},
+                {"topic": "employment", "mentions": 4},
+                {"topic": "growth", "mentions": 2},
+                {"topic": "balance_sheet", "mentions": 7},
+            ],
+        }
+    )
+    output["claims"][2] = {
+        **output["claims"][2],
+        "lower": 2.0,
+        "upper": 2.0,
+        "sentence": "Our target for inflation is 2%.",
+    }
+    output["claims"].append(
+        {**output["claims"][2], "at_s": 40.0, "lower": 7.0, "upper": 7.0, "sentence": "7% back."}
+    )
+    return output
+
+
+def _speech_problems(text, *, question="What did the speaker say?"):
+    from bist_harness.harness.validator import DISCLAIMER, validate_explanation
+
+    analysis = make_analysis(
+        ("get_news_events", "get_speech_features"),
+        scenario="NEWS_CONTEXT",
+        outputs={"get_speech_features": full_speech_output()},
+    )
+    items = build_evidence(analysis, language="en")
+    label = {i.field: i.label for i in items}
+    text = text.format(
+        **{k.replace("[", "_").replace("]", "_").replace(".", "_"): v for k, v in label.items()}
+    )
+    return validate_explanation(
+        f"{text}\n{DISCLAIMER['en']}",
+        action="WATCH",
+        eligible=("WATCH", "INVESTIGATE"),
+        evidence=items,
+        question=question,
+        language="en",
+    )
+
+
+def test_unverified_speech_number_colliding_with_transcript_facts_is_a_problem():
+    # "2" is a topic count (growth) and "7" one too (balance sheet), but they are also
+    # the numbers of unverifiable claims: the answer must not state them as the speaker's.
+    for number in ("2", "7"):
+        bad = _speech_problems(
+            f"The speaker said the figure was {number} percent [{{transcript_facts__topics}}]."
+        )
+        assert any("unverified speech claim" in p and number in p for p in bad), bad
+
+
+def test_a_verified_speech_number_or_a_question_number_is_still_allowed():
+    good = _speech_problems(
+        "The speaker stated a range of 4.75 to 5.00 percent [{verified_claims_12_0__upper}]."
+    )
+    assert not any("4.75" in p or "5.00" in p for p in good), good
+    asked = _speech_problems(
+        "The topic count was 2 [{transcript_facts__topics}].", question="Is 2 mentioned?"
+    )
+    assert not any("unverified speech claim" in p for p in asked), asked
+    clean = _speech_problems("Inflation was mentioned 19 times [{transcript_facts__topics}].")
+    assert not any("unverified speech claim" in p for p in clean), clean

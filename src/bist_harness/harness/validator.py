@@ -452,6 +452,42 @@ def unsupported_values(
     return numbers, dates
 
 
+def _speech_number_problems(text: str, evidence: Sequence[Evidence], question: str) -> list[str]:
+    """A number of the answer that equals a number of an unverified or contradicted speech
+    claim is a problem, unless a verified speech claim or the question has the same number.
+
+    The committed transcript facts (topic counts, segment times, word counts) carry small
+    integers that can coincide with a claim's number ("2" mentions of growth, "our target
+    is 2%"), so rule 5 alone cannot tell them apart. Safety wins over the rare legitimate
+    topic count that collides: the explanation then fails and the fallback shows the
+    committed facts as they are written (priority situation 1, spec section 16)."""
+    speech = [e for e in evidence if e.tool == "get_speech_features"]
+    blocked = [
+        n
+        for e in speech
+        if e.field.startswith("other_claims[") and isinstance(e.value, str)
+        for n in extract_numbers(e.value)
+    ]
+    if not blocked:
+        return []
+    allowed = question_numbers(question) + [
+        n
+        for e in speech
+        if e.committed and e.field.startswith("verified_claims[")
+        for n in extract_numbers(e.sentence)
+    ]
+    problems: list[str] = []
+    for number in dict.fromkeys(extract_numbers(text)):
+        if any(numbers_match(number, b) for b in blocked) and not any(
+            numbers_match(number, a) for a in allowed
+        ):
+            problems.append(
+                f"number {_fmt(number)} is a number of an unverified speech claim "
+                "(observed only, not evidence)"
+            )
+    return problems
+
+
 def advice_language(text: str) -> list[str]:
     """The advice or prediction phrases of ``text`` (rule 6), folded, each once."""
     found: list[str] = []
@@ -529,6 +565,7 @@ def validate_explanation(
     language: str,
     defaulted_period: bool = False,
     defaulted_bound: str | None = None,
+    scenario: str | None = None,
 ) -> list[str]:
     """Return the problems of an explanation, in a fixed order; an empty list means it passes.
 
@@ -561,6 +598,8 @@ def validate_explanation(
     committed = [e for e in evidence if e.committed]
     problems += _citation_problems(body, evidence)
     problems += _number_problems(body, committed, question)
+    if scenario in (None, "NEWS_CONTEXT"):
+        problems += _speech_number_problems(body, evidence, question)
     problems += _advice_problems(body)
     problems += _company_problems(body, committed)
     return problems
@@ -686,6 +725,7 @@ def generate_explanation(analysis, client, evidence, gate) -> Explanation:
                 language=language,
                 defaulted_period=defaulted,
                 defaulted_bound=bound,
+                scenario=intent.get("scenario"),
             )
             if not found:
                 return Explanation(action, text, eligible, attempt, False, problems)
