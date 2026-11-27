@@ -67,8 +67,33 @@ The weight-space-programming side experiment (`src/bist_harness/wsp/`, pre-regis
 (`materialise`, `single-turn`, `harness`, `pipeline`, `table`; see its docstring). It needs a
 GPU and a local Ollama; the offline test suite does not.
 
-This branch has no speech pipeline: `get_speech_features` returns `NOT_IMPLEMENTED` and no
-audio or ASR result is part of the harness (EC-017 is open, K-106).
+## Sprint 7 commands
+
+```powershell
+# strategy, macro and ML reports (discovery period 2020–2024 for new analyses; no model, no network)
+uv run python -m bist_harness.reports backtest       # strategy vs benchmarks (EC-036)
+uv run python -m bist_harness.reports macro          # macro and contextual evidence (EC-037)
+uv run python -m bist_harness.reports ml             # optional ML study (EC-038, needs the default `ml` group)
+uv run python -m bist_harness.reports all            # all seven reports into docs/reports
+
+# speech preparation (EC-017): only needed to rebuild the committed transcripts
+uv run --group speech python -m bist_harness.speech.prepare download    # approved audio and official transcript PDFs
+uv run --group speech python -m bist_harness.speech.prepare reference   # reference text from the official transcript PDFs
+uv run --group speech python -m bist_harness.speech.prepare transcribe  # local CPU ASR and WER
+
+# terminal demo (EC-049); see docs/demo.md
+uv run python -m bist_harness.demo                   # ask your own questions, review each answer
+uv run python -m bist_harness.demo --script          # the prepared questions
+uv run python -m bist_harness.demo --facts           # recorded project facts, no model
+uv run python -m bist_harness.demo --replay data/demo/prova-2.jsonl   # recorded run, no model
+```
+
+The speech layer uses five approved Richmond Fed podcast episodes
+(`data/reference/approved_videos.csv`, K-113); the transcripts are committed, so the harness
+never runs ASR at question time. A question that names an approved speaker or title is
+grounded on that source; a speech that is not on the list is refused (K-109). Results:
+`docs/results/2026-11-26-speech-probe.md`, `docs/reports/` (backtest comparison, macro context,
+ML study), `docs/demo.md`.
 
 ## Layout
 

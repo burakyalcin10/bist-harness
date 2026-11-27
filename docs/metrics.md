@@ -174,3 +174,23 @@ Bu bayraklar `eval.run_eval` ve `eval.rehearsal` komutlarında vardır; ikisi de
 - WSP sonuç betiği (`scripts/wsp_evaluate.py`) harness katmanında ek sayaçlar yazar (`failure_modes`: ret koduna göre kayıt sayısı, metin yanıtı ve yedek çağrı); bunlar ön kayıtlı INTENT_MISMATCH sayısının yanında okunur, kuralı değiştirmez.
 
 Rehearsal kayıtları (`runs/rehearsal-*/rehearsal.jsonl`) `run_eval` kaydına `rehearsal_id`, `author`, `trap_kind`, `model` ve otomatik hata sınıflarını (`classes`) ekler; sınıf kuralları `src/bist_harness/eval/rehearsal.py` başında.
+
+## Sprint 7: konuşma kanıtı
+
+Konuşma olguları yalnız `NEWS_CONTEXT` durumunda ve `get_speech_features` aracından gelir
+(K-109, `src/bist_harness/harness/evidence.py`).
+
+- **Committed kuralı.** Cevapta atıf yapılabilen (committed) konuşma kanıtı iki türdür:
+  Fed ya da TCMB serisiyle **doğrulanmış** faiz aralığı iddiası (`verified_claims.upper`) ve
+  metnin kendisine ait belirlenimci olgular (kaynak ve bölüm, konu sayıları, sözcük sayımına
+  dayalı tutum sezgisi, belirsizlik sözcükleri, iddia durumu sayıları). Konuşmacının
+  doğrulanmamış (çelişen ya da sistemde karşılığı olmayan) sayıları yalnız gözlenen kanıttır:
+  cevap metni onları sayı olarak yazarsa doğrulayıcı sorun bildirir. Bunlar kanıt sayılmaz ve
+  analizin zorunlu kanıtı değildir (`OPTIONAL_COMMITTED`); `evidence_completeness` değişmez.
+- **Konuşma kalite uyarısı.** Bölüm başına resmi tutanağa göre kelime hata oranı (WER) 0,15'i
+  geçerse araç `asr_low_quality = true` ve bir uyarı satırı döndürür; kalite kapısı bunu yumuşak
+  uyarı olarak cevaba ekler (sert ret değil). Onaylı beş bölümün hiçbiri eşiği geçmiyor
+  (WER 0,017–0,060, K-113).
+- **Onaylı liste dışı kaynak.** Konuşma soran, onaylı bir kaynağı, hisseyi ya da sektörü
+  anmayan soru analiz yapılmadan `ANALYSIS_UNSAFE` ve "onaylı listede değil" cevabıyla biter
+  (ret nedeni `UNKNOWN_SPEECH_SOURCE`, `src/bist_harness/harness/machine.py`).

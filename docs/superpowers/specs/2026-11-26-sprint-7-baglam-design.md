@@ -62,7 +62,9 @@ tek komutla çalışan bir demo hazırlamak (§33, §36, Duyuru 3 madde 5–6).
 ### 4.1 Konuşma katmanı (EC-017)
 
 **Kaynak listesi (K-106).** `data/reference/approved_videos.csv`, deneyden önce sabitlenir
-(commit'in tarihi sabitleme tarihidir). Seçim ölçütleri:
+(commit'in tarihi sabitleme tarihidir). **Uygulamada (K-113):** Fed basın toplantısı videoları
+yalnız YouTube/Brightcove oynatıcısında olduğu için kaynak, Richmond Fed'in "Speaking of the
+Economy" podcast'inin doğrudan indirilen ses bölümleri ve resmi tutanaklarıdır. Seçim ölçütleri:
 
 - resmi finans kanalı (§16 örnekleri arasında "official financial channels");
 - yayıncının kendi sitesinden doğrudan indirilebilen kayıt (platform koruması yok);
@@ -81,7 +83,7 @@ gerekçesiyle `DATA_UNAVAILABLE` döner ve rapor bunu söyler (sahte kaynak yok)
 Hoca onayı: Duyuru 1 "onaylı örnekler" diyor. Liste Burak'a "hocaya gösterilecek" diye
 sunulur (karar listesi).
 
-**Metne çevirme.** `faster-whisper` `small` modeli (int8, CPU; GPU boşsa GPU), dil `en`,
+**Metne çevirme.** `faster-whisper` `small` modeli (int8, her zaman CPU; §8.5), dil `en`,
 sabit ayarlar (beam 5, sıcaklık 0). Çıktı: bölüm başına zaman damgalı parçalar. Resmi tutanakla
 kelime hata oranı (WER) ölçülür ve kaydedilir. ASR soru anında çalışmaz; metinler
 anlık görüntüye (`data/speech/`) yazılır.
@@ -148,7 +150,7 @@ rotasında isteğe bağlı kalır; canlıdan önce 5 soruluk bir yoklama yapıl�
 - Özellikler: `features/table.py`'nin keşifte dolu olan sütunları (teknik durumlar, göreli
   güç, sektör gücü, kur ve faiz). Temel veri ve KAP sütunları kapsam yüzünden dışarıda.
 - Model: `scikit-learn` lojistik regresyon (tek model ailesi), sabit tohum.
-- Doğrulama: yalnız keşif dönemi, yıllara göre ileri yürüyen bölmeler (2021, 2022, 2023, 2024
+- Doğrulama: yalnız keşif dönemi, yıllara göre ileri yürüyen bölmeler (2022, 2023, 2024; §8.6
   doğrulama yılları), etiket ufku kadar ambargo; çoğunluk sınıfı ve rastgele temel çizgisi.
 - Metrikler ayrı tablolarda: doğruluk, kesinlik, duyarlılık, F1, karışıklık matrisi; ve
   olasılığı en yüksek ondalıktaki sinyallerin aynı backtest motoruyla keşif getirisi.
