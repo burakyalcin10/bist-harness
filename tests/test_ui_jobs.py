@@ -70,7 +70,7 @@ def test_next_step_follows_the_route():
     ev = _wait(r, r.start("q"))
     assert ev[1]["state"] == "LOAD_MARKET_DATA" and ev[1]["step"] == 2
     assert ev[1]["next_step"] == 3
-    assert ev[0]["next_step"] is None or isinstance(ev[0]["next_step"], int)
+    assert ev[0]["state"] == "START" and ev[0]["next_step"] == 1
 
 
 def test_call_event_has_no_output():
@@ -103,7 +103,7 @@ def test_busy_while_running():
         r.start("q2")
     gate.set()
     _wait(r, job)
-    assert not r.busy or r.events(job, 0)
+    assert not r.busy
 
 
 def test_exclusive_refuses_while_running():
@@ -157,3 +157,46 @@ def _release(r):
         if not r.busy:
             return
         threading.Event().wait(0.01)
+
+
+def test_base_exception_in_run_ends_the_stream():
+    def bail(q, obs):
+        raise SystemExit("stop")
+
+    r = jobs.JobRunner(bail, today="2024-06-28")
+    job = r.start("q")
+    last = _wait(r, job)[-1]
+    assert last["type"] == "error" and last["error"] == "SystemExit"
+    assert r.finished(job) and not r.busy
+
+
+def test_thread_start_failure_frees_the_lock(monkeypatch):
+    class BadThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("no threads")
+
+    r = jobs.JobRunner(_fake_run, today="2024-06-28")
+    monkeypatch.setattr(jobs.threading, "Thread", BadThread)
+    with pytest.raises(RuntimeError):
+        r.start("q")
+    assert not r.busy and not r._jobs
+    monkeypatch.undo()
+    _wait(r, r.start("q"))
+
+
+def test_events_times_out_with_empty_list_while_running():
+    gate = threading.Event()
+
+    def slow(q, obs):
+        gate.wait(5)
+        return _analysis()
+
+    r = jobs.JobRunner(slow, today="2024-06-28")
+    job = r.start("q")
+    assert r.events(job, 0, timeout=0.05) == []
+    assert r.events(job, -5, timeout=0.05) == []
+    gate.set()
+    _wait(r, job)

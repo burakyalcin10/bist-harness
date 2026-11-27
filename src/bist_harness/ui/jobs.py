@@ -73,7 +73,13 @@ class JobRunner:
             self._jobs[job_id] = job
             while len(self._jobs) > self._keep:
                 self._jobs.popitem(last=False)
-        threading.Thread(target=self._work, args=(job, question), daemon=True).start()
+        try:
+            threading.Thread(target=self._work, args=(job, question), daemon=True).start()
+        except BaseException:
+            with self._cond:
+                self._jobs.pop(job_id, None)
+            self.lock.release()
+            raise
         return job_id
 
     def finished(self, job_id: str) -> bool:
@@ -82,6 +88,7 @@ class JobRunner:
             return bool(job and job.finished)
 
     def events(self, job_id: str, after: int = 0, timeout: float = 15.0) -> list[dict] | None:
+        after = max(after, 0)
         with self._cond:
             job = self._jobs.get(job_id)
             if job is None:
@@ -140,6 +147,7 @@ class JobRunner:
         return _STEP_OF_STATE.get(route[i + 1]) if i + 1 < len(route) else None
 
     def _work(self, job: _Job, question: str) -> None:
+        final: dict = {"type": "error", "error": "JobAborted", "message": ""}
         try:
             analysis = self._run(question, lambda kind, rec: self._observe(job, kind, rec))
             final = {
@@ -148,8 +156,10 @@ class JobRunner:
                     analysis, today=self.today, review=None, data_until=self.data_until
                 ),
             }
-        except Exception as exc:  # noqa: BLE001 - any failure becomes an error event
+        except BaseException as exc:  # noqa: BLE001 - any failure, even SystemExit, ends the stream
             final = {"type": "error", **_failure(exc)}
         finally:
             self.lock.release()
+        # Published after the lock release on purpose: a subscriber that sees the terminal
+        # event can start the next job at once (spec 10.9 allows this; the view is built inside).
         self._emit(job, final, final=True)
