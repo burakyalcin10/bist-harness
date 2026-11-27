@@ -71,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     if not _valid_date(args.today):
         print("error: --today must be a date as YYYY-MM-DD", file=sys.stderr)
         return 2
+    if not 0 <= args.port <= 65535:
+        print("error: --port must be between 0 and 65535", file=sys.stderr)
+        return 2
 
     settings = Settings.from_env()
     client = demo._make_client(args.model)

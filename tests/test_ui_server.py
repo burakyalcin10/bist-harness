@@ -483,3 +483,82 @@ def test_probe_states():
     assert probe(Fake(["x"]), "m:1", "ollama")() == "missing"
     assert probe(Fake(exc=OSError("no")), "m:1", "ollama")() == "down"
     assert probe(Fake(["m:1"]), "m:1", "openai")() == "unknown"
+
+
+def _raw(lv, data: bytes) -> bytes:
+    import socket
+
+    with socket.create_connection(("127.0.0.1", lv.port), timeout=5) as s:
+        s.sendall(data)
+        out = b""
+        while chunk := s.recv(4096):
+            out += chunk
+    return out
+
+
+@pytest.mark.parametrize(
+    ("line", "code"), [(b"GET / HTTP/9.9", b" 505 "), (b"BAD LINE WITH FOUR WORDS", b" 400 ")]
+)
+def test_malformed_request_line_gets_error_and_one_log_line(live, capfd, line, code):
+    lv = live()
+    capfd.readouterr()
+    out = _raw(lv, line + b"\r\nHost: x\r\n\r\n")
+    assert out.startswith(b"HTTP/1.") and code in out.split(b"\r\n")[0]
+    assert b"Content-Security-Policy" in out and b"nosniff" in out
+    time.sleep(0.2)
+    err = capfd.readouterr().err
+    assert "Traceback" not in err and "AttributeError" not in err
+    assert len([x for x in err.splitlines() if x.strip()]) == 1
+
+
+def test_overlong_request_line_gets_414(live, capfd):
+    out = _raw(live(), b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n")
+    assert b" 414 " in out.split(b"\r\n")[0]
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_unsupported_method_has_security_headers(live):
+    lv = live()
+    for method in ("PUT", "OPTIONS"):
+        status, headers, _ = lv.request(method, "/api/status")
+        assert status == 501
+        assert headers["Content-Security-Policy"] == CSP
+        assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_deeply_nested_json_is_400(live):
+    raw = b"[" * 8000 + b"]" * 8000
+    status, _, _ = live().request(
+        "POST", "/api/ask", raw=raw, headers={"Content-Type": "application/json"}
+    )
+    assert status == 400
+
+
+def test_unexpected_exception_is_bare_500(live, monkeypatch):
+    def boom(self):
+        raise RuntimeError("secret http://10.1.1.1")
+
+    monkeypatch.setattr(server._Handler, "_status", boom)
+    status, _, payload = live().request("GET", "/api/status")
+    assert status == 500 and b"secret" not in payload and b"10.1.1.1" not in payload
+
+
+def test_stalled_body_times_out(live):
+    import socket
+
+    assert server._Handler.timeout == 30
+    lv = live()
+    with socket.create_connection(("127.0.0.1", lv.port), timeout=5) as s:
+        s.sendall(
+            b"POST /api/ask HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+            b"Content-Type: application/json\r\nContent-Length: 50\r\n\r\n{" % lv.port
+        )  # only part of the body; the timeout itself is checked by the attribute
+
+
+def test_stream_with_bad_host_is_421(live):
+    assert live().request("GET", "/api/stream?job=x", host="evil.example")[0] == 421
+
+
+def test_main_rejects_bad_port():
+    assert ui_main.main(["--port", "70000"]) == 2
+    assert ui_main.main(["--port", "-1"]) == 2

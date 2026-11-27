@@ -112,13 +112,26 @@ class _Handler(BaseHTTPRequestHandler):
     server: UIServer
     server_version = "BISTHarnessUI"
     sys_version = ""
+    timeout = 30  # a Content-Length larger than the bytes sent must not block forever
 
     # --- logging: method, path without query, status; never the question or an address -----
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         sys.stderr.write((format % args) + "\n")
 
     def log_request(self, code="-", size="-") -> None:
-        self.log_message("%s %s %s", self.command, urlsplit(self.path).path, code)
+        path = urlsplit(getattr(self, "path", "") or "").path
+        self.log_message("%s %s %s", getattr(self, "command", None) or "-", path, code)
+
+    def send_error(self, code, message=None, explain=None) -> None:
+        if getattr(self, "request_version", "HTTP/0.9") == "HTTP/0.9":
+            self.request_version = "HTTP/1.0"  # answer with a status line and headers
+        super().send_error(code, message, explain)
+
+    def end_headers(self) -> None:
+        # every response, including the stdlib's own error pages, carries both headers
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
 
     def log_error(self, format: str, *args) -> None:  # noqa: A002
         pass
@@ -128,8 +141,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP)
-        self.send_header("X-Content-Type-Options", "nosniff")
         if no_store:
             self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
@@ -177,6 +188,11 @@ class _Handler(BaseHTTPRequestHandler):
             pass
         except sqlite3.OperationalError:
             self._error(503, "db_busy", DB_BUSY)
+        except Exception:  # noqa: BLE001 - a bare 500, never the exception text
+            try:
+                self._error(500, "internal")
+            except Exception:  # noqa: BLE001 - headers may already be on the wire
+                pass
 
     def do_GET(self) -> None:  # noqa: N802
         self._dispatch({"/api/status": self._status, "/api/stream": self._stream})
@@ -205,7 +221,7 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         try:
             data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             self._error(400, "bad_json")
             return None
         if not isinstance(data, dict):
@@ -274,8 +290,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", CSP)
-        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Connection", "close")
         self.end_headers()
         sent = 0
