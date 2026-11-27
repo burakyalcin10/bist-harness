@@ -111,6 +111,11 @@ canlı testte açılıp açılmayacağı **Burak'ın kararıdır** (K-101). Kara
    `market_data_snapshot`) ve `MATCH` satırını göster.
 4. Model cevap vermezse `--replay`.
 
+Konuşma sorularında ifade biçimi önemlidir: konuşmacının soyadını yaz ("Wolman podcast'inde ..."),
+bir tarih yazacaksan konuşmanın yayın ayı olmalı (başka bir tarih onaylı listede olsa bile
+bölüme bağlanmaz; cevap konuşmacının onaylı bölüm tarihlerini söyler). Bölüm başlığı tek başına
+yetmez: yanında "podcast", "bölüm", "konuşma" gibi bir sözcük ya da tırnak içinde yazılmalı.
+
 `--today YYYY-MM-DD` başvuru tarihini değiştirir (varsayılan bugün).
 
 ### Hazır sorular (`data/demo/script.jsonl`)

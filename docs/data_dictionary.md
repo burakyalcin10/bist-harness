@@ -398,10 +398,18 @@ take effect up to 2 calendar days after it (`CLAIM_GRACE_DAYS`).
 | `contradicted` | It equals none of them |
 | `unverifiable` | Nothing in the system to compare with: another topic, a change, a projection (a sentence with a projection word such as "expect" or "median" is never checked), or no rate series |
 
-**Committed evidence.** Only a `verified` claim can become committed evidence, and only in a
-news-context analysis, where speech stays optional: no analysis needs it and a missing speech
-result is never a missing requirement. Every other claim is listed as context-only evidence and
-its numbers cannot support an answer.
+**Committed evidence.** In a news-context analysis (where speech stays optional: no analysis
+needs it and a missing speech result is never a missing requirement) two kinds of speech
+evidence are committed: the `verified` rate-range claims, and the facts about the transcript
+itself: the source and analysed segment, the topics found with their mention counts, the
+heuristic stance note (with the hawkish and dovish word counts it rests on), the uncertainty
+note, and the claims summary (how many numeric statements were verified, contradicted or
+unverifiable). Every other claim is listed as context-only (observed) evidence. The numbers of
+an unverified (`contradicted` or `unverifiable`) claim are observed only: they cannot support an
+answer, and the validator rejects an answer that states such a number (a number of an
+unverified claim) unless a verified claim or the question has the same number. This holds even
+when the number coincides with a topic count or a segment time of the committed facts; the
+rare legitimate collision is accepted, and the answer then falls back to the committed facts.
 
 **Quality.** The word error rate is measured per segment. Above 0.15 the transcript is marked
 low quality and the output carries `LOW_TRANSCRIPT_QUALITY: Video transcript quality is low`,
