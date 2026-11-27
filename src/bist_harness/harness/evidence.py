@@ -287,8 +287,8 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "Topics found in the transcript segment (mentions): {topics_text} (context only).",
     ),
     ("get_speech_features", "transcript.stance_note"): _t(
-        "Sözcük sayımına dayalı sezgisel (heuristic) bir yöntemle konuşmanın dili {stance} sınıfında; bu, ekonomi hakkında bir bulgu değildir (yalnızca bağlam).",
-        "By a heuristic word count the wording of the transcript is {stance}; this is not a finding about the economy (context only).",
+        "Sözcük sayımına dayalı sezgisel (heuristic) bir yöntemle (güvercin sözcük: {dovish_words}, şahin sözcük: {hawkish_words}) konuşmanın dili {stance} sınıfında; bu, ekonomi hakkında bir bulgu değildir (yalnızca bağlam).",
+        "By a heuristic word count (dovish words: {dovish_words}, hawkish words: {hawkish_words}) the wording of the transcript is {stance}; this is not a finding about the economy (context only).",
     ),
     ("get_speech_features", "transcript.uncertainty_note"): _t(
         "Belirsizlik ifadesi sayısı {uncertainty_terms}, her yüz sözcükte {uncertainty_per_100_words} (yalnızca bağlam).",
@@ -453,6 +453,14 @@ def _topics_text(topics: list[dict], language: str) -> str:
     )
 
 
+def _word_count(terms: object) -> int:
+    return (
+        sum(t.get("count", 0) for t in terms if isinstance(t, dict))
+        if isinstance(terms, list)
+        else 0
+    )
+
+
 def _transcript_facts(output: dict) -> list[tuple[str, dict]]:
     """One row of derived facts about the transcript, language-free; the topic list is
     written as text in the item's language by ``_topics_text`` (see ``_items_of_call``)."""
@@ -474,6 +482,9 @@ def _transcript_facts(output: dict) -> list[tuple[str, dict]]:
         "topics": len(found) or None,  # the item's value; the rows below make its text
         "topic_rows": found,
         "claims_total": len(claims),
+        # the stance label rests on these word counts (a one-word label stays visible)
+        "dovish_words": _word_count(output.get("dovish_terms")),
+        "hawkish_words": _word_count(output.get("hawkish_terms")),
         **count,
         "published": str(output.get("published_at") or "")[:10] or None,
         "segment_from": _mm_ss(start) if isinstance(start, int | float) else None,

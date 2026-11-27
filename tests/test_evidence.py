@@ -684,3 +684,22 @@ def test_a_verified_speech_number_or_a_question_number_is_still_allowed():
     assert not any("unverified speech claim" in p for p in asked), asked
     clean = _speech_problems("Inflation was mentioned 19 times [{transcript_facts__topics}].")
     assert not any("unverified speech claim" in p for p in clean), clean
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_stance_sentence_states_the_word_counts_it_rests_on(language):
+    output = full_speech_output()
+    output["dovish_terms"] = [{"term": "easing", "count": 1}]
+    output["hawkish_terms"] = []
+    analysis = make_analysis(
+        ("get_news_events", "get_speech_features"),
+        scenario="NEWS_CONTEXT",
+        language=language,
+        outputs={"get_speech_features": output},
+    )
+    items = build_evidence(analysis, language=language)
+    stance = next(i for i in items if i.field.endswith("stance_note"))
+    if language == "en":
+        assert "dovish words: 1, hawkish words: 0" in stance.sentence
+    else:
+        assert "güvercin sözcük: 1, şahin sözcük: 0" in stance.sentence
