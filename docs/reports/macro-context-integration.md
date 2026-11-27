@@ -6,9 +6,7 @@
 ## 1. Settings
 
 - Discovery days: **1,248** — XU100 trading days of 2020-2024 that carry the regime tables
-
-Recorded evaluation runs quoted in the evidence-flow section (pinned, not the latest): bist-r16-e2 eval-20261120T083747Z; bist-base-9b eval-20261120T110901Z.
-
+- Recorded evaluation runs quoted in the evidence-flow section (pinned, not the latest): bist-r16-e2 eval-20261120T083747Z; bist-base-9b eval-20261120T110901Z.
 - FX window: **20** — observations of the USD/TRY change, shifted by one day
 
 The FX groups were fixed before any regime result was computed. Their reason is economic, not statistical:

@@ -766,10 +766,9 @@ def build(inputs: Inputs) -> Report:
         "XU100 trading days of 2020-2024 that carry the regime tables",
     )
     report.line(
-        "Recorded evaluation runs quoted in the evidence-flow section (pinned, not the "
+        "- Recorded evaluation runs quoted in the evidence-flow section (pinned, not the "
         "latest): " + "; ".join(f"{model} {run}" for model, run in EVAL_RUNS.items()) + "."
     )
-    report.line()
     report.value(
         "FX window", FX_WINDOW_DAYS, "observations of the USD/TRY change, shifted by one day"
     )

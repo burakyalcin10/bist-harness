@@ -502,3 +502,10 @@ def test_k109_paragraph_says_the_harness_tops_up_only_when_the_model_did_not_cal
     text = mc.build(_inputs()).render()
     assert "only when the model did not call the named source itself" in text
     assert "the harness itself calls" not in text
+
+
+def test_the_settings_values_form_one_list(speech_data):
+    # re-review N3: the pinned-run sentence sat between two bullets and split the list
+    settings = mc.build(_inputs()).render().split("## 1. Settings")[1].split("The FX groups")[0]
+    lines = [line for line in settings.strip().splitlines()]
+    assert lines and all(line.startswith("- ") for line in lines), lines
