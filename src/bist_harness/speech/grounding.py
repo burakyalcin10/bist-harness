@@ -38,7 +38,19 @@ SPEECH_MARKERS = SPEECH_NOUNS
 # "What is the Fed's inflation target?" stays an ordinary macro question.
 TITLE_NOUNS = (*SPEECH_NOUNS, "bolum")
 # "konusmak" is the verb (to talk), not the noun "konusma"; its inflections never count.
-_VERB_KONUSMAK = re.compile(r" konusmak\w*")
+# Besides the infinitive, the negative and some moods also start with "konusma":
+# konusmadi/konusmadik (did not), konusmay- (konusmayacak, konusmayin), konusmamis,
+# konusmali (should), konusmaz. The bare dative "konusmaya" is dropped with them (it is
+# also "to talking"). The noun keeps its other case and possessive suffixes
+# (konusmasi, konusmada, konusmadan, konusmalari). Re-review N2.
+_VERB_KONUSMAK = re.compile(r" konusma(?:k|di|y|mis|li|z)\w*")
+
+
+def _without_verb(question: str) -> str:
+    """The folded question with every form of the verb "konusmak" blanked out."""
+    return _VERB_KONUSMAK.sub(" ", fold_text(question))
+
+
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 
 UNKNOWN_SPEECH_SOURCE = "UNKNOWN_SPEECH_SOURCE"
@@ -94,7 +106,8 @@ def speech_sources_named(
         if parts:
             by_surname.setdefault(parts[-1], []).append(source)
     months = {date[:7] for date in named_dates_in_order(question)}
-    nouns = any(f" {noun}" in folded for noun in TITLE_NOUNS)
+    unverbed = _without_verb(question)
+    nouns = any(f" {noun}" in unverbed for noun in TITLE_NOUNS)
     chosen: set[str] = set()
     for surname, group in by_surname.items():
         if not _whole(folded, surname):
@@ -111,7 +124,7 @@ def speech_sources_named(
 
 def is_speech_question(question: str) -> bool:
     """Does the question talk about a speech, podcast, press conference or interview?"""
-    folded = _VERB_KONUSMAK.sub(" ", fold_text(question))
+    folded = _without_verb(question)
     return any(f" {noun}" in folded for noun in SPEECH_NOUNS)
 
 

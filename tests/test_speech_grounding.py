@@ -545,3 +545,38 @@ def test_a_listed_speaker_with_an_unmatched_date_is_told_which_dates_exist(appro
         today=TODAY,
     )
     assert "not in the approved list" in other.answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Başkan faiz hakkında konuşmadı, USDTRY ne yaptı?",
+        "Merkez bankası bu konuda konuşmayacak; kur nasıl?",
+        "Fed faiz hakkında konuşmalı mı, XU100 ne yaptı?",
+        "Kimse enflasyondan konuşmamış, USDTRY nasıl?",
+        "Fed faiz konusunda konuşmaz; kur ne oldu?",
+        "Konuşmadığı halde USDTRY yükseldi mi?",
+    ],
+)
+def test_other_forms_of_the_verb_konusmak_are_not_a_speech_question(question):
+    # re-review N2: negative, future, necessity and evidential forms of "konuşmak" start
+    # with "konuşma" too, but they are the verb, not the noun "konuşma" (speech)
+    assert grounding.is_speech_question(question) is False
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Powell'ın konuşmasında faiz nasıl anlatıldı?",
+        "Basın toplantısındaki konuşmada ne söylendi?",
+        "Başkanın konuşmalarında enflasyon geçiyor mu?",
+        "Son konuşmadan sonra kur ne yaptı?",
+    ],
+)
+def test_the_noun_konusma_with_its_suffixes_is_still_a_speech_question(question):
+    assert grounding.is_speech_question(question) is True
+
+
+def test_the_verb_konusmak_does_not_count_as_a_title_noun(approved):
+    question = "Faiz hakkında konuşmak istiyorum, The Fed's Inflation Target nedir?"
+    assert grounding.speech_sources_named(question) == []
