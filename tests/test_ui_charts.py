@@ -6,6 +6,10 @@ import json
 from functools import cache
 from pathlib import Path
 
+import pytest
+
+from bist_harness.speech.features import TOPICS
+from bist_harness.speech.verify import CONTRADICTED, UNVERIFIABLE, VERIFIED
 from bist_harness.ui import charts
 
 PROVA = Path(__file__).resolve().parents[1] / "data" / "demo" / "prova-2.jsonl"
@@ -272,3 +276,29 @@ def test_main_chart_preference_and_fallback():
     assert charts.main_chart(None, mixed)["kind"] == "quality"
     assert charts.main_chart("BACKTEST", [card("a", "table"), {"tool": "x", "chart": None}]) is None
     assert charts.main_chart("BACKTEST", []) is None
+
+
+def test_sector_bars_title_without_horizon():
+    out = dict(_out("rank_sector_relative_strength", "A-01"))
+    del out["horizon_days"]
+    title = charts.chart_for("rank_sector_relative_strength", out)["title"]
+    assert "None" not in title and title.startswith("Bitiş")
+
+
+@pytest.mark.parametrize("topic", sorted(TOPICS))
+def test_every_real_speech_topic_has_turkish_label(topic):
+    out = {"topics": [{"topic": topic, "mentions": 1}], "claims": []}
+    name = charts.chart_for("get_speech_features", out)["topics"][0]["name_tr"]
+    assert name != topic and "_" not in name
+
+
+@pytest.mark.parametrize("stance", ["hawkish", "dovish", "neutral"])
+def test_every_real_stance_has_turkish_label(stance):
+    chart = charts.chart_for("get_speech_features", {"topics": [], "stance": stance})
+    assert chart["stance_tr"] != stance
+
+
+@pytest.mark.parametrize("status", [VERIFIED, CONTRADICTED, UNVERIFIABLE])
+def test_every_real_verification_has_turkish_label(status):
+    out = {"topics": [], "claims": [{"sentence": "x", "verification": status}]}
+    assert charts.chart_for("get_speech_features", out)["claims"][0]["status_tr"] != status

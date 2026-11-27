@@ -74,32 +74,19 @@ _TREND_TR = {
     "Mixed": "Karışık",
     "Stable": "Sabit",
 }
-_STANCE_TR = {
-    "hawkish": "Şahin",
-    "dovish": "Güvercin",
-    "neutral": "Nötr",
-    "mixed": "Karışık",
-}
+_STANCE_TR = {"hawkish": "Şahin", "dovish": "Güvercin", "neutral": "Nötr"}
 _VERIFICATION_TR = {
     "verified": "Doğrulandı",
-    "confirmed": "Doğrulandı",
     "contradicted": "Çelişiyor",
-    "unverified": "Doğrulanmadı",
     "unverifiable": "Doğrulanamadı",
-    "not_checked": "Denetlenmedi",
 }
 _TOPIC_TR = {
-    "inflation": "Enflasyon",
-    "policy_rate": "Politika faizi",
-    "monetary_policy": "Para politikası",
-    "growth": "Büyüme",
-    "labor": "İstihdam",
-    "employment": "İstihdam",
-    "financial_stability": "Finansal istikrar",
     "balance_sheet": "Bilanço",
-    "exchange_rate": "Döviz kuru",
-    "communication": "İletişim",
-    "inflation_target": "Enflasyon hedefi",
+    "financial_stability": "Finansal istikrar",
+    "employment": "İstihdam",
+    "growth": "Büyüme",
+    "inflation": "Enflasyon",
+    "interest_rates": "Faiz oranları",
 }
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 
@@ -140,7 +127,7 @@ def _sector_bars(out: dict, subject: str | None) -> dict | None:
     sector = out.get("sector")
     return _base(
         "sector_bars",
-        f"Son {horizon} işlem günü, bitiş {end}",
+        (f"Son {horizon} işlem günü, bitiş {end}" if horizon is not None else f"Bitiş {end}"),
         f"{sector} grubunda üyelerin dönem getirisi; medyan ve endeks referans çizgisi.",
         members=rows,
         median_pct=out.get("sector_median_return_pct"),
@@ -188,7 +175,7 @@ def _weekday_bars(out: dict, subject: str | None) -> dict | None:
     )
 
 
-def _reversal_split(out: dict, subject: str | None) -> dict | None:
+def _reversal_split(out: dict, _subject: str | None) -> dict | None:
     if "event_count" not in out:
         return None
     events = out.get("event_count") or 0
@@ -213,7 +200,7 @@ def _reversal_split(out: dict, subject: str | None) -> dict | None:
     )
 
 
-def _levels(out: dict, subject: str | None) -> dict | None:
+def _levels(out: dict, _subject: str | None) -> dict | None:
     levels = out.get("levels")
     if not isinstance(levels, list):
         return None
