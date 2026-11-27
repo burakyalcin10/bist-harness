@@ -71,6 +71,30 @@ python -m bist_harness.demo --replay data/demo/prova-2.jsonl --id A-05
 soruların bir kısmı test dönemi tarihleri içerir; bu yalnız gösterim içindir (hiçbir şey
 yeniden hesaplanmaz).
 
+## Arayüz
+
+Terminal yerine yerel bir web sayfası da var; aynı harness'i çalıştırır, adımları canlı gösterir.
+Depo ya da worktree kökünden açın (`Settings` `.env` dosyasını çalışma klasöründen okur):
+
+```
+uv run python -m bist_harness.ui
+```
+
+Seçenekler:
+
+- `--today`: referans tarih, varsayılan 2024-06-28. 2025-2026 üzerine canlı sorular için
+  `--today 2026-11-28` ile açın (Burak'ın kararı, K-125).
+- `--model`: model etiketi (varsayılan `BIST_LLM_MODEL`).
+- `--port`: yerel kapı numarası.
+- `--constrained-tools`: kısıtlı araç çağrısı (K-101); varsayılan kapalı.
+- `--no-browser`: tarayıcıyı kendiliğinden açma.
+
+Model kapalıysa sayfanın üstündeki nokta kırmızı olur; soru sorulursa `MODEL_UNAVAILABLE`
+görünür. Yedek komut: `python -m bist_harness.demo --replay data/demo/prova-2.jsonl`.
+
+Aynı anda tek soru çalışır; ikincisi beklemeden reddedilir. Sayfa dış adrese hiç istek
+göndermez (CSP yalnız kendi kaynağına izin verir), çevrimdışı çalışır.
+
 ## `--facts`
 
 ```
