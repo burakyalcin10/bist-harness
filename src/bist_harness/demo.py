@@ -245,6 +245,7 @@ def run_question(
     call_tool: Callable[[str, dict], dict],
     today: str,
     constrained_tools: bool = False,
+    observer: Callable[[str, object], None] | None = None,
 ) -> session.Analysis:
     """Run one question through the harness; the analysis is saved in ``conn``."""
     return machine.run_analysis(
@@ -254,6 +255,7 @@ def run_question(
         today=today,
         conn=conn,
         constrained_tools=constrained_tools,
+        observer=observer,
     )
 
 

@@ -158,9 +158,24 @@ def harness_interventions(analysis: session.Analysis) -> int:
 class _Run:
     """One analysis in progress: recording, saving and the state trail."""
 
-    def __init__(self, analysis: session.Analysis, conn: sqlite3.Connection | None):
+    def __init__(
+        self,
+        analysis: session.Analysis,
+        conn: sqlite3.Connection | None,
+        observer: Callable[[str, object], None] | None = None,
+    ):
         self.analysis = analysis
         self.conn = conn
+        self.observer = observer
+
+    def _notify(self, kind: str, record: object) -> None:
+        """Tell the observer about a new record; its failure never touches the analysis."""
+        if self.observer is None:
+            return
+        try:
+            self.observer(kind, record)
+        except Exception:
+            pass
 
     def save(self) -> None:
         if self.conn is not None:
@@ -171,6 +186,7 @@ class _Run:
             self.analysis, state=state, tool=tool, arguments=arguments, output=output, **flags
         )
         self.save()  # a tool such as check_data_quality may read the analysis by id
+        self._notify("call", record)
         return record
 
     def execute(self, call_tool: ToolCaller, state: str, tool: str, arguments: dict, source: str):
@@ -183,7 +199,9 @@ class _Run:
 
     def mark(self, state: str, status: str, /, **detail) -> None:
         self.analysis.state = state
-        self.analysis.trail.append(session.StateRecord(state, status, detail))
+        record = session.StateRecord(state, status, detail)
+        self.analysis.trail.append(record)
+        self._notify("state", record)
 
     def close(self, route: tuple[str, ...], outcome: str, answer: str | None = None) -> None:
         """Mark every state the route does not visit, end in LOG_AND_CLOSE and save."""
@@ -222,6 +240,7 @@ def run_analysis(
     memory: bool = False,
     constrained_tools: bool = False,
     roles: bool = False,
+    observer: Callable[[str, object], None] | None = None,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -245,7 +264,7 @@ def run_analysis(
     today = today or date.today().isoformat()
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
     analysis.today = today
-    run = _Run(analysis, conn)
+    run = _Run(analysis, conn, observer)
     try:
         intent = parse_intent(question, client, today=today, roles=roles)
     except MODEL_ERRORS as exc:
