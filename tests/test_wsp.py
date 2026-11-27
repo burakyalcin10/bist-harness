@@ -465,6 +465,31 @@ def test_random_control_keeps_count_and_norm_in_bf16():
     edits.check_edit(name, old, control[name])
 
 
+def test_random_control_redraws_values_in_place_when_the_index_pool_is_dry():
+    """A dense bf16 edit changes (nearly) every entry: no untouched index is left to move a
+    rounded-back entry to, so the control redraws its value in place (Task 9 carry-over)."""
+    torch = pytest.importorskip("torch")
+    from bist_harness.wsp import edits
+
+    g = torch.Generator().manual_seed(3)
+    name = "model.language_model.layers.3.mlp.gate_proj.weight"
+    old = (0.02 * torch.randn(48, 48, generator=g)).to(torch.bfloat16)
+    # every entry moves by 1-3 bf16 steps: the pool of untouched indices is empty
+    step = torch.finfo(torch.bfloat16).eps * 2.0 ** torch.floor(torch.log2(old.float().abs()))
+    sign = torch.where(torch.rand(48, 48, generator=g) < 0.5, -1.0, 1.0)
+    mult = torch.randint(1, 4, (48, 48), generator=g).float()
+    new = (old.float() + sign * mult * step).to(torch.bfloat16)
+    base, made = {name: old}, {name: new}
+    wanted = edits.edit_stats(made, base)
+    assert wanted["changed"] == old.numel()
+    control = edits.random_control(made, base, seed=5)
+    got = edits.edit_stats(control, base)
+    assert got["changed"] == wanted["changed"]
+    assert got["relative_frobenius"] == pytest.approx(wanted["relative_frobenius"], rel=0.01)
+    again = edits.random_control(made, base, seed=5)
+    assert torch.equal(again[name], control[name])
+
+
 # --- seal ---------------------------------------------------------------------------------------
 def _sealed_tree(root: Path) -> dict[str, bytes]:
     contents = {}

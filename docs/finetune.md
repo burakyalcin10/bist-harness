@@ -215,6 +215,10 @@ yakın kopya sorular ile aynı metni farklı hedefle öğreten başka aile sorul
 örneklemi 50 kayıttır; okumayı Burak yapar, bulduğu sorunlar şablonlara geri yazılır ve veri
 yeniden üretilir. `data/finetune/` türetilmiştir ve git dışıdır.
 
+QC'nin içerme denetimi (`containment`, K-097) **kayıt** sayar, soru saymaz: bir sorunun her
+turu ayrı kayıttır. `qc.json` ve konsol çıktısındaki `count` (ör. 46) kayıt sayısıdır; bunlar
+10 ayrı donmuş sorudan gelir. Rapor edilirken "46 kayıt, 10 soru" diye yazılmalıdır.
+
 ## Eğitim ve dışa aktarma (RTX 5070)
 
 ### Eğitim (`finetune/train.py`)
@@ -322,8 +326,10 @@ CUDA 12.8 ya da sonrası gerekir. Harness bu kütüphaneleri hiç içe aktarmaz
    karşılaştırma atlanır ve stderr'e bir not düşer (o zaman yalnız yükleme denemesi korur).
    Birleştirme dakikalar sürdüğü için `convert_hf_to_gguf.py` ve nicemleyici de önceden
    aranır; temel modelin commit'i (`run.json` ya da `--revision`) bilinmiyorsa `export`
-   başlamaz (sessizce `main`'e birleştirmez). Kayıt: `export.json` (Ollama sürümü,
-   çalışma zamanı ve dönüştürücü commit'i, yükleme denemesi).
+   başlamaz (sessizce `main`'e birleştirmez). Bu yalnız `export` için geçerlidir:
+   `stream_merge` ve `_base_snapshot` doğrudan çağrılırsa, revision verilmediğinde `main`'i
+   kullanır. Kayıt: `export.json` (Ollama sürümü, çalışma zamanı ve dönüştürücü commit'i,
+   yükleme denemesi).
 
 ### RTX 5070'te çalıştırma (Burak, PowerShell)
 

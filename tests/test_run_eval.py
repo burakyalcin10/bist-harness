@@ -447,6 +447,14 @@ def test_the_summary_does_not_claim_the_cli_today_for_questions_with_their_own(c
     assert plain["config"]["today"] == TODAY
 
 
+def test_the_summary_names_both_days_when_only_some_questions_carry_their_own():
+    own = {"id": "a", "today": "2026-01-02"}
+    plain = {"id": "b"}
+    assert run_eval._today_label([own, plain], "2026-11-26") == "2026-11-26 or the question's own"
+    assert run_eval._today_label([own, own], "2026-11-26") == "per question"
+    assert run_eval._today_label([plain], "2026-11-26") == "2026-11-26"
+
+
 def test_backtest_accuracy_is_off_unless_asked_in_run_eval_itself(chosen, tmp_path, monkeypatch):
     """Review T6: default-off was checked on ``summarize_records`` only."""
     asked = []

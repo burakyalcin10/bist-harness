@@ -261,8 +261,7 @@ class OllamaClient:
             "temperature": temperature,
             "seed": seed,
         }
-        if not think:
-            payload["reasoning_effort"] = "none"
+        payload["reasoning_effort"] = "none"  # think=True was refused above
         if tools:
             payload["tools"] = tools
         if response_format is not None:

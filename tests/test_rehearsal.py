@@ -240,3 +240,71 @@ def test_run_rehearsal_records_trap_missed_for_a_trap_answered_with_an_analysis(
     record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
     assert record["trap_kind"] == "future_date"
     assert "trap_missed" in record["classes"]
+
+
+# --- final review I6: the live-test runner can turn the constrained tools on ------------------
+_ONE_QUESTION = [{"id": "A-01", "question": "How did THYAO move in 2026?", "lang": "en"}]
+
+
+def _spy_run_one(monkeypatch):
+    seen = []
+
+    def spy(experiment, question, rep, client, **kw):
+        seen.append(kw)
+        return _clean_record("WATCH", None)
+
+    monkeypatch.setattr(rehearsal.run_eval, "run_one", spy)
+    return seen
+
+
+def test_run_rehearsal_passes_the_constrained_and_roles_flags_to_run_one(tmp_path, monkeypatch):
+    seen = _spy_run_one(monkeypatch)
+    rehearsal.run_rehearsal(_ONE_QUESTION, model="m", out=tmp_path / "a", client=object())
+    rehearsal.run_rehearsal(
+        _ONE_QUESTION,
+        model="m",
+        out=tmp_path / "b",
+        client=object(),
+        constrained_tools=True,
+        roles=True,
+    )
+    assert seen[0]["constrained_tools"] is False and seen[0]["roles"] is False
+    assert seen[1]["constrained_tools"] is True and seen[1]["roles"] is True
+
+
+def test_rehearsal_record_carries_the_constrained_param(tmp_path):
+    path = rehearsal.run_rehearsal(
+        _ONE_QUESTION,
+        model="fake-empty",
+        out=tmp_path,
+        client=EmptyClient(),
+        call_tool=lambda name, arguments: {},
+        today="2026-11-17",
+        constrained_tools=True,
+    )
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert record["params"] == {"constrained_tools": True}
+    off = rehearsal.run_rehearsal(
+        _ONE_QUESTION,
+        model="fake-empty",
+        out=tmp_path / "off",
+        client=EmptyClient(),
+        call_tool=lambda name, arguments: {},
+        today="2026-11-17",
+    )
+    assert "params" not in json.loads(off.read_text(encoding="utf-8").splitlines()[0])
+
+
+def test_rehearsal_cli_has_the_flags_default_off(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(questions, **kw):
+        seen.update(kw)
+        return tmp_path / "rehearsal.jsonl"
+
+    monkeypatch.setattr(rehearsal, "run_rehearsal", fake_run)
+    base = ["--questions", str(SET_A), "--out", str(tmp_path), "--model", "m"]
+    assert rehearsal.main(base) == 0
+    assert seen["constrained_tools"] is False and seen["roles"] is False
+    assert rehearsal.main([*base, "--constrained-tools", "--roles"]) == 0
+    assert seen["constrained_tools"] is True and seen["roles"] is True

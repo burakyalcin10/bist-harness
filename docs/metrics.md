@@ -163,3 +163,14 @@ Soru niyeti, modelin çıkardığı senaryo, hisse, sektör, tarihler ve dil ala
 ## Diğer sayaçlar
 
 `outcome_match_rate` (sonucu beklenenle eşleşen kayıtların payı), `trap_handling_rate` (yalnızca korunmuş sonuç beklenen sorularda eşleşme), `false_refusal_rate` (analiz beklenirken reddedilen ya da kapsam dışı sayılan kayıtlar) ve `errors` (hata ya da etiketsiz sonuç) kod ve test düzeyinde tanımlıdır; ayrıntı `src/bist_harness/eval/metrics.py` içindeki `summarize_experiment` fonksiyonundadır.
+
+## Sprint 6 bayrakları ve kayıt alanları
+
+Bu bayraklar `eval.run_eval` ve `eval.rehearsal` komutlarında vardır; ikisi de **varsayılan kapalıdır** ve kapalıyken kayıt ile özet değişmez (bayt bayt aynı).
+
+- `--constrained-tools` (EC-056, K-096): model araç durumlarında araç çağrısını niyete bağlı bir JSON şemasıyla kısıtlar (araç adı izinli enum; `ticker`, `sector` ve tarihler temellendirilmiş niyetten sabit). Açıkken kayıtta `params.constrained_tools = true` yazılır. r16 üzerinde hatalı çağrı 12 / 498'den 0 / 544'e indi; sonuç eşleşmesi ve açıklama kabulü düşmedi. Ölçüm ve sınırlamalar: `docs/results/2026-11-25-constrained-and-roles.md`. Canlı testte açılması önerilir (K-101); komut: `uv run python -m bist_harness.eval.rehearsal --questions <dosya> --constrained-tools`.
+- `--roles` (EC-046, K-102): modelin her durumuna ajan rolünün sistem satırını ekler. Açıkken kayıtta `params.roles = true` yazılır. dev60'ta hatalı çağrıyı artırdı (12 → 18), bu yüzden tek ajanlı düzen korunur; bayrak kapalı kalır. Sonuçlar aynı belgede.
+- Kayıttaki `params` alanı yalnız bir bayrak açıkken vardır; özetteki `today` alanı sorular kendi tarihlerini taşıyorsa `per question` yazar (karışıksa `<gün> or the question's own`).
+- WSP sonuç betiği (`scripts/wsp_evaluate.py`) harness katmanında ek sayaçlar yazar (`failure_modes`: ret koduna göre kayıt sayısı, metin yanıtı ve yedek çağrı); bunlar ön kayıtlı INTENT_MISMATCH sayısının yanında okunur, kuralı değiştirmez.
+
+Rehearsal kayıtları (`runs/rehearsal-*/rehearsal.jsonl`) `run_eval` kaydına `rehearsal_id`, `author`, `trap_kind`, `model` ve otomatik hata sınıflarını (`classes`) ekler; sınıf kuralları `src/bist_harness/eval/rehearsal.py` başında.

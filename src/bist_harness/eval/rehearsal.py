@@ -11,7 +11,8 @@ a person reads each answer and marks the classes the code cannot see.
 The runner reuses ``run_eval.run_one`` (experiment D) and the client construction of
 ``run_eval.main``. Record fields: ``question``, ``language``, ``outcome``, ``answer``,
 ``answer_by``, ``trail``, ``tool_calls``, ``latency_s``, ``error`` (the ``run_eval``
-record) plus ``rehearsal_id``, ``author``, ``model`` and ``classes``.
+record) plus ``rehearsal_id``, ``author``, ``model`` and ``classes`` (and ``params`` when
+``--constrained-tools`` or ``--roles`` is on, as in ``run_eval``).
 
 Error classes (``ERROR_CLASSES``) and how ``classify`` finds them:
 
@@ -202,9 +203,15 @@ def run_rehearsal(
     max_attempts: int = 2,
     timeout_s: float = 600.0,
     progress: Callable[[dict], None] | None = None,
+    constrained_tools: bool = False,
+    roles: bool = False,
 ) -> Path:
     """Run each question once under experiment D and write ``rehearsal.jsonl`` into ``out``
-    (a directory); returns the file. A run that raises is recorded as a crash, never lost."""
+    (a directory); returns the file. A run that raises is recorded as a crash, never lost.
+
+    ``constrained_tools`` (EC-056, K-101's live-test recommendation) and ``roles`` (EC-046)
+    are passed to ``run_one`` as ``run_eval`` does; off, a record is unchanged, on, its
+    ``params`` say so."""
     if client is None:
         from bist_harness.llm.client import OllamaClient
 
@@ -228,6 +235,8 @@ def run_rehearsal(
                     call_tool=call_tool,
                     today=today,
                     max_attempts=max_attempts,
+                    constrained_tools=constrained_tools,
+                    roles=roles,
                 )
             except Exception as exc:
                 record = run_eval._error_record(EXPERIMENT, question, 0, exc)
@@ -261,6 +270,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-attempts", type=int, default=2)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "runs")
+    parser.add_argument(
+        "--constrained-tools",
+        action="store_true",
+        help="schema-constrained tool calls in the model tool states (EC-056, default off)",
+    )
+    parser.add_argument(
+        "--roles", action="store_true", help="agent-role prompts (EC-046, default off)"
+    )
     args = parser.parse_args(argv)
     questions = load_rehearsal(args.questions)
     model = args.model or Settings.from_env().llm_model
@@ -274,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         max_attempts=args.max_attempts,
         timeout_s=args.timeout,
         progress=_print,
+        constrained_tools=args.constrained_tools,
+        roles=args.roles,
     )
     print(f"[rehearsal] written to {path}", flush=True)
     return 0

@@ -20,7 +20,7 @@ her model kendi içinde A'dan E'ye okunur. İki model ayrı ayrı ölçüldü: i
 | | |
 | --- | --- |
 | Sorular | donmuş 120 soru (`src/bist_harness/eval/questions.jsonl`, SHA-256 `e6141ea8…`), iki tekrar |
-| Kod | tek sürüm: `066cdce` (K-095) |
+| Kod | A–C: harness davranışı `066cdce` (K-095). D ve E kayıtları 20 Kasım'dan, `066cdce` var olmadan önce koşuldu (aşağıda sınırlama 1) |
 | A, B, C | 25 Kasım 13:45 – 16:03, `runs/harness-experiments/<model>/` |
 | D, E | Task 9 (20 Kasım), `runs/finetune-comparison/<model>/` |
 | Çıkarım | RTX 5070, Ollama 0.40.4, geçitten (IPv6 sarmalayıcısı, K-088), sıcaklık 0, tohum 42, düşünme kapalı |
@@ -205,12 +205,21 @@ koşulduğunda aynı sonucu veriyor; geri test hattı belirlenimci.
 
 ## Bilinen sınırlamalar
 
-1. **Tek kod sürümü, iki ayrı tarih.** D ve E 20 Kasım'da, A–C 25 Kasım'da koşuldu. Kod
-   aynı (`066cdce`) ama masaüstü arada yeniden başlatıldı; gecikmeler karşılaştırılırken
-   bu hesaba katılmalı.
-2. **Sprint 6 düzeltmeleri bu tabloda yok** (K-095). Örneğin ters tarih aralığı denetimi ve
-   bellek özetindeki geri test sonucu. Etkileri geliştirme sorularında ayrı ölçüldü
-   (EC-056/EC-046 belgesi).
+1. **Kod sürümü ve tarih farkı.** D ve E 20 Kasım'da koşuldu (r16 K-089 düzeltmesinden önceki
+   kodla, kontrol modeli `8833f95` sonrası kodla); A–C 25 Kasım'da `066cdce` ile. `066cdce`
+   bu koşulların hiçbirinden sonra var oldu. Aradaki `src` farkı yalnız kayıt tarafında
+   (`run_eval`'ın yazdığı doğrulama alanı, istemcinin hata yolu); harness davranışı aynı
+   (`docs/results/2026-11-20-finetune-comparison.md`, sınırlama 3). Masaüstü de arada yeniden
+   başlatıldı; gecikmeler karşılaştırılırken bu hesaba katılmalı.
+2. **Sprint 6 düzeltmeleri bu tabloda ölçülmedi** (K-095). Örneğin ters tarih aralığı ve
+   gelecek tarih denetimleri ve bellek özetindeki geri test satırı. Hiçbir koşu bunların
+   etkisini ayrı ölçmedi: EC-056/EC-046 belgesi yalnız bayrakları ölçer (bayrak kapalı ve
+   açık koşuların ikisi de bu düzeltmeleri içerir); dev60 koşuları yalnız D'dir, bellek
+   satırı ise E'yi (bellek gerekir) etkiler ve hiçbir yerde ölçülmedi.
+   Ters aralık denetimi ayrıca 26 Kasım'da, ölçümlerden sonra değişti: "X itibarıyla ...
+   Y'den bu yana" ve "tarih ... ayın sonu" biçimleri artık reddedilmiyor; donmuş set, dev60
+   ve A seti sorularının hiçbirinin kararı değişmedi (donmuş setteki tek ters aralık sorusu
+   reddedilmeye devam ediyor).
 3. **Tek tohum, sıcaklık 0.** İki tekrar çoğunlukla aynı; tekrarlanabilirlik satırı
    örnekleme değil, belirlenimcilik ölçüyor. B'de düşmesi araç çağrılarının yan etkilerinden
    (zaman damgalı kimlikler) geliyor olabilir; ayrıca incelenmedi.

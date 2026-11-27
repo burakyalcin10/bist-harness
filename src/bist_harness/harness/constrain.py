@@ -35,7 +35,8 @@ from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES
 
 MAX_CALLS = 4  # calls one constrained reply may carry
 
-# The last line of the tool-state prompt in constrained mode (``machine._state_prompt``).
+# The last line of the tool-state prompt in constrained mode (``machine._state_prompt``); with
+# ``roles=True`` the state's role instruction follows it as the very last line.
 JSON_DIRECTIVE = (
     'Answer only with one JSON object {"calls": [{"tool": <tool name>, "arguments": '
     "{...}}, ...]}: one or more calls of these tools, never text."
