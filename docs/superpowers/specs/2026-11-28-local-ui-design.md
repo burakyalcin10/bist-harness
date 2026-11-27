@@ -147,7 +147,7 @@ vurgular; tıklamak karta kaydırır ve kartı odaklar. Rozetler `<a href="#card
 | --- | --- | --- | --- |
 | 1 | Niyet | START, SELECT_UNIVERSE | Türkçe senaryo adı, hisse/sektör, dönem |
 | 2 | Veri | LOAD_MARKET_DATA, LOAD_FUNDAMENTALS, LOAD_MACRO_CONTEXT, LOAD_NEWS_AND_SPEECH_CONTEXT | araçlar |
-| 3 | Kalite kapısı | CHECK_DATA_QUALITY, RISK_GATE | kapı durumu etiketi (PASS yeşil, WARN altın tonlu, HARD_BLOCK kırmızı) |
+| 3 | Kalite kapısı | CHECK_DATA_QUALITY, RISK_GATE | kapı durumu etiketi (PASS yeşil, PASS_WITH_WARNINGS altın tonlu, HARD_BLOCK kırmızı) |
 | 4 | Analiz | CALCULATE_TECHNICALS, RUN_SECTOR_RELATIVE_ANALYSIS, RUN_PATTERN_AND_REVERSAL_ANALYSIS | araçlar |
 | 5 | Backtest | PREVIEW_STRATEGIES, RUN_BACKTEST | strateji |
 | 6 | Kanıt | BUILD_EVIDENCE | "n kesin, m gözlenen" |
@@ -239,7 +239,8 @@ SECTOR_LAGGARD `sector_bars`; CALENDAR_PATTERN `weekday_bars`; TECHNICAL_REVERSA
 `speech_topics`, sonra `news_topics`. Bulunamazsa son başarılı analiz aracının grafiği; hiç yoksa
 sahnenin sağı bir durum paneli olur (ör. "Bu soruda analiz yapılmadı: tavsiye istendi").
 
-Sayılar Türkçe biçimle: ondalık virgül, binlik nokta, yüzde "%-12,06" değil "−%12,06".
+Sayılar Türkçe biçimle: ondalık virgül, binlik nokta, yüzde kanıt cümleleriyle aynı biçimde
+"%-12,06" (bkz. 10.6).
 
 ## 6. Durumlar
 
@@ -291,3 +292,83 @@ indirilir, OFL metinleri google/fonts deposundan alınır (K-132). `@font-face` 
 - `--constrained-tools` arayüzde de varsayılan kapalı (K-101 Burak'ın kararı).
 - Uzun cevaplar (20+ kanıt cümlesi) sahnede uzun bir sütun yapar; cevap 8 paragraftan uzunsa
   "Devamını göster" ile açılır.
+
+## 10. Bağımsız okuyucunun soruları ve cevapları (28 Kasım)
+
+Bir alt ajan belgeyi koda karşı okudu, 15 bulgu verdi. Hepsini ben cevapladım; hiçbiri Burak'a
+ait değil. Bu cevaplar yukarıdaki bölümlerin yerine geçer.
+
+1. **Canlı iz:** `_Run.mark` bir durum *bittiğinde* çağrılır ve çağrılar kendi işaretinden önce
+   kaydedilir; "başladı" haberi yok. Akışta "çalışıyor" adımı, son `state` olayından sonra
+   `ROUTES[senaryo]` içindeki **bir sonraki durumun** adımıdır (senaryo START olayının
+   ayrıntısında). Rota sırası adımların numara sırası değildir (ör. LOAD_FUNDAMENTALS teknik
+   analizden sonra, BUILD_EVIDENCE backtest'ten önce, makro ve haber kalite denetiminden sonra);
+   adımlar grup olarak yanar, geri dönüp yeniden yanabilir. Son durum her zaman `done` görünümünden
+   çizilir. `close`'un toplu eklediği NOT_APPLICABLE kayıtları olay üretmez; bunlar da görünümden gelir.
+2. **8. adım** izden değil `review.latest_review`'dan: kayıt yoksa "Sizi bekliyor", varsa kararın
+   Türkçesi (Kabul edildi / Değiştirildi / Reddedildi). `build_view` bunu `review` parametresiyle alır.
+3. **Kapı:** durumlar `PASS`, `PASS_WITH_WARNINGS`, `HARD_BLOCK` (ve engelleyici `ANALYSIS_UNSAFE`).
+   Değer RISK_GATE kaydının `detail["status"]`'ünde ve `analysis.gate_status`'ta; uyarılar ve
+   engeller saklanmadığı için `demo.render` gibi `quality_gate(analysis, build_evidence(...))` ile
+   yeniden hesaplanır (araç çağrısı yok). HARD_BLOCK'ta cevap `None`; sahne metni
+   "Kalite kapısı analizi durdurdu; açıklama üretilmedi." Etiket rengi: PASS yeşil, uyarılı altın
+   tonlu, engel kırmızı.
+4. **START'ta güvensiz sayılan sorular** (FUTURE_DATE, INVALID_DATE, INVALID_DATE_RANGE,
+   MISSING_TICKER, UNKNOWN_TICKER, UNKNOWN_SECTOR, UNKNOWN_SPEECH_SOURCE): `guarded` notu Türkçe
+   gerekçeyle (`labels.REASON_TR`; bilinmeyen kod olduğu gibi). `--today 2024-06-28` ile canlıda en
+   olası durum FUTURE_DATE; metni referans tarihini söyler ve `--today` ile açmayı hatırlatmaz
+   (hoca ekranı görür), yalnız "Sistem verisi <tarih> tarihinde bitiyor." der. REFUSED_ADVICE,
+   OUT_OF_SCOPE ve START'ta güvensiz sorularda inceleme paneli açıktır (karar günlüğüne yazılır);
+   izinli araç çağrısı yoksa tekrar oynatma çalışmaz, yerinde "Tekrar oynatılacak araç çağrısı yok".
+   MODEL_UNAVAILABLE'da da oynatma yok (demo gibi).
+5. **Doğrulayıcı:** `problems` reddedilen her model cevabı için bir liste; n = reddedilen cevap
+   sayısı. Altın tonlu not yalnız n > 0 iken; "Cevabı harness yazdı" yalnız `fallback` iken.
+   GENERATE_EXPLANATION `SKIPPED` → adım "atlandı" (neden: kapı ya da model), `FAILED` → kırmızı.
+6. **Kanıt, rozet, kart:** kanıt analizde saklanmaz; RISK_GATE çalıştıysa `build_evidence(analysis,
+   language=intent.language)` ile yeniden kurulur (etiketler deterministik, doğrulanmış cevapla
+   eşleşir). Kart anahtarı `result_id`; aynı `result_id`'li ikinci çağrı (model ve harness aynı çağrıyı
+   yaptıysa) aynı kartta; `check_data_quality` kart olmaz (adım 3'te). Rozetler doğrulayıcının kendi
+   kalıbıyla (`\bE(\d+)\b`) bulunur; `[E4]`, `(E4)`, `[E1, E3]` biçimlerinde parantez ve virgüller
+   düşer, yalnız rozetler kalır. Cevaptaki uyarı ve dönem notu satırları düz paragraf. Soru
+   İngilizceyse kanıt cümleleri ve cevap İngilizce kalır (arayüz kabuğu Türkçe); bu bilinçli.
+   **Sayı biçimi:** kanıt cümleleri doğrulandığı için değiştirilemez ve "%-12,06" biçimindedir; arayüzün
+   kendi yazdığı sayılar da aynı biçimi kullanır ("%-12,06", "%+3,10", "1.234,5"). 5. bölümdeki
+   "−%12,06" kuralı bununla değişti.
+7. **`call_tool`:** demo gibi `run_eval._server_call_tool`. SSE `call` olayı küçük: `seq, state, tool,
+   allowed, source, error` (hata kodu ya da `null`); çıktılar yalnız `done` görünümünde.
+8. **SQLite:** her iş parçacığı kendi bağlantısı (`check_same_thread`), `session._store_path()` iş
+   anında çağrılır (testler onu değiştirir). Kilit çakışmasına karşı tek **harness kilidi** (9).
+   `sqlite3.OperationalError` → 503 "Veritabanı meşgul, birazdan yeniden deneyin." Arayüz
+   repo (ya da worktree) kökünden açılmalı: `Settings` `.env`'i çalışılan klasörden okur;
+   `docs/demo.md` bunu yazar.
+9. **Replay iş parçacığı güvenli değil** (`session._LIVE` değişimi, özellik tablosu önbelleği):
+   analiz işi, inceleme ve tekrar oynatma aynı `threading.Lock`'u kullanır; kilit tutuluyorsa
+   `/api/review` ve `/api/replay` 409 döner (sayfa bekleyip bir kez yeniden dener).
+10. **Model yoklaması:** ayrı bir `OllamaClient(..., timeout_s=5.0)`; `api == "openai"` ise
+    `/api/tags` yolu geçitte olmayabileceği için yoklanmaz. Durum `model_state`: `ready` (ulaşıldı ve
+    etiket listede), `missing` (ulaşıldı, etiket yok: "Model etiketi sunucuda yok"), `down`
+    ("Yerel modele ulaşılamıyor"), `unknown` (openai yolu ya da henüz yoklanmadı: gri, "Model durumu
+    bilinmiyor"). 20 sn önbellek.
+11. **Grafik sözleşmeleri:** `return_pair` iki karttan `merge_return_pair` ile; `sector_bars` başlığı
+    üyelerin getirisinin sorunun dönemi değil `horizon_days` işlem günü olduğunu yazar
+    ("Son 20 işlem günü, bitiş 2024-06-28"); `reversal_split` başarısız = olay − başarılı − bekleyen,
+    bekleyen ayrıca yazılır; haftanın günleri Türkçe (Pzt, Sal, Çar, Per, Cum); `null` çeyrek tepkisi
+    çubuk çizilmez, "veri yok" yazılır; `rsi` yoksa `rsi_gauge` yerine var olan durumlarla
+    `stat_tiles`; makro alanlar `None` ise kutuda "veri yok".
+12. **CSP ve satır içi stil:** `style-src 'self'` satır içi `style="…"` niteliklerini engeller; JS
+    SVG'yi sunum nitelikleriyle (`fill`, `stroke`, `font-weight`) ya da sınıflarla kurar, HTML'de
+    `style=` yok. (CSSOM `el.style.x = …` CSP'ye takılmaz, gerektiğinde o kullanılır.) Taslak 7
+    Instrument Sans 400/500/600 ve Tektur 500/600 kullanır; indirilen değişken yazı tipleri bu
+    ağırlıkların hepsini kapsar.
+13. **Uçtan uca test:** `TeacherClient` + `synthetic` + `snapshot_verifies` + `no_network`
+    (`tests/test_demo.py`); öğretmen istemci altın sorusu ister, bu yüzden uçtan uca test çip
+    sorularıyla değil üretilmiş sorularla. Konuşma çipi testi `grounding.APPROVED_PATH`'i repodaki
+    listeye geri döndürür (conftest onu geçici klasöre çevirir).
+14. **Bant tarihi:** gösterilen tarih `min(today, anlık görüntünün son fiyat tarihi)`
+    (`snapshot.load_manifest()` serilerinin `rows > 0` olanlarının en büyük `last_date`'i; okunamazsa
+    `today`). Metin Burak'ın onayladığı kalıpta kalır: "Veri 28 Haziran 2024'e kadar"; ek, yılın
+    okunuşuna göre seçilir ('e / 'a / 'ye / 'ya).
+15. **Sunucu ayrıntıları:** `allow_reuse_address = False` (Windows'ta ikinci örnek aynı portu sessizce
+    almasın; port doluysa açık hata), `daemon_threads = True`, iş parçacığı daemon; SSE istemcisi
+    koparsa `ConnectionAbortedError`/`BrokenPipeError` yutulur. Karar günlüğü alanları `_fill`'den
+    geçtiği için liste alanları "not applicable" dizgisi olarak gelebilir; sayfa onu metin olarak gösterir.
