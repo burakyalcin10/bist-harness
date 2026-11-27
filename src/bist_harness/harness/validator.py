@@ -452,21 +452,47 @@ def unsupported_values(
     return numbers, dates
 
 
-def _speech_number_problems(text: str, evidence: Sequence[Evidence], question: str) -> list[str]:
-    """A number of the answer that equals a number of an unverified or contradicted speech
-    claim is a problem, unless a verified speech claim or the question has the same number.
+_RATE_NUMBER = r"\d+(?:[.,]\d+)?"
+_RATE_UNIT = (
+    r"%|percent(?!age)|per\s+cent|percentage\s+points?|basis\s+points?|bps|baz\s+puan\w*|puan\w*"
+)
+_RATE = re.compile(
+    # "2 to 3 percent", "2-3%", "2 ile 3 baz puan": both ends of a range are rates
+    rf"(?P<lo>{_RATE_NUMBER})\s*(?:to|-|–|and|ile)\s*(?P<hi>{_RATE_NUMBER})\s*(?:{_RATE_UNIT})"
+    # "2%", "2 percent", "50 basis points"
+    rf"|(?P<val>{_RATE_NUMBER})\s*(?:{_RATE_UNIT})"
+    # Turkish order: "%2", "yüzde 2"
+    rf"|(?:%|yüzde\s+)(?P<pre>{_RATE_NUMBER})",
+    re.IGNORECASE,
+)
 
-    The committed transcript facts (topic counts, segment times, word counts) carry small
-    integers that can coincide with a claim's number ("2" mentions of growth, "our target
-    is 2%"), so rule 5 alone cannot tell them apart. Safety wins over the rare legitimate
-    topic count that collides: the explanation then fails and the fallback shows the
-    committed facts as they are written (priority situation 1, spec section 16)."""
+
+def _rate_numbers(text: str) -> list[float]:
+    """The numbers of ``text`` written as rates (with %, percent, basis points or yüzde)."""
+    found: list[float] = []
+    for match in _RATE.finditer(text):
+        for group in ("lo", "hi", "val", "pre"):
+            if match[group]:
+                found += extract_numbers(match[group])
+    return found
+
+
+def _speech_number_problems(text: str, evidence: Sequence[Evidence], question: str) -> list[str]:
+    """A rate in the answer that equals a rate of an unverified or contradicted speech claim
+    is a problem, unless a verified speech claim or the question has the same number.
+
+    Every speech claim is a number with a rate unit (``speech.features.numeric_claims``).
+    The committed transcript facts (topic counts, segment times such as 02:59, word counts)
+    carry small bare integers that can coincide with a claim's number ("2" mentions of
+    growth, "our target is 2%"), so rule 5 alone cannot tell them apart. Only rates are
+    compared: a fact restated as a count or a time passes, "2 percent [E6]" does not
+    (priority situation 1, spec section 16; re-review N1)."""
     speech = [e for e in evidence if e.tool == "get_speech_features"]
     blocked = [
         n
         for e in speech
         if e.field.startswith("other_claims[") and isinstance(e.value, str)
-        for n in extract_numbers(e.value)
+        for n in _rate_numbers(e.value)
     ]
     if not blocked:
         return []
@@ -477,7 +503,7 @@ def _speech_number_problems(text: str, evidence: Sequence[Evidence], question: s
         for n in extract_numbers(e.sentence)
     ]
     problems: list[str] = []
-    for number in dict.fromkeys(extract_numbers(text)):
+    for number in dict.fromkeys(_rate_numbers(text)):
         if any(numbers_match(number, b) for b in blocked) and not any(
             numbers_match(number, a) for a in allowed
         ):

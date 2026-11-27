@@ -406,10 +406,10 @@ heuristic stance note (with the hawkish and dovish word counts it rests on), the
 note, and the claims summary (how many numeric statements were verified, contradicted or
 unverifiable). Every other claim is listed as context-only (observed) evidence. The numbers of
 an unverified (`contradicted` or `unverifiable`) claim are observed only: they cannot support an
-answer, and the validator rejects an answer that states such a number (a number of an
-unverified claim) unless a verified claim or the question has the same number. This holds even
-when the number coincides with a topic count or a segment time of the committed facts; the
-rare legitimate collision is accepted, and the answer then falls back to the committed facts.
+answer, and the validator rejects an answer that states such a number as a rate (with %,
+percent, basis points or yüzde, as every claim is written) unless a verified claim or the
+question has the same number. This holds even when the number coincides with a topic count or a
+segment time of the committed facts; a count or a time restated as such (no rate unit) passes.
 
 **Quality.** The word error rate is measured per segment. Above 0.15 the transcript is marked
 low quality and the output carries `LOW_TRANSCRIPT_QUALITY: Video transcript quality is low`,

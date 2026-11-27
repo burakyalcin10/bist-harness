@@ -703,3 +703,22 @@ def test_stance_sentence_states_the_word_counts_it_rests_on(language):
         assert "dovish words: 1, hawkish words: 0" in stance.sentence
     else:
         assert "güvercin sözcük: 1, şahin sözcük: 0" in stance.sentence
+
+
+def test_restating_transcript_facts_without_a_rate_unit_is_not_a_speech_problem():
+    # N1 (re-review): segment times ("02:59") and topic counts ("2", "7") are committed
+    # transcript facts; they collide with the unverifiable "2%" and "7%" only as bare
+    # integers. A claim's number is a rate with a unit, so only a rate is blocked.
+    text = (
+        "The analysed segment runs from 02:59 to 07:49 [{transcript_facts__source}]. "
+        "Growth was mentioned 2 times and the balance sheet 7 times [{transcript_facts__topics}]."
+    )
+    found = _speech_problems(text)
+    assert not any("unverified speech claim" in p for p in found), found
+
+
+def test_an_unverified_rate_is_blocked_in_every_written_form():
+    for form in ("2%", "%2", "2 percent", "2 per cent", "yüzde 2", "7 percentage points"):
+        bad = _speech_problems(f"The speaker gave {form} [{{transcript_facts__topics}}].")
+        number = "7" if form.startswith("7") else "2"
+        assert any("unverified speech claim" in p and number in p for p in bad), (form, bad)
