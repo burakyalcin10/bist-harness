@@ -62,6 +62,8 @@ Only the days on which the fundamental layer exists are used; the window starts 
 | C + fundamentals | 2024-02-02 to 2024-12-31 | 13 | -9.72 | -10.73 | -0.53 | -19.27 | 38.46 | -0.63 | 26.33 | 13.70 | 23.85 | NEGATIVE_AFTER_COST, UNDERPERFORMS_BUY_AND_HOLD, UNDERPERFORMS_XU100, UNDERPERFORMS_SECTOR_PEERS |
 | D + macro | 2024-02-02 to 2024-12-31 | 13 | -9.72 | -10.73 | -0.53 | -19.27 | 38.46 | -0.63 | 26.33 | 13.70 | 23.85 | NEGATIVE_AFTER_COST, UNDERPERFORMS_BUY_AND_HOLD, UNDERPERFORMS_XU100, UNDERPERFORMS_SECTOR_PEERS |
 
+C and D made the same 13 trades. D adds one condition to C: the TCMB policy rate was not raised in the 60 calendar days before the signal day. In this window the condition blocks entries on 73 days (2024-02-02 to 2024-05-21), while the signal days of C's trades run from 2024-07-25 to 2024-11-06 and none falls on a blocked day, so the condition removed none of C's signals. The two rows are one sample, not two results.
+
 The window runs 2024-02-02 to 2024-12-31. Statements are inflation-adjusted under TMS 29 only from the 2024 year-end on (pre-registration section 1), and a report for that period is public only in 2025. Every statement behind these rows therefore describes a period before the adjustment began; the test period reads adjusted statements, a different basis. Read these rows as exploratory.
 
 ## 6. Variant E on the discovery period

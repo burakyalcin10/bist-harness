@@ -149,6 +149,47 @@ def fundamental_coverage(features: Mapping[str, pd.DataFrame]) -> dict:
     }
 
 
+def rate_rise_filter_days(features: Mapping[str, pd.DataFrame], window: tuple[str, str]) -> dict:
+    """The days of ``window`` on which D's macro condition blocks an entry (the policy rate
+    was raised in the 60 calendar days before): their number and first and last day."""
+    days: set[pd.Timestamp] = set()
+    start, end = pd.Timestamp(window[0]), pd.Timestamp(window[1])
+    for table in features.values():
+        if "policy_rate_raised_60d" not in table:
+            continue
+        flag = table["policy_rate_raised_60d"].astype(bool)
+        days |= set(flag.index[flag & (flag.index >= start) & (flag.index <= end)])
+    return {
+        "days": len(days),
+        "first": str(min(days).date()) if days else None,
+        "last": str(max(days).date()) if days else None,
+    }
+
+
+def _same_trades_sentence(discovery: Mapping, blocked: Mapping | None) -> str | None:
+    """When C and D made the same trades: why D's extra condition removed none."""
+    c, d = _main(discovery, "C_TECH_SECTOR_FUND"), _main(discovery, "D_FULL_STRUCTURED")
+    if c is None or d is None or blocked is None or not c.trades:
+        return None
+    key = [(t.ticker, t.signal_date) for t in c.trades]
+    if key != [(t.ticker, t.signal_date) for t in d.trades]:
+        return None
+    signals = sorted(t.signal_date for t in c.trades)
+    blocked_text = (
+        f"the condition blocks entries on {blocked.get('days', 0)} days"
+        + (f" ({blocked['first']} to {blocked['last']})" if blocked.get("days") else "")
+        if blocked
+        else ""
+    )
+    return (
+        f"C and D made the same {len(c.trades)} trades. D adds one condition to C: the TCMB "
+        "policy rate was not raised in the 60 calendar days before the signal day. In this "
+        f"window {blocked_text}, while the signal days of C's trades run from {signals[0]} to "
+        f"{signals[-1]} and none falls on a blocked day, so the condition removed none of C's "
+        "signals. The two rows are one sample, not two results."
+    )
+
+
 def discovery_window(variant: str, coverage: Mapping) -> tuple[str, str] | None:
     """The discovery days a variant can be run on, or ``None`` (no counterpart)."""
     if variant in ("A_TECHNICAL", "B_TECH_SECTOR"):
@@ -270,6 +311,7 @@ def build(
     coverage: Mapping,
     *,
     image: str = IMAGE,
+    rate_rise: Mapping | None = None,
 ) -> Report:
     recorded = _recorded(test_numbers)
     period = test_numbers.get("period") or TEST
@@ -407,6 +449,10 @@ def build(
         )
         report.line()
         report.table(rows, DISCOVERY_COLUMNS)
+        same = _same_trades_sentence(discovery, rate_rise)
+        if same:
+            report.line(same)
+            report.line()
         window = discovery_window("C_TECH_SECTOR_FUND", coverage) or (None, DISCOVERY[1])
         report.line(
             f"The window runs {window[0]} to {window[1]}. Statements are inflation-adjusted "
@@ -604,7 +650,11 @@ def generate(out_dir: Path) -> Path:
     inputs = load_inputs()
     discovery = discovery_runs(inputs)
     coverage = fundamental_coverage(inputs.features or {})
-    report = build(test_period_numbers(0, key="backtests"), discovery, coverage)
+    window = discovery_window("C_TECH_SECTOR_FUND", coverage)
+    rate_rise = rate_rise_filter_days(inputs.features or {}, window) if window else None
+    report = build(
+        test_period_numbers(0, key="backtests"), discovery, coverage, rate_rise=rate_rise
+    )
     figure_runs = {v: runs[MAIN_COST] for v, runs in discovery.items() if runs}
     equity_figure(figure_runs, out_dir / IMAGE)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -301,3 +301,31 @@ def test_real_discovery_a_and_b_match_the_recorded_results():
     assert runs["A_TECHNICAL"][0.0015].summary["cumulative_return_pct"] == 244.98
     assert runs["B_TECH_SECTOR"][0.0015].summary["cumulative_return_pct"] == 225.02
     assert np.isfinite(runs["A_TECHNICAL"][0.0].summary["sharpe"])
+
+
+# ---- why C and D can be identical (M11) ----------------------------------------------
+
+
+def test_rate_rise_filter_days_are_the_flagged_days_of_the_window():
+    index = pd.bdate_range("2024-02-01", "2024-12-31")
+    flag = pd.Series(False, index=index)
+    flag[(index >= "2024-02-01") & (index <= "2024-05-21")] = True
+    features = {"AKBNK": pd.DataFrame({"policy_rate_raised_60d": flag}, index=index)}
+    blocked = bc.rate_rise_filter_days(features, ("2024-02-02", "2024-12-31"))
+    assert blocked["first"] == "2024-02-02" and blocked["last"] == "2024-05-21"
+    assert blocked["days"] == int(flag.loc["2024-02-02":].sum())
+    assert bc.rate_rise_filter_days({}, ("2024-02-02", "2024-12-31"))["days"] == 0
+
+
+def test_the_report_explains_why_c_and_d_are_identical():
+    runs = bc.discovery_runs(_inputs())
+    assert runs["C_TECH_SECTOR_FUND"] and runs["C_TECH_SECTOR_FUND"][0.0015].trades
+    runs["D_FULL_STRUCTURED"] = runs["C_TECH_SECTOR_FUND"]  # the identical case
+    trades = runs["C_TECH_SECTOR_FUND"][0.0015].trades
+    blocked = {"days": 72, "first": "2020-01-01", "last": "2020-02-01"}
+    text = bc.build(_test_numbers(), runs, COVERAGE, rate_rise=blocked).render()
+    assert f"C and D made the same {len(trades)} trades" in text
+    assert "removed none" in text and "2020-02-01" in text and "72 days" in text
+    # different trade sets: no such sentence
+    runs["D_FULL_STRUCTURED"] = None
+    assert "made the same" not in bc.build(_test_numbers(), runs, COVERAGE).render()
