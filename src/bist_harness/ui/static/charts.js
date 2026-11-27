@@ -9,14 +9,14 @@
  * Rules kept here: no inline style attributes (CSP style-src 'self'; colors come from classes in
  * charts.css, geometry from SVG attributes), all text through textContent, one value axis per
  * chart, every bar carries its name and value, numbers formatted like the evidence sentences
- * ("%-12,06" with U+2212 as the minus sign).
+ * ("%-12,06" with an ASCII hyphen-minus, spec 10.6).
  */
 (function () {
   "use strict";
 
   // The SVG namespace is an identifier, not a request; split so the static no-URL check stays strict.
   const SVG_NS = "http" + "://www.w3.org/2000/svg";
-  const MINUS = "−";
+  const MINUS = "-";
   const NO_DATA = "veri yok";
 
   // ---- number formatting ---------------------------------------------------------------
@@ -37,7 +37,7 @@
     return typeof v === "number" && Number.isFinite(v);
   }
 
-  /** Turkish number: decimal comma, thousands dot, U+2212 minus; "%" goes before the sign. */
+  /** Turkish number: decimal comma, thousands dot, ASCII minus; "%" goes before the sign. */
   function num(value, digits, opts) {
     const o = opts || {};
     const d = digits === undefined ? 2 : digits;
@@ -50,10 +50,9 @@
     return (o.percent ? "%" : "") + sign + body;
   }
 
-  /** Backend strings use an ASCII hyphen as minus; show the typographic one. */
-  function fixMinus(text) {
-    if (typeof text !== "string") return text === null || text === undefined ? NO_DATA : String(text);
-    return text.replace(/(^|[%\s(])-(?=\d)/g, "$1" + MINUS);
+  /** Backend text as is; a missing value reads "veri yok". */
+  function txt(text) {
+    return text === null || text === undefined ? NO_DATA : String(text);
   }
 
   function pct(v, signed) {
@@ -162,7 +161,7 @@
       const box = host.getBoundingClientRect();
       const x = ev.clientX - box.left;
       const y = ev.clientY - box.top;
-      tip.style.left = Math.round(Math.min(Math.max(8, x + 14), Math.max(8, box.width - 150))) + "px";
+      tip.style.left = Math.round(Math.min(Math.max(8, x + 14), Math.max(8, box.width - 220))) + "px";
       tip.style.top = Math.round(Math.max(4, y - 14)) + "px";
     }
     hit.addEventListener("pointerenter", function (ev) {
@@ -203,6 +202,15 @@
     return svgEl("text", { class: cls, x: r1(x), y: r1(y), "text-anchor": anchor || "start", "dominant-baseline": "central" }, content);
   }
 
+  /** White halo behind a value label so reference lines never cross the digits. */
+  function halo(node, color) {
+    node.setAttribute("stroke", color || "#FFFFFF");
+    node.setAttribute("stroke-width", "3");
+    node.setAttribute("stroke-linejoin", "round");
+    node.setAttribute("paint-order", "stroke");
+    return node;
+  }
+
   /**
    * Horizontal bars with names on the left, the value at every tip, optional vertical
    * reference lines (labelled in a band on top) and a faint value grid with tick labels.
@@ -218,7 +226,7 @@
     const maxH = compact ? 140 : 380;
     const rowH = Math.max(compact ? 13 : 16, Math.min(compact ? 22 : 44, Math.floor((maxH - top - axisH) / n)));
     const barH = Math.max(6, Math.min(compact ? 14 : 24, rowH - 3));
-    const H = Math.max(top + n * rowH + axisH, compact ? 0 : 0);
+    const H = top + n * rowH + axisH;
     const cw = compact ? 6.4 : 7.2;
 
     const vals = rows.map(function (r) { return r.value; }).filter(isNum);
@@ -256,6 +264,11 @@
     svg.appendChild(svgEl("line", { class: "bc-axis", x1: r1(zero), x2: r1(zero), y1: top, y2: bottom }));
     svg.appendChild(text("bc-t bc-muted", zero, bottom + 13, "middle", o.unit === "pct" ? "%0" : "0"));
 
+    refs.forEach(function (ref, k) {
+      if (!isNum(ref.value)) return;
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-" + ref.tone, x1: r1(x(ref.value)), x2: r1(x(ref.value)), y1: 6 + (k + 1) * bandH - 4, y2: bottom }));
+    });
+
     rows.forEach(function (row, i) {
       const cy = top + i * rowH + rowH / 2;
       const by = cy - barH / 2;
@@ -267,7 +280,7 @@
       }
       if (isNum(row.value)) {
         const neg = row.value < 0;
-        svg.appendChild(text(row.subject ? "bc-t bc-strong" : "bc-t", neg ? x(row.value) - 6 : x(row.value) + 6, cy, neg ? "end" : "start", row.label));
+        svg.appendChild(halo(text(row.subject ? "bc-t bc-strong" : "bc-t", neg ? x(row.value) - 6 : x(row.value) + 6, cy, neg ? "end" : "start", row.label), row.subject ? "#E4EFF0" : "#FFFFFF"));
       } else {
         svg.appendChild(text("bc-t bc-muted", zero + 6, cy, "start", NO_DATA));
       }
@@ -278,9 +291,8 @@
     refs.forEach(function (ref, k) {
       if (!isNum(ref.value)) return;
       const xr = x(ref.value);
-      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-" + ref.tone, x1: r1(xr), x2: r1(xr), y1: 6 + (k + 1) * bandH - 4, y2: bottom }));
       const flip = xr > W * 0.6;
-      svg.appendChild(text("bc-t bc-strong", flip ? xr - 5 : xr + 5, 6 + k * bandH + bandH / 2 - 2, flip ? "end" : "start", ref.label));
+      svg.appendChild(halo(text("bc-t bc-strong", flip ? xr - 5 : xr + 5, 6 + k * bandH + bandH / 2 - 2, flip ? "end" : "start", ref.label)));
     });
     return svg;
   }
@@ -303,7 +315,7 @@
     let lo = Math.min.apply(null, all);
     let hi = Math.max.apply(null, all);
     if (hi - lo < 1e-9) hi = lo + 1;
-    const yTop = refs.length ? 32 : 22;
+    const yTop = (refs.length ? 32 : 22) + (compact ? 8 : 0);
     const yBot = H - nameBand - (lo < 0 ? 20 : 6);
     const y = function (v) { return yTop + ((hi - v) / (hi - lo)) * (yBot - yTop); };
     const base = y(0);
@@ -319,6 +331,11 @@
       svg.appendChild(svgEl("line", { class: "bc-axis", x1: padL, x2: W - padR, y1: r1(base), y2: r1(base) }));
     }
 
+    refs.forEach(function (ref) {
+      if (!isNum(ref.value)) return;
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: W - padR, y1: r1(y(ref.value)), y2: r1(y(ref.value)) }));
+    });
+
     const slot = (W - padL - padR) / Math.max(1, items.length);
     const colW = Math.max(6, Math.min(compact ? 18 : 24, slot - 6));
     items.forEach(function (it, i) {
@@ -330,9 +347,9 @@
       }
       if (isNum(it.value)) {
         const neg = it.value < 0;
-        svg.appendChild(text("bc-t bc-strong", cx, neg ? y(it.value) + 11 : y(it.value) - 9, "middle", it.label));
+        svg.appendChild(halo(text("bc-t bc-strong", cx, neg ? y(it.value) + 11 : y(it.value) - 9, "middle", it.label)));
       } else {
-        svg.appendChild(text("bc-t bc-muted", cx, base - 9, "middle", NO_DATA));
+        svg.appendChild(halo(text("bc-t bc-muted", cx, lo < 0 ? base + 11 : base - 9, "middle", NO_DATA)));
       }
       svg.appendChild(text("bc-t", cx, H - nameBand + 12, "middle", it.name));
       if (o.subRow) svg.appendChild(text("bc-t bc-muted", cx, H - nameBand + 30, "middle", it.sub));
@@ -342,8 +359,7 @@
 
     refs.forEach(function (ref) {
       if (!isNum(ref.value)) return;
-      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: W - padR, y1: r1(y(ref.value)), y2: r1(y(ref.value)) }));
-      svg.appendChild(text("bc-t bc-strong", padL, 9, "start", ref.label + " (kesikli çizgi)"));
+      svg.appendChild(halo(text("bc-t bc-strong", padL, 9, "start", ref.label + " (kesikli çizgi)")));
     });
     return svg;
   }
@@ -355,8 +371,8 @@
     list.forEach(function (t) {
       const tile = html("div", "bc-tile");
       tile.appendChild(html("div", "bc-tile-label", t.label));
-      tile.appendChild(html("div", "bc-tile-value", fixMinus(t.value_text)));
-      if (t.detail) tile.appendChild(html("div", "bc-tile-detail", fixMinus(t.detail)));
+      tile.appendChild(html("div", "bc-tile-value", txt(t.value_text)));
+      if (t.detail) tile.appendChild(html("div", "bc-tile-detail", txt(t.detail)));
       grid.appendChild(tile);
     });
     return grid;
@@ -387,7 +403,7 @@
     rows.forEach(function (row) {
       const tr = html("tr");
       row.forEach(function (cell, i) {
-        tr.appendChild(html(i === 0 ? "th" : "td", null, fixMinus(cell)));
+        tr.appendChild(html(i === 0 ? "th" : "td", null, txt(cell)));
         if (i === 0) tr.lastChild.setAttribute("scope", "row");
       });
       body.appendChild(tr);
@@ -419,6 +435,7 @@
         return {
           head: ["Ölçü", "Değer"],
           rows: [
+            ["Olay türü (kod)", txt(chart.event_type)],
             ["Olay sayısı", num(chart.events, 0)],
             ["Başarılı", num(chart.successful, 0)],
             ["Başarısız", num(chart.failed, 0)],
@@ -542,7 +559,8 @@
       { value: c.median_pct, tone: "gold", label: "Sektör medyanı " + pct(c.median_pct, true) },
       { value: c.benchmark_pct, tone: "grey", label: (c.benchmark || "XU100") + " " + pct(c.benchmark_pct, true) },
     ];
-    return { svg: hBars(ctx.host, ctx.tip, rows, refs, { compact: ctx.compact, unit: "pct", aria: ctx.aria }) };
+    const extra = (c.warnings || []).length ? notes(c.warnings, "bc-warn") : null;
+    return { svg: hBars(ctx.host, ctx.tip, rows, refs, { compact: ctx.compact, unit: "pct", aria: ctx.aria }), extra: extra };
   }
 
   function drawWeekdayBars(ctx) {
@@ -627,7 +645,14 @@
     const padL = 56;
     const room = compact ? 150 : 190;
     const right = W - 12 - room;
-    const levels = (c.levels || []).filter(function (l) { return isNum(l.price); });
+    let levels = (c.levels || []).filter(function (l) { return isNum(l.price); });
+    if (compact && levels.length > 4 && isNum(c.last_close)) {
+      // Card size: only the four levels nearest the last close; the scene shows all.
+      levels = levels
+        .slice()
+        .sort(function (p, q) { return Math.abs(p.price - c.last_close) - Math.abs(q.price - c.last_close); })
+        .slice(0, 4);
+    }
     const prices = levels.map(function (l) { return l.price; });
     if (isNum(c.last_close)) prices.push(c.last_close);
     const svg = newSvg(W, H, ctx.aria);
@@ -765,6 +790,7 @@
     if (c.stance_tr) facts.push("Tutum: " + c.stance_tr);
     if (isNum(c.wer)) facts.push("Ses tanıma hata oranı: " + num(c.wer * 100, 1, { percent: true }));
     if (facts.length) extra.appendChild(notes(facts));
+    if ((c.warnings || []).length) extra.appendChild(notes(c.warnings, "bc-warn"));
     if (c.low_quality) extra.appendChild(html("p", "bc-warn", "Ses tanıma kalitesi düşük; metin hatalı olabilir."));
     if ((c.claims || []).length) {
       const list = html("ul", "bc-claims");
@@ -834,10 +860,8 @@
       case "speech_topics": part = drawSpeechTopics(ctx); break;
       case "news_topics": part = drawNewsTopics(ctx); break;
       case "quality": part = drawQuality(ctx); break;
-      case "table":
-      default:
-        part = { block: table(c.kind === "table" ? c : { kind: "table", rows: [] }) };
-        break;
+      case "table": part = { block: table(c) }; break;
+      default: part = { block: html("p", "bc-empty", NO_DATA) }; break;
     }
 
     if (part.block) container.insertBefore(part.block, tip);

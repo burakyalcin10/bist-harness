@@ -70,7 +70,8 @@ def test_reversal_split_threshold_50():
     assert chart["threshold_pct"] == 50.0
     assert chart["events"] == out["event_count"]
     assert chart["failed"] == out["event_count"] - out["successful_events"] - chart["pending"]
-    assert chart["warning"] == out["sample_warning"]
+    assert chart["warning"] == "Örneklem sınırlı; sonuç dikkatle okunmalı."
+    assert out["sample_warning"] == "Limited sample size"
     pending = dict(out, pending_events=2, event_count=10, successful_events=3)
     split = charts.chart_for("detect_reversal_events", pending)
     assert (split["pending"], split["failed"]) == (2, 5)
@@ -111,10 +112,10 @@ def test_stat_tiles_fundamentals_capped():
 def test_backtest_bars_skip_missing_benchmarks():
     out = _out("run_backtest", "A-01")
     chart = charts.chart_for("run_backtest", out)
-    assert chart["bars"][0]["name"] == f"Strateji {out['strategy']}"
+    assert chart["bars"][0]["name"] == f"Strateji {out['strategy'].split('_')[0]}"
     assert chart["bars"][0]["role"] == "strategy"
     assert [b["name"] for b in chart["bars"]] == [
-        "Strateji B_TECH_SECTOR",
+        "Strateji B",
         "Al-tut",
         "XU100",
         "Sektör",
@@ -122,7 +123,7 @@ def test_backtest_bars_skip_missing_benchmarks():
     trimmed = dict(out, benchmark_xu100_return_pct=None)
     del trimmed["benchmark_sector_peers_return_pct"]
     names = [b["name"] for b in charts.chart_for("run_backtest", trimmed)["bars"]]
-    assert names == ["Strateji B_TECH_SECTOR", "Al-tut"]
+    assert names == ["Strateji B", "Al-tut"]
     labels = [s["label"] for s in chart["stats"]]
     assert labels == ["İşlem", "Kazanma oranı", "Sharpe", "En büyük düşüş"]
     assert chart["stats"][1]["value_text"] == "%0,00"
@@ -175,11 +176,14 @@ def test_macro_tiles_from_shape():
     assert chart["kind"] == "macro_tiles"
     by_label = {t["label"]: t for t in chart["tiles"]}
     assert by_label["USD/TRY değişimi"]["value_text"] == "%+10,85"
-    assert by_label["Politika faizi"]["value_text"] == "%42,50 başta, %50,00 sonda"
+    assert by_label["Politika faizi"]["value_text"] == "%50,00"
+    assert by_label["Politika faizi"]["detail"] == "Başta %42,50; +7,50 puan"
     assert by_label["TÜFE yıllık"]["detail"] == "2024-05"
     assert "→" not in json.dumps(chart, ensure_ascii=False)
     empty = charts.chart_for("get_macro_context", {"cpi_annual_pct": None})
     assert {t["label"]: t["value_text"] for t in empty["tiles"]}["TÜFE yıllık"] == "veri yok"
+    rate = {t["label"]: t for t in empty["tiles"]}["Politika faizi"]
+    assert (rate["value_text"], rate["detail"]) == ("veri yok", "")
 
 
 def test_speech_topics_claims_capped_and_no_urls():
@@ -219,7 +223,7 @@ def test_news_topics_empty_period_warning():
     chart = charts.chart_for("get_news_events", out)
     assert chart["kind"] == "news_topics"
     assert chart["title"] == "Bu dönemde KAP olayı yok"
-    assert chart["warnings"] == ["No events"] and chart["topics"] == []
+    assert chart["warnings"] == ["Araç uyarısı: No events"] and chart["topics"] == []
     busy = charts.chart_for(
         "get_news_events", {"total": 5, "by_topic": {"a": 1, "b": 4}, "warnings": []}
     )
@@ -302,3 +306,77 @@ def test_every_real_stance_has_turkish_label(stance):
 def test_every_real_verification_has_turkish_label(status):
     out = {"topics": [], "claims": [{"sentence": "x", "verification": status}]}
     assert charts.chart_for("get_speech_features", out)["claims"][0]["status_tr"] != status
+
+
+def test_reversal_split_turkish_title_and_warning():
+    from bist_harness.tools.events import LIMITED_SAMPLE, VERY_SMALL_SAMPLE
+    from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES
+
+    out = _out("detect_reversal_events")
+    chart = charts.chart_for(
+        "detect_reversal_events", dict(out, event_type="BOLLINGER_LOWER_TOUCH")
+    )
+    assert chart["title"] == "Bollinger alt bandına değme olayları"
+    assert chart["event_type"] == "BOLLINGER_LOWER_TOUCH"
+    for event_type in REVERSAL_EVENT_TYPES:
+        title = charts.chart_for("detect_reversal_events", dict(out, event_type=event_type))[
+            "title"
+        ]
+        assert title.endswith(" olayları") and event_type not in title
+    warn = charts.chart_for("detect_reversal_events", dict(out, sample_warning=LIMITED_SAMPLE))
+    assert warn["warning"] == "Örneklem sınırlı; sonuç dikkatle okunmalı."
+    tiny = charts.chart_for("detect_reversal_events", dict(out, sample_warning=VERY_SMALL_SAMPLE))
+    assert tiny["warning"] == "Örneklem çok küçük; sonuç güvenilir değil."
+    other = charts.chart_for("detect_reversal_events", dict(out, sample_warning="Odd text"))
+    assert other["warning"] == "Araç uyarısı: Odd text"
+
+
+def test_quality_findings_turkish_by_code():
+    def finding(code, count=None, message="Only English."):
+        return {"code": code, "severity": "soft", "message": message, "count": count}
+
+    out = {
+        "status": "PASS_WITH_WARNINGS",
+        "findings": [
+            finding("EMPTY_SERIES"),
+            finding("SHORT_HISTORY", 12),
+            finding("DUPLICATE_DATES", 3),
+            finding("NON_MONOTONIC_INDEX"),
+            finding("MISSING_DAYS", 4),
+            finding("NON_POSITIVE_PRICE", 2),
+            finding("OHLC_INCONSISTENT", 1),
+            finding("PRICE_JUMP", 5),
+            finding("STALE_DATA"),
+            finding("ZERO_VOLUME", 6),
+            finding("FUTURE_ROWS", 7),
+            finding("MISSING_DAYS", None),
+            finding("NEW_CODE", 1, "Original text."),
+        ],
+    }
+    messages = [f["message"] for f in charts.chart_for("check_data_quality", out)["findings"]]
+    assert messages == [
+        "Seride hiç satır yok.",
+        "Geçmiş kısa: 12 satır.",
+        "3 tarih tekrarlanıyor.",
+        "Tarihler sıralı değil.",
+        "4 işlem günü eksik.",
+        "2 günde fiyat sıfır ya da negatif.",
+        "1 günde açılış/yüksek/düşük/kapanış tutarsız.",
+        "5 günde olağan dışı fiyat sıçraması.",
+        "Veri güncel değil.",
+        "6 günde işlem hacmi sıfır.",
+        "7 satır referans tarihinden sonra.",
+        "İşlem günü eksik.",
+        "Original text.",
+    ]
+
+
+def test_tool_warnings_prefixed_in_speech_and_sector():
+    speech = charts.chart_for(
+        "get_speech_features", {"title": "T", "topics": [], "warnings": ["ASR is poor"]}
+    )
+    assert speech["warnings"] == ["Araç uyarısı: ASR is poor"]
+    sector = charts.chart_for(
+        "rank_sector_relative_strength", {"members": [], "warnings": ["Few members"]}
+    )
+    assert sector["warnings"] == ["Araç uyarısı: Few members"]

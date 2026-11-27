@@ -26,8 +26,9 @@ def test_static_files_have_no_external_urls():
 
 def test_charts_js_covers_every_kind():
     source = (STATIC / "charts.js").read_text(encoding="utf-8")
+    drawn = source[source.index("function draw(") :]  # the draw switch, not tableData's
     for kind in charts.KINDS:
-        assert f'case "{kind}"' in source, kind
+        assert f'case "{kind}"' in drawn, kind
 
 
 def test_charts_js_exports_api_and_no_inline_style_attribute():
@@ -36,4 +37,6 @@ def test_charts_js_exports_api_and_no_inline_style_attribute():
     assert not re.search(r"""setAttribute\(\s*["']style["']""", source)
     assert not re.search(r"""\bstyle\s*=\s*["']""", source)
     assert "innerHTML" not in source
-    assert "−" in source or "\u2212" in source
+    # spec 10.6: ASCII hyphen-minus, like the evidence sentences
+    assert "−" not in source and "\u2212" not in source
+    assert "fixMinus" not in source

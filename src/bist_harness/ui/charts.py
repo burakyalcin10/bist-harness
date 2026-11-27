@@ -88,6 +88,48 @@ _TOPIC_TR = {
     "inflation": "Enflasyon",
     "interest_rates": "Faiz oranları",
 }
+_EVENT_TYPE_TR = {
+    "BOLLINGER_LOWER_TOUCH": "Bollinger alt bandına değme",
+    "BOLLINGER_MIDDLE_TEST": "Bollinger orta bant testi",
+    "BOLLINGER_UPPER_TOUCH": "Bollinger üst bandına değme",
+    "RSI_LOCAL_TROUGH": "RSI yerel dibi",
+    "RSI_LOCAL_PEAK": "RSI yerel tepesi",
+    "SUPERTREND_FLIP": "Supertrend dönüşü",
+    "KAMA_TURN": "KAMA dönüşü",
+    "ICHIMOKU_BREAKOUT": "Ichimoku kırılımı",
+    "SUPPORT_RESISTANCE_TOUCH": "Destek/direnç teması",
+}
+_SAMPLE_WARNING_TR = {
+    "Limited sample size": "Örneklem sınırlı; sonuç dikkatle okunmalı.",
+    "Very small sample size": "Örneklem çok küçük; sonuç güvenilir değil.",
+}
+# code -> (text with {count}, text without a count)
+_QUALITY_TR = {
+    "EMPTY_SERIES": ("Seride hiç satır yok.", "Seride hiç satır yok."),
+    "SHORT_HISTORY": ("Geçmiş kısa: {count} satır.", "Geçmiş kısa."),
+    "DUPLICATE_DATES": ("{count} tarih tekrarlanıyor.", "Tarihler tekrarlanıyor."),
+    "NON_MONOTONIC_INDEX": ("Tarihler sıralı değil.", "Tarihler sıralı değil."),
+    "MISSING_DAYS": ("{count} işlem günü eksik.", "İşlem günü eksik."),
+    "NON_POSITIVE_PRICE": (
+        "{count} günde fiyat sıfır ya da negatif.",
+        "Fiyat sıfır ya da negatif olan gün var.",
+    ),
+    "OHLC_INCONSISTENT": (
+        "{count} günde açılış/yüksek/düşük/kapanış tutarsız.",
+        "Açılış/yüksek/düşük/kapanış tutarsız olan gün var.",
+    ),
+    "PRICE_JUMP": (
+        "{count} günde olağan dışı fiyat sıçraması.",
+        "Olağan dışı fiyat sıçraması var.",
+    ),
+    "STALE_DATA": ("Veri güncel değil.", "Veri güncel değil."),
+    "ZERO_VOLUME": ("{count} günde işlem hacmi sıfır.", "İşlem hacmi sıfır olan gün var."),
+    "FUTURE_ROWS": (
+        "{count} satır referans tarihinden sonra.",
+        "Referans tarihinden sonraki satır var.",
+    ),
+}
+_TOOL_WARNING_PREFIX = "Araç uyarısı: "
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 
 
@@ -98,6 +140,11 @@ def _pct(value: float | None, *, signed: bool = False) -> str:
 def _num(out: dict, key: str) -> float | None:
     value = out.get(key)
     return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _tool_warnings(out: dict) -> list[str]:
+    """Tool warnings are English; mark them as the tool's own words."""
+    return [f"{_TOOL_WARNING_PREFIX}{w}" for w in (out.get("warnings") or []) if w]
 
 
 def _base(kind: str, title: str, caption: str, **fields: Any) -> dict:
@@ -136,6 +183,7 @@ def _sector_bars(out: dict, subject: str | None) -> dict | None:
         sector=sector,
         horizon_days=horizon,
         as_of=out.get("as_of"),
+        warnings=_tool_warnings(out),
     )
 
 
@@ -175,6 +223,12 @@ def _weekday_bars(out: dict, subject: str | None) -> dict | None:
     )
 
 
+def _sample_warning(text: str | None) -> str | None:
+    if not text:
+        return None
+    return _SAMPLE_WARNING_TR.get(text, f"{_TOOL_WARNING_PREFIX}{text}")
+
+
 def _reversal_split(out: dict, _subject: str | None) -> dict | None:
     if "event_count" not in out:
         return None
@@ -183,7 +237,7 @@ def _reversal_split(out: dict, _subject: str | None) -> dict | None:
     pending = out.get("pending_events") or 0
     return _base(
         "reversal_split",
-        f"{out.get('event_type')} olayları",
+        f"{_EVENT_TYPE_TR.get(out.get('event_type'), out.get('event_type'))} olayları",
         f"{events} olayın {successful} tanesi {out.get('forward_days')} işlem günü içinde döndü.",
         event_type=out.get("event_type"),
         events=events,
@@ -196,7 +250,7 @@ def _reversal_split(out: dict, _subject: str | None) -> dict | None:
         median_pct=out.get("median_forward_return_pct"),
         forward_days=out.get("forward_days"),
         direction=out.get("direction"),
-        warning=out.get("sample_warning"),
+        warning=_sample_warning(out.get("sample_warning")),
     )
 
 
@@ -273,7 +327,11 @@ def _backtest_bars(out: dict, subject: str | None) -> dict | None:
     if "cumulative_return_pct" not in out and "trades" not in out:
         return None
     candidates = (
-        (f"Strateji {out.get('strategy')}", "cumulative_return_pct", "strategy"),
+        (
+            f"Strateji {str(out.get('strategy') or '').split('_')[0]}".strip(),
+            "cumulative_return_pct",
+            "strategy",
+        ),
         ("Al-tut", "benchmark_buy_and_hold_return_pct", "benchmark"),
         ("XU100", "benchmark_xu100_return_pct", "benchmark"),
         ("Sektör", "benchmark_sector_peers_return_pct", "benchmark"),
@@ -399,14 +457,18 @@ def _macro_tiles(out: dict, subject: str | None) -> dict | None:
 
     start, end = _num(out, "policy_rate_start"), _num(out, "policy_rate_end")
     change = _num(out, "policy_rate_change_pp")
+    if start is None and end is None and change is None:
+        policy = {"label": "Politika faizi", "value_text": number_tr(None), "detail": ""}
+    else:
+        policy = {
+            "label": "Politika faizi",
+            "value_text": _pct(end),
+            "detail": f"Başta {_pct(start)}; {number_tr(change, signed=True)} puan",
+        }
     tiles = [
         fx("USD/TRY değişimi", "usdtry"),
         fx("EUR/TRY değişimi", "eurtry"),
-        {
-            "label": "Politika faizi",
-            "value_text": f"{_pct(start)} başta, {_pct(end)} sonda",
-            "detail": f"{number_tr(change, signed=True)} puan değişim",
-        },
+        policy,
         {
             "label": "TÜFE yıllık",
             "value_text": _pct(_num(out, "cpi_annual_pct")),
@@ -453,6 +515,7 @@ def _speech_topics(out: dict, subject: str | None) -> dict | None:
         low_quality=bool(out.get("asr_low_quality")),
         claims=claims,
         speaker=out.get("speaker"),
+        warnings=_tool_warnings(out),
         published=str(out.get("published_at") or "")[:10] or None,
     )
 
@@ -464,7 +527,7 @@ def _news_topics(out: dict, subject: str | None) -> dict | None:
     topics = [{"name": name, "count": count} for name, count in by_topic.items()]
     topics.sort(key=lambda t: -(t["count"] or 0))
     total = out.get("total") or 0
-    warnings = [str(w) for w in (out.get("warnings") or [])]
+    warnings = _tool_warnings(out)
     title = "KAP olayları" if total else "Bu dönemde KAP olayı yok"
     return _base(
         "news_topics",
@@ -476,12 +539,22 @@ def _news_topics(out: dict, subject: str | None) -> dict | None:
     )
 
 
+def _finding_text(finding: dict) -> str | None:
+    texts = _QUALITY_TR.get(finding.get("code"))
+    if texts is None:
+        return finding.get("message")
+    count = finding.get("count")
+    if isinstance(count, int | float) and not isinstance(count, bool):
+        return texts[0].format(count=number_tr(count, 0))
+    return texts[1]
+
+
 def _quality(out: dict, subject: str | None) -> dict | None:
     if "status" not in out:
         return None
     status = out.get("status")
     findings = [
-        {"severity": f.get("severity"), "message": f.get("message")}
+        {"severity": f.get("severity"), "message": _finding_text(f)}
         for f in (out.get("findings") or [])
         if isinstance(f, dict)
     ]
