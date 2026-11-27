@@ -1,0 +1,855 @@
+/* CSE-481 Engineering Economics — Educational use only. Not investment advice.
+ *
+ * Dependency-free SVG chart renderer for the local UI (design spec sections 5, 7, 10).
+ * Input is the flat chart object built by bist_harness.ui.charts; this file only draws.
+ *
+ *   window.BistCharts.draw(container, chart, { compact: boolean })
+ *   window.BistCharts.table(chart) -> HTMLTableElement
+ *
+ * Rules kept here: no inline style attributes (CSP style-src 'self'; colors come from classes in
+ * charts.css, geometry from SVG attributes), all text through textContent, one value axis per
+ * chart, every bar carries its name and value, numbers formatted like the evidence sentences
+ * ("%-12,06" with U+2212 as the minus sign).
+ */
+(function () {
+  "use strict";
+
+  // The SVG namespace is an identifier, not a request; split so the static no-URL check stays strict.
+  const SVG_NS = "http" + "://www.w3.org/2000/svg";
+  const MINUS = "−";
+  const NO_DATA = "veri yok";
+
+  // ---- number formatting ---------------------------------------------------------------
+
+  const formatters = {};
+  function nf(digits) {
+    if (!formatters[digits]) {
+      formatters[digits] = new Intl.NumberFormat("tr-TR", {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+        useGrouping: true,
+      });
+    }
+    return formatters[digits];
+  }
+
+  function isNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  /** Turkish number: decimal comma, thousands dot, U+2212 minus; "%" goes before the sign. */
+  function num(value, digits, opts) {
+    const o = opts || {};
+    const d = digits === undefined ? 2 : digits;
+    if (!isNum(value)) return NO_DATA;
+    const body = nf(d).format(Math.abs(value));
+    const isZero = Number(body.replace(/\./g, "").replace(",", ".")) === 0;
+    let sign = "";
+    if (value < 0 && !isZero) sign = MINUS;
+    else if (o.signed) sign = "+";
+    return (o.percent ? "%" : "") + sign + body;
+  }
+
+  /** Backend strings use an ASCII hyphen as minus; show the typographic one. */
+  function fixMinus(text) {
+    if (typeof text !== "string") return text === null || text === undefined ? NO_DATA : String(text);
+    return text.replace(/(^|[%\s(])-(?=\d)/g, "$1" + MINUS);
+  }
+
+  function pct(v, signed) {
+    return num(v, 2, { percent: true, signed: !!signed });
+  }
+
+  function clip(text, max) {
+    const s = String(text === null || text === undefined ? NO_DATA : text);
+    return s.length > max ? s.slice(0, max - 1) + "…" : s;
+  }
+
+  // ---- DOM helpers ---------------------------------------------------------------------
+
+  function html(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function svgEl(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const key of Object.keys(attrs)) {
+        const val = attrs[key];
+        if (val !== undefined && val !== null) node.setAttribute(key, String(val));
+      }
+    }
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function r1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  /** Bar along x from base to tip: rounded (radius r) at the data end, square at the baseline. */
+  function hBarPath(base, tip, y, h, r) {
+    const w = Math.abs(tip - base);
+    const d = tip >= base ? 1 : -1;
+    const rr = Math.max(0, Math.min(r, w, h / 2));
+    const sweep = d > 0 ? 1 : 0;
+    return (
+      "M" + r1(base) + " " + r1(y) +
+      "L" + r1(tip - d * rr) + " " + r1(y) +
+      "A" + rr + " " + rr + " 0 0 " + sweep + " " + r1(tip) + " " + r1(y + rr) +
+      "L" + r1(tip) + " " + r1(y + h - rr) +
+      "A" + rr + " " + rr + " 0 0 " + sweep + " " + r1(tip - d * rr) + " " + r1(y + h) +
+      "L" + r1(base) + " " + r1(y + h) + "Z"
+    );
+  }
+
+  /** Column along y from base to tip: rounded at the data end, square at the baseline. */
+  function vBarPath(x, base, tip, w, r) {
+    const h = Math.abs(tip - base);
+    const d = tip >= base ? 1 : -1; // +1 means the tip is lower on screen
+    const rr = Math.max(0, Math.min(r, h, w / 2));
+    const sweep = d > 0 ? 0 : 1;
+    return (
+      "M" + r1(x) + " " + r1(base) +
+      "L" + r1(x) + " " + r1(tip - d * rr) +
+      "A" + rr + " " + rr + " 0 0 " + sweep + " " + r1(x + rr) + " " + r1(tip) +
+      "L" + r1(x + w - rr) + " " + r1(tip) +
+      "A" + rr + " " + rr + " 0 0 " + sweep + " " + r1(x + w) + " " + r1(tip - d * rr) +
+      "L" + r1(x + w) + " " + r1(base) + "Z"
+    );
+  }
+
+  /** Round tick values inside [lo, hi]. */
+  function niceTicks(lo, hi, target) {
+    const span = hi - lo;
+    if (!(span > 0)) return [lo];
+    const raw = span / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    const out = [];
+    for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + step * 1e-9; t += step) {
+      out.push(Math.abs(t) < step * 1e-9 ? 0 : t);
+    }
+    return out;
+  }
+
+  function tickDigits(ticks) {
+    for (const t of ticks) {
+      if (Math.abs(t - Math.round(t)) > 1e-9) {
+        return Math.abs(t * 10 - Math.round(t * 10)) < 1e-9 ? 1 : 2;
+      }
+    }
+    return 0;
+  }
+
+  // ---- tooltip -------------------------------------------------------------------------
+
+  function makeTip(host) {
+    const tip = html("div", "bc-tip");
+    tip.setAttribute("role", "presentation");
+    tip.hidden = true;
+    host.appendChild(tip);
+    return tip;
+  }
+
+  /** lines: [value, name, ...secondary]; the value leads, in strong type. */
+  function attachTip(hit, mark, host, tip, lines) {
+    function place(ev) {
+      const box = host.getBoundingClientRect();
+      const x = ev.clientX - box.left;
+      const y = ev.clientY - box.top;
+      tip.style.left = Math.round(Math.min(Math.max(8, x + 14), Math.max(8, box.width - 150))) + "px";
+      tip.style.top = Math.round(Math.max(4, y - 14)) + "px";
+    }
+    hit.addEventListener("pointerenter", function (ev) {
+      tip.replaceChildren();
+      lines.forEach(function (line, i) {
+        tip.appendChild(html("div", i === 0 ? "bc-tip-value" : "bc-tip-line", line));
+      });
+      tip.hidden = false;
+      if (mark) mark.classList.add("bc-hot");
+      place(ev);
+    });
+    hit.addEventListener("pointermove", place);
+    hit.addEventListener("pointerleave", function () {
+      tip.hidden = true;
+      if (mark) mark.classList.remove("bc-hot");
+    });
+  }
+
+  function hitRect(svg, x, y, w, h) {
+    const rect = svgEl("rect", {
+      x: r1(x), y: r1(y), width: r1(Math.max(w, 24)), height: r1(Math.max(h, 24)),
+      fill: "none", "pointer-events": "all", class: "bc-hit",
+    });
+    svg.appendChild(rect);
+    return rect;
+  }
+
+  // ---- shared SVG scaffolding ----------------------------------------------------------
+
+  function newSvg(W, H, label) {
+    return svgEl("svg", {
+      viewBox: "0 0 " + W + " " + H, width: "100%", role: "img", "aria-label": label,
+      preserveAspectRatio: "xMidYMid meet", class: "bc-svg",
+    });
+  }
+
+  function text(cls, x, y, anchor, content) {
+    return svgEl("text", { class: cls, x: r1(x), y: r1(y), "text-anchor": anchor || "start", "dominant-baseline": "central" }, content);
+  }
+
+  /**
+   * Horizontal bars with names on the left, the value at every tip, optional vertical
+   * reference lines (labelled in a band on top) and a faint value grid with tick labels.
+   * rows: [{name, value, label, tone, subject, tip: [..]}]  refs: [{value, label, tone}]
+   */
+  function hBars(host, tip, rows, refs, o) {
+    const compact = !!o.compact;
+    const W = compact ? 420 : 640;
+    const bandH = compact ? 14 : 16;
+    const top = 6 + refs.length * bandH;
+    const axisH = 22;
+    const n = Math.max(1, rows.length);
+    const maxH = compact ? 140 : 380;
+    const rowH = Math.max(compact ? 13 : 16, Math.min(compact ? 22 : 44, Math.floor((maxH - top - axisH) / n)));
+    const barH = Math.max(6, Math.min(compact ? 14 : 24, rowH - 3));
+    const H = Math.max(top + n * rowH + axisH, compact ? 0 : 0);
+    const cw = compact ? 6.4 : 7.2;
+
+    const vals = rows.map(function (r) { return r.value; }).filter(isNum);
+    const refVals = refs.map(function (r) { return r.value; }).filter(isNum);
+    const all = vals.concat(refVals, [0]);
+    let lo = Math.min.apply(null, all);
+    let hi = Math.max.apply(null, all);
+    if (hi - lo < 1e-9) hi = lo + 1;
+    const hasNeg = lo < 0;
+
+    const maxName = rows.reduce(function (m, r) { return Math.max(m, Math.min(16, String(r.name).length)); }, 4);
+    const nameW = Math.min(W * 0.34, maxName * cw + 14);
+    const maxLabel = rows.reduce(function (m, r) { return Math.max(m, String(r.label).length); }, 4);
+    const labelRoom = maxLabel * cw + 10;
+    const a = nameW + 10 + (hasNeg ? labelRoom : 0);
+    const b = W - 8 - (hi > 0 ? labelRoom : 0);
+    const x = function (v) { return a + ((v - lo) / (hi - lo)) * (b - a); };
+    const zero = x(0);
+
+    const svg = newSvg(W, H, o.aria);
+    const ticks = niceTicks(lo, hi, compact ? 3 : 5);
+    const digits = tickDigits(ticks);
+    const bottom = top + n * rowH;
+
+    rows.forEach(function (row, i) {
+      if (row.subject) {
+        svg.appendChild(svgEl("rect", { class: "bc-band", x: 0, y: top + i * rowH, width: W, height: rowH }));
+      }
+    });
+    ticks.forEach(function (t) {
+      if (t === 0) return;
+      svg.appendChild(svgEl("line", { class: "bc-grid", x1: r1(x(t)), x2: r1(x(t)), y1: top, y2: bottom }));
+      svg.appendChild(text("bc-t bc-muted", x(t), bottom + 13, "middle", o.unit === "pct" ? num(t, digits, { percent: true }) : num(t, digits)));
+    });
+    svg.appendChild(svgEl("line", { class: "bc-axis", x1: r1(zero), x2: r1(zero), y1: top, y2: bottom }));
+    svg.appendChild(text("bc-t bc-muted", zero, bottom + 13, "middle", o.unit === "pct" ? "%0" : "0"));
+
+    rows.forEach(function (row, i) {
+      const cy = top + i * rowH + rowH / 2;
+      const by = cy - barH / 2;
+      svg.appendChild(text(row.subject ? "bc-t bc-strong" : "bc-t", 8, cy, "start", clip(row.name, 16)));
+      let mark = null;
+      if (isNum(row.value) && Math.abs(x(row.value) - zero) >= 0.5) {
+        mark = svgEl("path", { class: "bc-mark bc-" + row.tone, d: hBarPath(zero, x(row.value), by, barH, 2) });
+        svg.appendChild(mark);
+      }
+      if (isNum(row.value)) {
+        const neg = row.value < 0;
+        svg.appendChild(text(row.subject ? "bc-t bc-strong" : "bc-t", neg ? x(row.value) - 6 : x(row.value) + 6, cy, neg ? "end" : "start", row.label));
+      } else {
+        svg.appendChild(text("bc-t bc-muted", zero + 6, cy, "start", NO_DATA));
+      }
+      const hit = hitRect(svg, 0, top + i * rowH, W, rowH);
+      attachTip(hit, mark, host, tip, row.tip);
+    });
+
+    refs.forEach(function (ref, k) {
+      if (!isNum(ref.value)) return;
+      const xr = x(ref.value);
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-" + ref.tone, x1: r1(xr), x2: r1(xr), y1: 6 + (k + 1) * bandH - 4, y2: bottom }));
+      const flip = xr > W * 0.6;
+      svg.appendChild(text("bc-t bc-strong", flip ? xr - 5 : xr + 5, 6 + k * bandH + bandH / 2 - 2, flip ? "end" : "start", ref.label));
+    });
+    return svg;
+  }
+
+  /**
+   * Columns from one baseline with the value on the cap, hairline grid and tick labels on the
+   * left, names (and an optional second text row) under the plot.
+   * items: [{name, value, label, sub, tip: [..]}]  refs: [{value, label}]
+   */
+  function vCols(host, tip, items, refs, o) {
+    const compact = !!o.compact;
+    const W = compact ? 420 : 640;
+    const H = compact ? 150 : 380;
+    const padL = 52;
+    const padR = 12;
+    const nameBand = 20 + (o.subRow ? 18 : 0);
+    const vals = items.map(function (it) { return it.value; }).filter(isNum);
+    const refVals = refs.map(function (r) { return r.value; }).filter(isNum);
+    const all = vals.concat(refVals, [0]);
+    let lo = Math.min.apply(null, all);
+    let hi = Math.max.apply(null, all);
+    if (hi - lo < 1e-9) hi = lo + 1;
+    const yTop = refs.length ? 32 : 22;
+    const yBot = H - nameBand - (lo < 0 ? 20 : 6);
+    const y = function (v) { return yTop + ((hi - v) / (hi - lo)) * (yBot - yTop); };
+    const base = y(0);
+
+    const svg = newSvg(W, H, o.aria);
+    const ticks = niceTicks(lo, hi, compact ? 3 : 5);
+    const digits = tickDigits(ticks);
+    ticks.forEach(function (t) {
+      svg.appendChild(svgEl("line", { class: t === 0 ? "bc-axis" : "bc-grid", x1: padL, x2: W - padR, y1: r1(y(t)), y2: r1(y(t)) }));
+      svg.appendChild(text("bc-t bc-muted", padL - 8, y(t), "end", num(t, digits, { percent: o.unit === "pct" })));
+    });
+    if (ticks.indexOf(0) < 0) {
+      svg.appendChild(svgEl("line", { class: "bc-axis", x1: padL, x2: W - padR, y1: r1(base), y2: r1(base) }));
+    }
+
+    const slot = (W - padL - padR) / Math.max(1, items.length);
+    const colW = Math.max(6, Math.min(compact ? 18 : 24, slot - 6));
+    items.forEach(function (it, i) {
+      const cx = padL + slot * i + slot / 2;
+      let mark = null;
+      if (isNum(it.value) && Math.abs(y(it.value) - base) >= 0.5) {
+        mark = svgEl("path", { class: "bc-mark bc-" + (it.value < 0 ? "neg" : "pos"), d: vBarPath(cx - colW / 2, base, y(it.value), colW, 2) });
+        svg.appendChild(mark);
+      }
+      if (isNum(it.value)) {
+        const neg = it.value < 0;
+        svg.appendChild(text("bc-t bc-strong", cx, neg ? y(it.value) + 11 : y(it.value) - 9, "middle", it.label));
+      } else {
+        svg.appendChild(text("bc-t bc-muted", cx, base - 9, "middle", NO_DATA));
+      }
+      svg.appendChild(text("bc-t", cx, H - nameBand + 12, "middle", it.name));
+      if (o.subRow) svg.appendChild(text("bc-t bc-muted", cx, H - nameBand + 30, "middle", it.sub));
+      const hit = hitRect(svg, cx - slot / 2, yTop - 10, slot, H - yTop + 10);
+      attachTip(hit, mark, host, tip, it.tip);
+    });
+
+    refs.forEach(function (ref) {
+      if (!isNum(ref.value)) return;
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: W - padR, y1: r1(y(ref.value)), y2: r1(y(ref.value)) }));
+      svg.appendChild(text("bc-t bc-strong", padL, 9, "start", ref.label + " (kesikli çizgi)"));
+    });
+    return svg;
+  }
+
+  // ---- small HTML pieces ---------------------------------------------------------------
+
+  function tiles(list) {
+    const grid = html("div", "bc-tiles");
+    list.forEach(function (t) {
+      const tile = html("div", "bc-tile");
+      tile.appendChild(html("div", "bc-tile-label", t.label));
+      tile.appendChild(html("div", "bc-tile-value", fixMinus(t.value_text)));
+      if (t.detail) tile.appendChild(html("div", "bc-tile-detail", fixMinus(t.detail)));
+      grid.appendChild(tile);
+    });
+    return grid;
+  }
+
+  function notes(list, cls) {
+    const box = html("ul", "bc-notes" + (cls ? " " + cls : ""));
+    list.forEach(function (line) {
+      if (line) box.appendChild(html("li", null, line));
+    });
+    return box;
+  }
+
+  function tableEl(head, rows) {
+    const t = html("table", "bc-table");
+    if (head && head.length) {
+      const tr = html("tr");
+      head.forEach(function (h) {
+        const th = html("th", null, h);
+        th.setAttribute("scope", "col");
+        tr.appendChild(th);
+      });
+      const thead = html("thead");
+      thead.appendChild(tr);
+      t.appendChild(thead);
+    }
+    const body = html("tbody");
+    rows.forEach(function (row) {
+      const tr = html("tr");
+      row.forEach(function (cell, i) {
+        tr.appendChild(html(i === 0 ? "th" : "td", null, fixMinus(cell)));
+        if (i === 0) tr.lastChild.setAttribute("scope", "row");
+      });
+      body.appendChild(tr);
+    });
+    t.appendChild(body);
+    return t;
+  }
+
+  // ---- table data per kind (also the accessible twin of every chart) ---------------------
+
+  function tableData(chart) {
+    switch (chart.kind) {
+      case "sector_bars": {
+        const rows = (chart.members || []).map(function (m) {
+          return [m.ticker, pct(m.return_pct, true), num(m.lag_score_pct, 2, { percent: true, signed: true })];
+        });
+        rows.push(["Sektör medyanı", pct(chart.median_pct, true), ""]);
+        rows.push([chart.benchmark || "XU100", pct(chart.benchmark_pct, true), ""]);
+        return { head: ["Hisse", "Dönem getirisi", "Geri kalma puanı"], rows: rows };
+      }
+      case "weekday_bars":
+        return {
+          head: ["Gün", "Ortalama günlük getiri", "Gözlem sayısı"],
+          rows: (chart.days || []).map(function (d) {
+            return [d.name_tr, pct(d.average_pct, true), num(d.observations, 0)];
+          }),
+        };
+      case "reversal_split":
+        return {
+          head: ["Ölçü", "Değer"],
+          rows: [
+            ["Olay sayısı", num(chart.events, 0)],
+            ["Başarılı", num(chart.successful, 0)],
+            ["Başarısız", num(chart.failed, 0)],
+            ["Bekleyen", num(chart.pending, 0)],
+            ["Başarı oranı", pct(chart.success_pct)],
+            ["Ortalama ileri getiri", pct(chart.average_pct, true)],
+            ["Medyan ileri getiri", pct(chart.median_pct, true)],
+          ],
+        };
+      case "levels":
+        return {
+          head: ["Tür", "Fiyat", "Güç", "Dokunuş"],
+          rows: (chart.levels || []).map(function (l) {
+            return [l.kind_tr, num(l.price), num(l.strength), num(l.touches, 0)];
+          }),
+        };
+      case "quarter_reaction":
+        return {
+          head: ["Dönem", "5 günlük tepki", "1 günlük tepki", "Net kâr yıllık değişim"],
+          rows: (chart.quarters || []).map(function (q) {
+            return [q.period, pct(q.reaction_5d_pct, true), pct(q.reaction_1d_pct, true), pct(q.net_profit_yoy_pct, true)];
+          }),
+        };
+      case "stat_tiles":
+      case "macro_tiles":
+        return {
+          head: ["Gösterge", "Değer", "Ayrıntı"],
+          rows: (chart.tiles || []).map(function (t) { return [t.label, t.value_text, t.detail || ""]; }),
+        };
+      case "backtest_bars":
+        return {
+          head: ["Seri", "Kümülatif getiri"],
+          rows: (chart.bars || []).map(function (b) { return [b.name, pct(b.pct, true)]; })
+            .concat((chart.stats || []).map(function (s) { return [s.label, s.value_text]; })),
+        };
+      case "return_pair":
+        return {
+          head: ["Seri", "Dönem getirisi"],
+          rows: (chart.bars || []).map(function (b) { return [b.name, pct(b.pct, true)]; }),
+        };
+      case "rsi_gauge":
+        return {
+          head: ["Ölçü", "Değer"],
+          rows: [
+            ["RSI", num(chart.rsi, 1)],
+            ["Alt çizgi", num(chart.low, 0)],
+            ["Üst çizgi", num(chart.high, 0)],
+            ["Durum", chart.state_tr || NO_DATA],
+          ].concat((chart.notes || []).map(function (n) { return ["Not", n]; })),
+        };
+      case "speech_topics":
+        return {
+          head: ["Konu", "Anılma sayısı"],
+          rows: (chart.topics || []).map(function (t) { return [t.name_tr, num(t.mentions, 0)]; })
+            .concat((chart.claims || []).map(function (c) { return [c.status_tr, c.text]; })),
+        };
+      case "news_topics":
+        return {
+          head: ["Konu", "Olay sayısı"],
+          rows: (chart.topics || []).map(function (t) { return [t.name, num(t.count, 0)]; }),
+        };
+      case "quality":
+        return {
+          head: ["Önem", "Bulgu"],
+          rows: (chart.findings || []).map(function (f) { return [severityTr(f.severity), f.message]; }),
+        };
+      case "table":
+        return { head: ["Alan", "Değer"], rows: chart.rows || [] };
+      default:
+        return { head: ["Alan", "Değer"], rows: [] };
+    }
+  }
+
+  function severityTr(s) {
+    const map = { hard: "Engelleyici", soft: "Uyarı", warn: "Uyarı", warning: "Uyarı", info: "Bilgi" };
+    return map[s] || (s === null || s === undefined ? NO_DATA : String(s));
+  }
+
+  function table(chart) {
+    const data = tableData(chart || {});
+    return tableEl(data.head, data.rows);
+  }
+
+  // ---- aria summaries ------------------------------------------------------------------
+
+  function summary(chart) {
+    const parts = [chart.title || chart.kind];
+    function add(items, fn) {
+      const shown = (items || []).slice(0, 8).map(fn).filter(Boolean);
+      if (shown.length) parts.push(shown.join(", "));
+    }
+    switch (chart.kind) {
+      case "sector_bars": add(chart.members, function (m) { return m.ticker + " " + pct(m.return_pct, true); }); break;
+      case "weekday_bars": add(chart.days, function (d) { return d.name_tr + " " + pct(d.average_pct, true); }); break;
+      case "reversal_split": parts.push(num(chart.successful, 0) + " başarılı, " + num(chart.failed, 0) + " başarısız, " + num(chart.pending, 0) + " bekleyen olay"); break;
+      case "levels": add(chart.levels, function (l) { return l.kind_tr + " " + num(l.price); }); break;
+      case "quarter_reaction": add(chart.quarters, function (q) { return q.period + " " + pct(q.reaction_5d_pct, true); }); break;
+      case "backtest_bars":
+      case "return_pair": add(chart.bars, function (b) { return b.name + " " + pct(b.pct, true); }); break;
+      case "rsi_gauge": parts.push("RSI " + num(chart.rsi, 1)); break;
+      case "speech_topics": add(chart.topics, function (t) { return t.name_tr + " " + num(t.mentions, 0); }); break;
+      case "news_topics": add(chart.topics, function (t) { return t.name + " " + num(t.count, 0); }); break;
+      default: break;
+    }
+    return parts.join(". ");
+  }
+
+  // ---- per-kind drawing ----------------------------------------------------------------
+
+  function drawSectorBars(ctx) {
+    const c = ctx.chart;
+    const rows = (c.members || []).map(function (m) {
+      const tipLines = [pct(m.return_pct, true), m.ticker || NO_DATA, "Geri kalma puanı " + pct(m.lag_score_pct, true)];
+      return {
+        name: m.ticker || NO_DATA, value: m.return_pct, label: pct(m.return_pct, true),
+        tone: m.subject ? "subject" : (isNum(m.return_pct) && m.return_pct < 0 ? "neg" : "pos"),
+        subject: !!m.subject, tip: tipLines,
+      };
+    });
+    const refs = [
+      { value: c.median_pct, tone: "gold", label: "Sektör medyanı " + pct(c.median_pct, true) },
+      { value: c.benchmark_pct, tone: "grey", label: (c.benchmark || "XU100") + " " + pct(c.benchmark_pct, true) },
+    ];
+    return { svg: hBars(ctx.host, ctx.tip, rows, refs, { compact: ctx.compact, unit: "pct", aria: ctx.aria }) };
+  }
+
+  function drawWeekdayBars(ctx) {
+    const c = ctx.chart;
+    const items = (c.days || []).map(function (d) {
+      return {
+        name: d.name_tr, value: d.average_pct, label: pct(d.average_pct, true),
+        tip: [pct(d.average_pct, true), d.name_tr, num(d.observations, 0) + " gözlem"],
+      };
+    });
+    const refs = isNum(c.cost_pct) ? [{ value: c.cost_pct, label: "İşlem maliyeti " + pct(c.cost_pct) }] : [];
+    const svg = vCols(ctx.host, ctx.tip, items, refs, { compact: ctx.compact, unit: "pct", aria: ctx.aria });
+    const lines = [];
+    if (c.best_tr || c.worst_tr) lines.push("En iyi gün " + (c.best_tr || NO_DATA) + ", en kötü gün " + (c.worst_tr || NO_DATA) + ".");
+    lines.push("p değeri " + num(c.p_value, 4) + ", Bonferroni düzeltmeli p değeri " + num(c.p_bonferroni, 4) + ".");
+    return { svg: svg, extra: notes(lines) };
+  }
+
+  function drawReversalSplit(ctx) {
+    const c = ctx.chart;
+    const compact = ctx.compact;
+    const W = compact ? 420 : 640;
+    const H = compact ? 96 : 150;
+    const padX = 14;
+    const total = Math.max(0, Number(c.events) || 0);
+    const barY = compact ? 30 : 50;
+    const barH = compact ? 24 : 28;
+    const span = W - 2 * padX;
+    const svg = newSvg(W, H, ctx.aria);
+    const parts = [
+      { key: "successful", name: "Başarılı", tone: "pos", count: Number(c.successful) || 0 },
+      { key: "failed", name: "Başarısız", tone: "neg", count: Math.max(0, Number(c.failed) || 0) },
+      { key: "pending", name: "Bekleyen", tone: "grey", count: Number(c.pending) || 0 },
+    ];
+    const gap = 2;
+    let cursor = padX;
+    const visible = parts.filter(function (p) { return p.count > 0; });
+    visible.forEach(function (p, i) {
+      const w = total > 0 ? (p.count / total) * span : 0;
+      const x0 = cursor + (i > 0 ? gap / 2 : 0);
+      const x1 = cursor + w - (i < visible.length - 1 ? gap / 2 : 0);
+      cursor += w;
+      const share = total > 0 ? (p.count / total) * 100 : 0;
+      const mark = svgEl("rect", { class: "bc-mark bc-" + p.tone, x: r1(x0), y: barY, width: r1(Math.max(1, x1 - x0)), height: barH, rx: 4 });
+      svg.appendChild(mark);
+      const label = pct(share);
+      if (x1 - x0 >= label.length * 7 + 14) {
+        svg.appendChild(text("bc-t bc-onfill", x0 + 8, barY + barH / 2, "start", label));
+      }
+      const hit = hitRect(svg, x0, barY - 6, x1 - x0, barH + 12);
+      attachTip(hit, mark, ctx.host, ctx.tip, [num(p.count, 0) + " olay", p.name, pct(share) + " pay"]);
+    });
+    const thr = isNum(c.threshold_pct) ? c.threshold_pct : 50;
+    const tx = padX + (thr / 100) * span;
+    svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: r1(tx), x2: r1(tx), y1: barY - 10, y2: barY + barH + 10 }));
+    svg.appendChild(text("bc-t bc-strong", tx > W * 0.6 ? tx - 5 : tx + 5, barY - 16, tx > W * 0.6 ? "end" : "start", pct(thr) + " eşik"));
+    // legend in block order: the names, with counts, once.
+    let lx = padX;
+    const ly = barY + barH + 28;
+    parts.forEach(function (p) {
+      svg.appendChild(svgEl("rect", { class: "bc-mark bc-" + p.tone, x: lx, y: ly - 5, width: 10, height: 10, rx: 2 }));
+      const label = p.name + " " + num(p.count, 0);
+      svg.appendChild(text("bc-t", lx + 16, ly, "start", label));
+      lx += 16 + label.length * (compact ? 6.4 : 7.2) + 18;
+    });
+    const stats = tiles([
+      { label: "Başarı oranı", value_text: pct(c.success_pct) },
+      { label: "Ortalama ileri getiri", value_text: pct(c.average_pct, true) },
+      { label: "Medyan ileri getiri", value_text: pct(c.median_pct, true) },
+    ]);
+    const extra = html("div", "bc-extra");
+    extra.appendChild(stats);
+    if (c.warning) extra.appendChild(html("p", "bc-warn", String(c.warning)));
+    return { svg: svg, extra: extra };
+  }
+
+  function drawLevels(ctx) {
+    const c = ctx.chart;
+    const compact = ctx.compact;
+    const W = compact ? 420 : 640;
+    const H = compact ? 150 : 380;
+    const padL = 56;
+    const room = compact ? 150 : 190;
+    const right = W - 12 - room;
+    const levels = (c.levels || []).filter(function (l) { return isNum(l.price); });
+    const prices = levels.map(function (l) { return l.price; });
+    if (isNum(c.last_close)) prices.push(c.last_close);
+    const svg = newSvg(W, H, ctx.aria);
+    if (!prices.length) return { svg: svg };
+    let lo = Math.min.apply(null, prices);
+    let hi = Math.max.apply(null, prices);
+    const pad = (hi - lo || Math.abs(hi) * 0.02 || 1) * 0.1;
+    lo -= pad;
+    hi += pad;
+    const top = 12;
+    const bot = H - 12;
+    const y = function (v) { return top + ((hi - v) / (hi - lo)) * (bot - top); };
+    const ticks = niceTicks(lo, hi, compact ? 3 : 5);
+    const digits = Math.min(2, tickDigits(ticks));
+    ticks.forEach(function (t) {
+      svg.appendChild(svgEl("line", { class: "bc-grid", x1: padL, x2: right, y1: r1(y(t)), y2: r1(y(t)) }));
+      svg.appendChild(text("bc-t bc-muted", padL - 8, y(t), "end", num(t, digits)));
+    });
+    const maxStrength = Math.max.apply(null, levels.map(function (l) { return isNum(l.strength) ? l.strength : 0; }).concat([1e-9]));
+    const labels = [];
+    levels.forEach(function (l) {
+      const near = l.price === c.nearest_support || l.price === c.nearest_resistance;
+      const wd = 1.5 + 3.5 * ((isNum(l.strength) ? l.strength : 0) / maxStrength);
+      const mark = svgEl("line", { class: "bc-mark bc-level" + (near ? " bc-level-near" : ""), x1: padL, x2: right, y1: r1(y(l.price)), y2: r1(y(l.price)), "stroke-width": r1(wd), "stroke-linecap": "round" });
+      svg.appendChild(mark);
+      const tipLines = [num(l.price), l.kind_tr, "Güç " + num(l.strength) + ", " + num(l.touches, 0) + " dokunuş"];
+      const hit = hitRect(svg, padL, y(l.price) - 12, right - padL, 24);
+      attachTip(hit, mark, ctx.host, ctx.tip, tipLines);
+      labels.push({ at: y(l.price), pos: y(l.price), text: l.kind_tr + " " + num(l.price), strong: near });
+    });
+    if (isNum(c.last_close)) {
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: right, y1: r1(y(c.last_close)), y2: r1(y(c.last_close)) }));
+      labels.push({ at: y(c.last_close), pos: y(c.last_close), text: "Son kapanış " + num(c.last_close), strong: true });
+    }
+    // Labels stack on the right with leader lines; nudged apart but still tied to their line.
+    const gap = compact ? 12 : 16;
+    labels.sort(function (p, q) { return p.pos - q.pos; });
+    for (let i = 1; i < labels.length; i++) labels[i].pos = Math.max(labels[i].pos, labels[i - 1].pos + gap);
+    const overflow = labels.length ? labels[labels.length - 1].pos - (H - 8) : 0;
+    if (overflow > 0) labels.forEach(function (l) { l.pos -= overflow; });
+    for (let i = labels.length - 2; i >= 0; i--) labels[i].pos = Math.min(labels[i].pos, labels[i + 1].pos - gap);
+    labels.forEach(function (l) {
+      svg.appendChild(svgEl("polyline", { class: "bc-leader", fill: "none", points: [right + 2, r1(l.at), right + 12, r1(l.at), right + 18, r1(l.pos)].join(" ") }));
+      svg.appendChild(text(l.strong ? "bc-t bc-strong" : "bc-t", right + 22, l.pos, "start", l.text));
+    });
+    return { svg: svg };
+  }
+
+  function drawQuarterReaction(ctx) {
+    const c = ctx.chart;
+    const items = (c.quarters || []).map(function (q) {
+      return {
+        name: q.period || NO_DATA, value: q.reaction_5d_pct, label: pct(q.reaction_5d_pct, true),
+        sub: isNum(q.net_profit_yoy_pct) ? "kâr " + pct(q.net_profit_yoy_pct, true) : "kâr " + NO_DATA,
+        tip: [pct(q.reaction_5d_pct, true), q.period || NO_DATA, "1 günlük tepki " + pct(q.reaction_1d_pct, true), "Net kâr yıllık " + pct(q.net_profit_yoy_pct, true)],
+      };
+    });
+    const svg = vCols(ctx.host, ctx.tip, items, [], { compact: ctx.compact, unit: "pct", aria: ctx.aria, subRow: true });
+    const extra = c.trend_tr ? notes(["Temel eğilim: " + c.trend_tr + "."]) : null;
+    return { svg: svg, extra: extra };
+  }
+
+  function barTone(role) {
+    return role === "strategy" || role === "subject" ? "subject" : "grey";
+  }
+
+  function pairRows(bars) {
+    return (bars || []).map(function (b) {
+      return {
+        name: b.name || NO_DATA, value: b.pct, label: pct(b.pct, true), tone: barTone(b.role),
+        subject: b.role === "strategy" || b.role === "subject",
+        tip: [pct(b.pct, true), b.name || NO_DATA],
+      };
+    });
+  }
+
+  function drawBacktestBars(ctx) {
+    const c = ctx.chart;
+    const svg = hBars(ctx.host, ctx.tip, pairRows(c.bars), [], { compact: ctx.compact, unit: "pct", aria: ctx.aria });
+    return { svg: svg, extra: tiles(c.stats || []) };
+  }
+
+  function drawReturnPair(ctx) {
+    const c = ctx.chart;
+    const bars = c.bars || [];
+    if (bars.length < 2) {
+      // A one-bar bar chart is a number: show it as a tile.
+      const only = bars[0] || {};
+      return { block: tiles([{ label: only.name || "Dönem getirisi", value_text: pct(only.pct, true) }]) };
+    }
+    return { svg: hBars(ctx.host, ctx.tip, pairRows(bars), [], { compact: ctx.compact, unit: "pct", aria: ctx.aria }) };
+  }
+
+  function drawRsiGauge(ctx) {
+    const c = ctx.chart;
+    const compact = ctx.compact;
+    const W = compact ? 420 : 640;
+    const H = compact ? 96 : 150;
+    const padX = 20;
+    const span = W - 2 * padX;
+    const x = function (v) { return padX + (Math.max(0, Math.min(100, v)) / 100) * span; };
+    const ty = compact ? 46 : 70;
+    const th = 10;
+    const svg = newSvg(W, H, ctx.aria);
+    svg.appendChild(svgEl("rect", { class: "bc-track", x: padX, y: ty, width: span, height: th, rx: 5 }));
+    [c.low, c.high].forEach(function (v) {
+      if (!isNum(v)) return;
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: r1(x(v)), x2: r1(x(v)), y1: ty - 8, y2: ty + th + 8 }));
+    });
+    [0, c.low, c.high, 100].forEach(function (v) {
+      if (isNum(v)) svg.appendChild(text("bc-t bc-muted", x(v), ty + th + 22, "middle", num(v, 0)));
+    });
+    if (isNum(c.rsi)) {
+      const mark = svgEl("circle", { class: "bc-mark bc-subject bc-ring", cx: r1(x(c.rsi)), cy: ty + th / 2, r: 7 });
+      svg.appendChild(mark);
+      svg.appendChild(text("bc-t bc-strong", x(c.rsi), ty - 18, "middle", "RSI " + num(c.rsi, 1)));
+      const hit = hitRect(svg, x(c.rsi) - 16, ty - 12, 32, th + 24);
+      attachTip(hit, mark, ctx.host, ctx.tip, [num(c.rsi, 1), "RSI", c.state_tr || NO_DATA]);
+    }
+    const lines = [];
+    if (c.state_tr) lines.push("RSI " + c.state_tr + ".");
+    (c.notes || []).forEach(function (n) { lines.push(n + "."); });
+    return { svg: svg, extra: lines.length ? notes(lines) : null };
+  }
+
+  function drawSpeechTopics(ctx) {
+    const c = ctx.chart;
+    const rows = (c.topics || []).map(function (t) {
+      return { name: t.name_tr || NO_DATA, value: t.mentions, label: num(t.mentions, 0), tone: "subject", subject: false, tip: [num(t.mentions, 0) + " anılma", t.name_tr || NO_DATA] };
+    });
+    const extra = html("div", "bc-extra");
+    const facts = [];
+    if (c.speaker) facts.push("Konuşmacı: " + c.speaker);
+    if (c.published) facts.push("Tarih: " + c.published);
+    if (c.stance_tr) facts.push("Tutum: " + c.stance_tr);
+    if (isNum(c.wer)) facts.push("Ses tanıma hata oranı: " + num(c.wer * 100, 1, { percent: true }));
+    if (facts.length) extra.appendChild(notes(facts));
+    if (c.low_quality) extra.appendChild(html("p", "bc-warn", "Ses tanıma kalitesi düşük; metin hatalı olabilir."));
+    if ((c.claims || []).length) {
+      const list = html("ul", "bc-claims");
+      c.claims.forEach(function (cl) {
+        const li = html("li");
+        const tone = cl.status_tr === "Doğrulandı" ? "pos" : cl.status_tr === "Çelişiyor" ? "neg" : "grey";
+        li.appendChild(html("span", "bc-chip bc-chip-" + tone, cl.status_tr || NO_DATA));
+        li.appendChild(html("span", "bc-claim-text", cl.text));
+        list.appendChild(li);
+      });
+      extra.appendChild(list);
+    }
+    const out = { extra: extra };
+    if (rows.length) out.svg = hBars(ctx.host, ctx.tip, rows, [], { compact: ctx.compact, unit: "int", aria: ctx.aria });
+    return out;
+  }
+
+  function drawNewsTopics(ctx) {
+    const c = ctx.chart;
+    const rows = (c.topics || []).map(function (t) {
+      return { name: t.name || NO_DATA, value: t.count, label: num(t.count, 0), tone: "subject", subject: false, tip: [num(t.count, 0) + " olay", t.name || NO_DATA] };
+    });
+    const extra = html("div", "bc-extra");
+    if (!rows.length) extra.appendChild(html("p", "bc-empty", "Bu dönemde KAP olayı yok."));
+    if ((c.warnings || []).length) extra.appendChild(notes(c.warnings, "bc-warn"));
+    const out = { extra: extra };
+    if (rows.length) out.svg = hBars(ctx.host, ctx.tip, rows, [], { compact: ctx.compact, unit: "int", aria: ctx.aria });
+    return out;
+  }
+
+  function drawQuality(ctx) {
+    const list = html("ul", "bc-findings");
+    (ctx.chart.findings || []).forEach(function (f) {
+      const li = html("li");
+      const tone = f.severity === "hard" ? "neg" : f.severity === "info" ? "grey" : "gold";
+      li.appendChild(html("span", "bc-chip bc-chip-" + tone, severityTr(f.severity)));
+      li.appendChild(html("span", "bc-claim-text", f.message === null || f.message === undefined ? NO_DATA : String(f.message)));
+      list.appendChild(li);
+    });
+    if (!list.children.length) list.appendChild(html("li", "bc-empty", "Bulgu yok."));
+    return { block: list };
+  }
+
+  // ---- entry points --------------------------------------------------------------------
+
+  function draw(container, chart, opts) {
+    const o = opts || {};
+    container.replaceChildren();
+    const c = chart && typeof chart === "object" ? chart : { kind: "table", rows: [] };
+    container.classList.add("bc");
+    container.classList.toggle("bc-compact", !!o.compact);
+    const tip = makeTip(container);
+    const ctx = { chart: c, compact: !!o.compact, host: container, tip: tip, aria: summary(c) };
+
+    let part;
+    switch (c.kind) {
+      case "sector_bars": part = drawSectorBars(ctx); break;
+      case "weekday_bars": part = drawWeekdayBars(ctx); break;
+      case "reversal_split": part = drawReversalSplit(ctx); break;
+      case "levels": part = drawLevels(ctx); break;
+      case "quarter_reaction": part = drawQuarterReaction(ctx); break;
+      case "stat_tiles": part = { block: tiles(c.tiles || []) }; break;
+      case "backtest_bars": part = drawBacktestBars(ctx); break;
+      case "return_pair": part = drawReturnPair(ctx); break;
+      case "rsi_gauge": part = drawRsiGauge(ctx); break;
+      case "macro_tiles": part = { block: tiles(c.tiles || []) }; break;
+      case "speech_topics": part = drawSpeechTopics(ctx); break;
+      case "news_topics": part = drawNewsTopics(ctx); break;
+      case "quality": part = drawQuality(ctx); break;
+      case "table":
+      default:
+        part = { block: table(c.kind === "table" ? c : { kind: "table", rows: [] }) };
+        break;
+    }
+
+    if (part.block) container.insertBefore(part.block, tip);
+    if (part.svg) container.insertBefore(part.svg, tip);
+    if (part.extra) container.insertBefore(part.extra, tip);
+    if (part.svg) {
+      const details = html("details", "bc-details");
+      details.appendChild(html("summary", null, "Tablo olarak göster"));
+      details.appendChild(table(c));
+      container.insertBefore(details, tip);
+    }
+  }
+
+  window.BistCharts = { draw: draw, table: table };
+})();

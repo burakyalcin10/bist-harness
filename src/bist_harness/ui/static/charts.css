@@ -1,0 +1,171 @@
+/* CSE-481 Engineering Economics — Educational use only. Not investment advice.
+ * Chart classes only (tooltip, tiles, table, SVG text and mark classes). Linked after app.css.
+ * The palette lives in the --chart-* variables below; colors reach the SVG through classes,
+ * never through style attributes (CSP style-src 'self'). */
+
+:root {
+  --chart-navy: #14213D;
+  --chart-ink-soft: #56636F;
+  --chart-surface: #FFFFFF;
+  --chart-ivory: #F7F5F2;
+  --chart-petrol: #2B6F77;
+  --chart-petrol-tint: #E4EFF0;
+  --chart-gold: #C89B3C;
+  --chart-gold-tint: #F4ECD9;
+  --chart-green: #2E8B57;
+  --chart-red: #C24E4E;
+  --chart-grey: #6C7A89;
+  --chart-grid: #E3E0DA;
+  --chart-font: "Instrument Sans", system-ui, sans-serif;
+}
+
+.bc {
+  position: relative;
+  color: var(--chart-navy);
+  font-family: var(--chart-font);
+}
+
+.bc .bc-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* SVG text: always text colors, never the series color */
+.bc .bc-t {
+  font-family: var(--chart-font);
+  font-size: 12.5px;
+  fill: var(--chart-navy);
+  font-variant-numeric: tabular-nums;
+}
+.bc.bc-compact .bc-t { font-size: 11.5px; }
+.bc .bc-muted { fill: var(--chart-ink-soft); }
+.bc .bc-strong { font-weight: 600; }
+.bc .bc-onfill { fill: #FFFFFF; font-weight: 600; }
+
+/* grid, axis, reference lines */
+.bc .bc-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.bc .bc-axis { stroke: var(--chart-ink-soft); stroke-opacity: 0.45; stroke-width: 1; }
+.bc .bc-band { fill: var(--chart-petrol-tint); }
+.bc .bc-ref { fill: none; stroke-width: 2; stroke-dasharray: 6 4; }
+.bc .bc-ref-gold { stroke: var(--chart-gold); }
+.bc .bc-ref-grey { stroke: var(--chart-grey); stroke-width: 1.5; }
+.bc .bc-leader { stroke: var(--chart-grid); stroke-width: 1; }
+.bc .bc-track { fill: var(--chart-grid); }
+.bc .bc-hit { cursor: default; }
+
+/* marks */
+.bc .bc-mark { transition: fill-opacity 0.15s, stroke-opacity 0.15s; }
+.bc .bc-pos { fill: var(--chart-green); fill-opacity: 0.62; }
+.bc .bc-neg { fill: var(--chart-red); fill-opacity: 0.62; }
+.bc .bc-subject { fill: var(--chart-petrol); fill-opacity: 1; }
+.bc .bc-grey { fill: var(--chart-grey); fill-opacity: 0.55; }
+.bc .bc-pos.bc-hot,
+.bc .bc-neg.bc-hot,
+.bc .bc-grey.bc-hot { fill-opacity: 0.9; }
+.bc .bc-level { stroke: var(--chart-grey); stroke-opacity: 0.6; fill: none; }
+.bc .bc-level-near { stroke: var(--chart-petrol); stroke-opacity: 1; }
+.bc .bc-level.bc-hot { stroke-opacity: 1; }
+.bc .bc-ring { stroke: var(--chart-surface); stroke-width: 2; }
+
+/* tooltip: one small positioned box; the value leads */
+.bc .bc-tip {
+  position: absolute;
+  z-index: 3;
+  max-width: 220px;
+  padding: 6px 10px;
+  background: var(--chart-navy);
+  color: var(--chart-ivory);
+  font-size: 12.5px;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(20, 33, 61, 0.22);
+}
+.bc .bc-tip[hidden] { display: none; }
+.bc .bc-tip-value { font-weight: 600; font-size: 14px; }
+.bc .bc-tip-line { color: #D6DBE6; }
+
+/* tile grid (stat_tiles, macro_tiles, stats under charts) */
+.bc .bc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.bc .bc-tiles:first-child { margin-top: 0; }
+.bc .bc-tile {
+  padding: 10px 12px;
+  background: var(--chart-surface);
+  border: 1px solid var(--chart-grid);
+}
+.bc .bc-tile-label { font-size: 13px; color: var(--chart-ink-soft); }
+.bc .bc-tile-value { margin-top: 2px; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.bc .bc-tile-detail { margin-top: 2px; font-size: 12.5px; color: var(--chart-ink-soft); }
+.bc.bc-compact .bc-tile-value { font-size: 17px; }
+
+/* notes, claims, findings */
+.bc .bc-extra { margin-top: 4px; }
+.bc .bc-notes,
+.bc .bc-claims,
+.bc .bc-findings {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--chart-ink-soft);
+}
+.bc .bc-notes li + li,
+.bc .bc-claims li + li,
+.bc .bc-findings li + li { margin-top: 4px; }
+.bc .bc-claims li,
+.bc .bc-findings li { display: flex; gap: 8px; align-items: baseline; color: var(--chart-navy); }
+.bc .bc-claim-text { min-width: 0; overflow-wrap: anywhere; }
+.bc .bc-warn { margin: 10px 0 0; padding: 7px 10px; background: var(--chart-gold-tint); color: var(--chart-navy); font-size: 13.5px; }
+.bc .bc-notes.bc-warn { list-style: none; }
+.bc .bc-empty { margin: 8px 0 0; color: var(--chart-ink-soft); font-size: 14px; }
+.bc .bc-chip {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--chart-navy);
+  background: var(--chart-grid);
+  border-left: 3px solid var(--chart-grey);
+}
+.bc .bc-chip-pos { border-left-color: var(--chart-green); }
+.bc .bc-chip-neg { border-left-color: var(--chart-red); }
+.bc .bc-chip-gold { border-left-color: var(--chart-gold); background: var(--chart-gold-tint); }
+
+/* table twin and the table kind */
+.bc .bc-details { margin-top: 10px; font-size: 13.5px; }
+.bc .bc-details summary {
+  display: inline-block;
+  padding: 2px 0;
+  color: var(--chart-petrol);
+  cursor: pointer;
+}
+.bc .bc-details summary:focus-visible { outline: 2px solid var(--chart-petrol); outline-offset: 3px; }
+.bc .bc-details[open] summary { margin-bottom: 6px; }
+.bc .bc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.bc .bc-table th,
+.bc .bc-table td {
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--chart-grid);
+  overflow-wrap: anywhere;
+}
+.bc .bc-table thead th { color: var(--chart-ink-soft); font-weight: 600; }
+.bc .bc-table tbody th { font-weight: 400; color: var(--chart-ink-soft); }
+.bc .bc-table td { font-weight: 500; }
+
+@media (forced-colors: active) {
+  .bc .bc-mark { forced-color-adjust: none; }
+}
