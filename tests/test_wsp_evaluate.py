@@ -327,8 +327,9 @@ NAME_C = "model.language_model.layers.5.input_layernorm.weight"
 
 
 def tiny_checkpoint(folder: Path, *, shards: int = 1):
-    import torch
-    from safetensors.torch import save_file
+    # the train group is not a default group: without torch these tests skip, not fail
+    torch = pytest.importorskip("torch")
+    save_file = pytest.importorskip("safetensors.torch").save_file
 
     g = torch.Generator().manual_seed(4)
     tensors = {
@@ -356,8 +357,8 @@ def tiny_checkpoint(folder: Path, *, shards: int = 1):
 
 
 def write_edit(path: Path, tensors: dict):
-    import torch
-    from safetensors.torch import save_file
+    torch = pytest.importorskip("torch")
+    save_file = pytest.importorskip("safetensors.torch").save_file
 
     new = {}
     for name in (NAME_A, NAME_B):
@@ -809,7 +810,7 @@ def test_check_disk_refuses_below_the_minimum(tmp_path, capsys):
 
 
 def test_materialise_deletes_ggufs_and_resumes_only_on_the_same_inputs(tmp_path, monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     from safetensors.torch import save_file
 
     ev = _script()
@@ -1165,7 +1166,7 @@ def test_harness_stage_ignores_runs_of_other_models_inputs_or_counts(tmp_path, m
 
 
 def test_pipeline_discards_old_results_when_the_edit_changes(tmp_path, monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     from safetensors.torch import save_file
 
     ev = _script()
