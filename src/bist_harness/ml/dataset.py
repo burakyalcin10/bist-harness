@@ -74,13 +74,34 @@ def _numeric(frame: pd.DataFrame) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan)
 
 
+@dataclass(frozen=True)
+class DropCounts:
+    """How many candidate stock-days were dropped, and why (stored explicitly, F15)."""
+
+    candidates: int
+    dropped_features: int  # a feature is missing
+    dropped_label: int  # the label is missing, the features are complete
+    dropped_by_column: dict[str, int]
+
+    @property
+    def dropped(self) -> int:
+        return self.dropped_features + self.dropped_label
+
+
 def build_dataset(inputs: Inputs, *, benchmark_bars: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The dataset of ``build_dataset_counted`` without the drop counts."""
+    return build_dataset_counted(inputs, benchmark_bars=benchmark_bars)[0]
+
+
+def build_dataset_counted(
+    inputs: Inputs, *, benchmark_bars: pd.DataFrame | None = None
+) -> tuple[pd.DataFrame, DropCounts]:
     """Pooled stock-days of the discovery period with features and the label.
 
     ``inputs`` must be cut at the discovery end (``discovery_inputs``). The XU100 open
     is needed for the label: ``benchmark_bars`` (Open and Close) or, by default, the
     data layer's XU100 history. A row with a missing feature or label is dropped; the
-    counts are in ``attrs``: ``candidates``, ``dropped`` (all), ``dropped_features``,
+    returned ``DropCounts`` has ``candidates``, ``dropped`` (all), ``dropped_features``,
     ``dropped_label`` (label missing, features complete) and ``dropped_by_column``.
     """
     if benchmark_bars is None:
@@ -127,14 +148,7 @@ def build_dataset(inputs: Inputs, *, benchmark_bars: pd.DataFrame | None = None)
     )
     data = data.sort_values(["date", "ticker"], kind="stable").reset_index(drop=True)
     data["date"] = pd.to_datetime(data["date"]).astype("datetime64[ns]")
-    data.attrs.update(
-        candidates=candidates,
-        dropped=dropped_features + dropped_label,
-        dropped_features=dropped_features,
-        dropped_label=dropped_label,
-        dropped_by_column=by_column,
-    )
-    return data
+    return data, DropCounts(candidates, dropped_features, dropped_label, by_column)
 
 
 def feature_matrix(frame: pd.DataFrame) -> pd.DataFrame:

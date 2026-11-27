@@ -61,7 +61,7 @@ def study(
     """
     from bist_harness.ml import model
 
-    data = dataset.build_dataset(inputs, benchmark_bars=benchmark_bars)
+    data, counts = dataset.build_dataset_counted(inputs, benchmark_bars=benchmark_bars)
     if data.empty:
         raise DataUnavailableError(
             "the ML study has no complete rows: the macro layers or the price history are missing"
@@ -116,19 +116,18 @@ def study(
         )
         if timings is not None:
             timings[fold.year] = round(time.perf_counter() - started, 2)
-    attrs = data.attrs
     return {
         "rows": len(data),
         "tickers": int(data["ticker"].nunique()),
         "first_row": _date(data["date"].min()),
         "last_row": _date(data["date"].max()),
         "positive_pct": float(data["label"].mean() * 100),
-        "candidates": int(attrs["candidates"]),
+        "candidates": counts.candidates,
         "dropped": {
-            "total": int(attrs["dropped"]),
-            "features": int(attrs["dropped_features"]),
-            "label": int(attrs["dropped_label"]),
-            "by_column": dict(attrs["dropped_by_column"]),
+            "total": counts.dropped,
+            "features": counts.dropped_features,
+            "label": counts.dropped_label,
+            "by_column": dict(counts.dropped_by_column),
         },
         "folds": folds,
     }

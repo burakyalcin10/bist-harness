@@ -87,6 +87,11 @@ def data(inputs, xu100) -> pd.DataFrame:
 
 
 @pytest.fixture(scope="module")
+def counted(inputs, xu100):
+    return dataset.build_dataset_counted(inputs, benchmark_bars=xu100)
+
+
+@pytest.fixture(scope="module")
 def calendar(inputs) -> pd.DatetimeIndex:
     return inputs.benchmark.index
 
@@ -139,17 +144,19 @@ def test_labels_never_use_prices_after_discovery():
 # ---- dataset ----------------------------------------------------------------------------
 
 
-def test_dataset_columns_and_dropped_rows(data):
+def test_dataset_columns_and_dropped_rows(data, counted):
+    frame, counts = counted
+    assert not frame.attrs and not data.attrs  # the counts are explicit, not in df.attrs
     assert list(data.columns) == ["ticker", "date", *dataset.FEATURES, "label"]
     assert set(data["label"].unique()) <= {0.0, 1.0}
     assert not data[[*dataset.NUMERIC, *dataset.CATEGORICAL, "label"]].isna().any().any()
     assert data["date"].min() >= pd.Timestamp(DISCOVERY[0])
-    dropped = data.attrs["dropped"]
+    dropped = counts.dropped
     assert dropped > 0
-    assert data.attrs["dropped_features"] + data.attrs["dropped_label"] == dropped
-    assert data.attrs["candidates"] == len(data) + dropped
+    assert counts.dropped_features + counts.dropped_label == dropped
+    assert counts.candidates == len(data) + dropped
     # the last ten days of discovery lose their label window
-    assert data.attrs["dropped_label"] >= dataset.HORIZON * len(TICKERS)
+    assert counts.dropped_label >= dataset.HORIZON * len(TICKERS)
 
 
 def test_feature_columns_exclude_fundamentals_and_kap(data):
@@ -158,10 +165,10 @@ def test_feature_columns_exclude_fundamentals_and_kap(data):
 
 
 def test_rows_without_macro_layer_are_dropped_and_counted():
-    frame = dataset.build_dataset(_inputs(layers={}), benchmark_bars=_bars("XU100"))
+    frame, counts = dataset.build_dataset_counted(_inputs(layers={}), benchmark_bars=_bars("XU100"))
     assert frame.empty
-    assert frame.attrs["dropped"] == frame.attrs["candidates"] > 0
-    assert frame.attrs["dropped_by_column"]["usdtry_change_20d_pct"] > 0
+    assert counts.dropped == counts.candidates > 0
+    assert counts.dropped_by_column["usdtry_change_20d_pct"] > 0
 
 
 def test_one_hot_columns_are_the_same_in_every_fold(data, calendar):
