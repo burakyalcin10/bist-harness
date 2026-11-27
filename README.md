@@ -65,7 +65,9 @@ Results: `docs/results/2026-11-25-constrained-and-roles.md` (flags),
 The weight-space-programming side experiment (`src/bist_harness/wsp/`, pre-registration
 `docs/wsp-preregistration.md`) is evaluated with `scripts/wsp_evaluate.py`
 (`materialise`, `single-turn`, `harness`, `pipeline`, `table`; see its docstring). It needs a
-GPU and a local Ollama; the offline test suite does not.
+GPU and a local Ollama; the offline test suite does not. Results:
+`docs/results/2026-11-27-wsp-experiment.md` (pre-registered 9B rule met on the 0.8B model;
+transfer not made, K-123).
 
 This branch has no speech pipeline: `get_speech_features` returns `NOT_IMPLEMENTED` and no
 audio or ASR result is part of the harness (EC-017 is open, K-106).
