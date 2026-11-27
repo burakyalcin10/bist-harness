@@ -332,8 +332,10 @@ def _ask(
     reviewing: bool,
     read: Callable[[], str],
     write: Callable[[str], None],
-) -> None:
+) -> bool:
+    """Run one question and show it. Returns True when the model server was unreachable."""
     started = time.perf_counter()
+    write("working (about 20 s; the steps are shown when the answer is ready)...")
     try:
         analysis = run_question(
             text,
@@ -343,25 +345,25 @@ def _ask(
             today=today,
             constrained_tools=constrained_tools,
         )
+        for line in render(analysis):
+            write(line)
+        write(f"(took {time.perf_counter() - started:.1f} s)")
+        if analysis.outcome == machine.MODEL_UNAVAILABLE:
+            write(
+                f"{machine.MODEL_UNAVAILABLE}: the model server could not be reached. "
+                "Show a recorded run instead: "
+                "python -m bist_harness.demo --replay data/demo/prova-2.jsonl"
+            )
+            return True
+        if reviewing:
+            review_step(analysis.analysis_id, conn, read=read, write=write)
+        for line in log_lines(analysis.analysis_id, conn):
+            write(line)
+        write(replay_step(analysis.analysis_id, conn))
     except Exception as exc:  # a bug must not end a live demo
         failure = machine._failure(exc)
         write(f"error: {failure['error']}: {failure['message']}")
-        return
-    for line in render(analysis):
-        write(line)
-    write(f"(took {time.perf_counter() - started:.1f} s)")
-    if analysis.outcome == machine.MODEL_UNAVAILABLE:
-        write(
-            f"{machine.MODEL_UNAVAILABLE}: the model server could not be reached. "
-            "Show a recorded run instead: "
-            "python -m bist_harness.demo --replay data/demo/prova-2.jsonl"
-        )
-        return
-    if reviewing:
-        review_step(analysis.analysis_id, conn, read=read, write=write)
-    for line in log_lines(analysis.analysis_id, conn):
-        write(line)
-    write(replay_step(analysis.analysis_id, conn))
+    return False
 
 
 def _make_client(model: str | None):
@@ -429,10 +431,17 @@ def main(
     read: Callable[[], str] = input,
     write: Callable[[str], None] = print,
 ) -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-    except (AttributeError, ValueError, OSError):  # a captured or redirected stream
-        pass
+    # Windows pipes (Git Bash) give the locale codec (cp1254): typed Turkish letters would
+    # arrive as mojibake and "çık" would not quit. Read UTF-8, and flush every line so the
+    # steps appear as they are written.
+    for stream, options in (
+        (sys.stdin, {"encoding": "utf-8", "errors": "replace"}),
+        (sys.stdout, {"encoding": "utf-8", "line_buffering": True}),
+    ):
+        try:
+            stream.reconfigure(**options)  # type: ignore[union-attr]
+        except (AttributeError, ValueError, OSError):  # a captured or redirected stream
+            pass
     args = _parser().parse_args(argv)
     try:
         if args.facts:
@@ -463,7 +472,9 @@ def main(
                 for number, row in enumerate(rows, 1):
                     write(f"--- [{number}/{len(rows)}] {row['id']} ({row.get('category')}) ---")
                     write(f"Asking: {row['question']}")
-                    _ask(row["question"], **ask)
+                    if _ask(row["question"], **ask):
+                        write("The script stops here: the model server is unreachable.")
+                        return 0
                 return 0
             while True:
                 write("Question (q to quit):")

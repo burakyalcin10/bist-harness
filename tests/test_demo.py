@@ -464,7 +464,8 @@ def test_script_mode_with_empty_stdin_does_not_traceback(tmp_path, snapshot_veri
             ["--script", "--today", "2024-12-31"], client=Gone(), read=eof, write=out.append
         )
     assert code == 0
-    assert sum(1 for line in out if line.startswith("---")) == 9
+    # the model is unreachable: the script stops after the first question (M8)
+    assert sum(1 for line in out if line.startswith("---")) == 1
 
 
 def test_replay_reports_a_malformed_record_and_continues(tmp_path):
@@ -480,3 +481,82 @@ def test_replay_reports_a_malformed_record_and_continues(tmp_path):
     assert "record 3" in errors[1]
     assert sum(1 for line in out if line == "(recorded run, not live)") == 2
     assert code == 1
+
+
+# --- terminal input and output (I2), progress line (M3), error guard (M8) ---------------------
+def _fake_terminal(monkeypatch, stdin_bytes: bytes):
+    """A stdin and stdout as a pipe on Windows gives them: locale codec cp1254, block-buffered."""
+    import io
+    import sys
+
+    stdin = io.TextIOWrapper(io.BytesIO(stdin_bytes), encoding="cp1254")
+    out_raw = io.BytesIO()
+    stdout = io.TextIOWrapper(out_raw, encoding="cp1254", line_buffering=False, write_through=False)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    return stdout, out_raw
+
+
+def test_turkish_stdin_is_read_as_utf8_and_stdout_is_line_buffered(monkeypatch, tmp_path):
+    asked: list[str] = []
+    monkeypatch.setattr(demo, "_ask", lambda text, **kw: asked.append(text) or False)
+    monkeypatch.setattr(session, "_store_path", lambda: tmp_path / "s.sqlite")
+    text = "Faiz kararından sonra USDTRY ne yaptı? ç ğ ı ş"
+    stdout, out_raw = _fake_terminal(monkeypatch, (text + chr(10) + "çık" + chr(10)).encode())
+    assert demo.main([], client=Gone()) == 0
+    assert asked == [text]  # not mojibake, and "çık" quit the loop
+    assert stdout.line_buffering  # steps appear as they are written
+    stdout.flush()
+    assert "Question (q to quit):" in out_raw.getvalue().decode("utf-8")
+
+
+def test_a_progress_line_comes_before_the_analysis(tmp_path, snapshot_verifies):
+    with synthetic(tmp_path):
+        q = _question()
+        out: list[str] = []
+        teacher = TeacherClient(q.gold, question_id=q.question_id)
+        demo.main(
+            ["--no-review", "--today", q.today],
+            client=teacher,
+            read=iter([q.text, "q"]).__next__,
+            write=out.append,
+        )
+    assert any("working" in line for line in out)
+    assert next(i for i, line in enumerate(out) if "working" in line) < next(
+        i for i, line in enumerate(out) if line.startswith("(took")
+    )
+
+
+@pytest.mark.parametrize("broken", ["render", "log_lines"])
+def test_a_rendering_or_log_bug_does_not_end_the_demo(monkeypatch, tmp_path, broken):
+    def boom(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(demo, broken, boom)
+    monkeypatch.setattr(demo, "replay_step", lambda analysis_id, conn: "")
+    monkeypatch.setattr(demo, "log_lines", boom if broken == "log_lines" else lambda a, c: [])
+    monkeypatch.setattr(session, "_versions", lambda: ("S", "A"))
+    monkeypatch.setattr(session, "_store_path", lambda: tmp_path / "s.sqlite")
+
+    def fake(question, client, **kwargs):
+        analysis = session.new_analysis(question, model="m")
+        analysis.outcome = "WATCH"
+        return analysis
+
+    monkeypatch.setattr(machine, "run_analysis", fake)
+    out: list[str] = []
+    answers = iter(["one", "two", "q"])
+    code = demo.main(["--no-review"], client=Gone(), read=answers.__next__, write=out.append)
+    assert code == 0
+    assert sum(1 for line in out if line.startswith("error:")) == 2  # both questions asked
+
+
+def test_script_stops_after_model_unavailable_and_prints_the_replay_hint_once(tmp_path):
+    with synthetic(tmp_path):
+        out: list[str] = []
+        code = demo.main(
+            ["--script", "--no-review", "--today", "2024-12-31"], client=Gone(), write=out.append
+        )
+    assert code == 0
+    assert sum(1 for line in out if line.startswith("---")) == 1
+    assert sum(1 for line in out if "--replay" in line) == 1

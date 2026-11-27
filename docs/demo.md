@@ -36,6 +36,11 @@ yazmaz.
 - [ ] `uv run python -m bist_harness.demo --facts` ve `--replay data/demo/prova-2.jsonl` model
   olmadan çalışır; ikisini de önceden bir kez dene.
 - [ ] Anlık görüntü (snapshot) klasörü yerinde; tekrar oynatma (`MATCH`) buna bakar.
+- [ ] Gerçek sunum terminalinde, sunumdan önce, Türkçe harfli (ç, ğ, ı, ş) bir soru yaz
+  (ör. "Faiz kararından sonra USDTRY ne yaptı?") ve ardından `çık` yaz. Soru bozulmadan
+  görünmeli ve `çık` demoyu kapatmalı. Demo girdiyi UTF-8 okur (Windows'ta Git Bash gibi
+  borulu terminallerde yerel kod sayfası cp1254'tür); yine de terminal değişirse bu adım
+  tekrar denenmeli.
 
 ## Sunum makinesi seçenekleri
 
@@ -48,7 +53,9 @@ yazmaz.
 
 Prova 2'de (15 soru, deney D, `bist-r16-e2`) soru başına medyan **17,3 sn**, en çok **24 sn**
 (`docs/results/2026-11-25-rehearsal.md`). Bir cevap için yaklaşık yarım dakika bekleneceğini
-hocaya baştan söyle; beklerken ekrandaki durumlar zaten ilerler.
+hocaya baştan söyle. Bu süre boyunca terminal sessizdir: demo yalnız "working (about 20 s)..."
+satırını yazar; durumlar, araç çağrıları ve kanıt cevap hazır olunca bir arada görünür (adımlar
+canlı akmaz). Hocaya bunu önceden söyle.
 
 ## Arıza yedeği
 
