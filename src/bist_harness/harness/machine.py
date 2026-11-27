@@ -260,6 +260,13 @@ def run_analysis(
     ``roles=True`` (EC-046) adds the instruction of the state's agent role (``harness.roles``)
     to the intent turn, every tool-state prompt and the explanation turn; the tools offered
     and allowed do not change, and off the requests are unchanged.
+
+    ``observer(kind, record)`` (optional, for the local UI) is called with
+    ``("state", StateRecord)`` after every state mark and ``("call", ToolCallRecord)`` after
+    every recorded tool call. The bulk NOT_APPLICABLE records that ``close`` adds are not
+    reported. The saved row is final only when ``run_analysis`` returns: the LOG_AND_CLOSE
+    event comes just before the last save. An exception in the observer is swallowed and
+    never changes the analysis.
     """
     today = today or date.today().isoformat()
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
