@@ -638,7 +638,9 @@ def materialise(
     Resumable: an ``arm.json`` whose ``inputs`` (arm, edit and advice hashes, base folder,
     export settings) equal this call's, and whose Ollama model exists (when the arm has
     one and ``require_model``), is returned as it is with ``skipped`` set, unless ``force``.
-    Otherwise the arm old results (single-turn files, harness.json, eval folders) are deleted.
+    When the inputs differ (or with ``force``) the arm old results (single-turn files,
+    harness.json, eval folders) are deleted; a removed model with the same inputs is rebuilt
+    and its results are kept.
     """
     arm, n = parse_arm(arm_text)
     folder = arm_dir(work, target, arm, n)
@@ -653,10 +655,14 @@ def materialise(
     )
     digest = inputs_hash(inputs)
     saved = _read_json(folder / "arm.json")
-    if saved and not force and saved.get("inputs_hash") == digest:
+    same_inputs = bool(saved) and saved.get("inputs_hash") == digest
+    if same_inputs and not force:
         if not (require_model and saved.get("quant")) or saved["model"] in ollama_models():
             return {**saved, "skipped": True}
-    purge_outputs(folder)  # results of other inputs (or --force) are never reused
+    # Results belong to the inputs, not to the Ollama model: a model removed by --rm-model
+    # is rebuilt with its results kept; other inputs (or --force) are never reused.
+    if force or not same_inputs:
+        purge_outputs(folder)
     folder.mkdir(parents=True, exist_ok=True)
     info = {
         "arm": arm_label(arm, n),

@@ -1704,3 +1704,30 @@ def test_harness_json_records_the_day_and_the_code_version(tmp_path, monkeypatch
     saved = json.loads((tmp_path / "work" / "defect" / "l" / "harness.json").read_text("utf-8"))
     assert out["today"] == saved["today"] == "2026-11-26"
     assert saved["code"] == "abc1234"
+
+
+def test_materialise_re_registers_a_removed_model_without_deleting_its_results(
+    tmp_path, monkeypatch
+):
+    # 27 Nov: the chain ran with --rm-model, so every evaluated arm's model was gone from
+    # Ollama. Materialising defect W2 again (same inputs) for a template check rebuilt the
+    # model and also deleted its evaluation records. Results belong to the inputs, not to
+    # the Ollama model: only other inputs (or --force) may purge them.
+    ev = _script()
+    merged = tmp_path / "merged"
+    base = tiny_checkpoint(merged)
+    edits_path = tmp_path / "edits.safetensors"
+    write_edit(edits_path, base)
+    ex = Exporter(ev, monkeypatch)
+    kw = mat_kwargs(tmp_path, merged, edits_path=edits_path)
+    ev.materialise("defect", "w2", **kw)
+    folder = tmp_path / "work" / "defect" / "w2"
+    (folder / "single-turn-sealed.json").write_text("{}", encoding="utf-8")
+    (folder / "harness.json").write_text("{}", encoding="utf-8")
+    write_run_dir(folder, "eval-9", 4)
+    ex.calls.clear()
+    ex.models.clear()  # removed by --rm-model
+    ev.materialise("defect", "w2", **kw)
+    assert ex.calls[0] == "convert"  # the model is rebuilt
+    assert (folder / "harness.json").is_file() and (folder / "eval-9").is_dir()
+    assert (folder / "single-turn-sealed.json").is_file()
