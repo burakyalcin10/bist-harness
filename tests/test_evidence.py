@@ -217,7 +217,7 @@ def test_a_p_value_of_one_is_not_written_with_four_decimals():
     assert extract_numbers(bonferroni.sentence) == [1.0]
 
 
-def test_a_boolean_or_text_field_gives_a_sentence_without_numbers():
+def test_a_boolean_or_text_field_gives_a_sentence_with_only_its_window_number():
     items, _ = items_of("en")
     strong = next(i for i in items if i.field == "sector_strong")
     # only the window is a number here (it names its days); the verdict carries none
@@ -430,6 +430,17 @@ def test_a_stock_question_gets_lag_score_sentences_of_study_stocks_only():
     items = build_evidence(analysis, language="en")
     assert [i.field for i in items if i.field.endswith("lag_score_pct")] == [
         "members[AKBNK].lag_score_pct"
+    ]
+
+
+def test_a_stock_question_keeps_the_reference_peer_it_names():
+    analysis = make_analysis(language="en")
+    analysis.intent["ticker"] = "AKBNK"
+    analysis.question = "Did AKBNK lag Garanti?"
+    items = build_evidence(analysis, language="en")
+    assert [i.field for i in items if i.field.endswith("lag_score_pct")] == [
+        "members[AKBNK].lag_score_pct",
+        "members[GARAN].lag_score_pct",
     ]
 
 

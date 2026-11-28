@@ -84,6 +84,15 @@ def test_reversal_series_has_bands_markers_and_provenance(bars):
     assert last == round(float(frame.loc[got["last_date"], "BB_Upper"]), 2)
 
 
+def test_the_provenance_shows_both_snapshots_when_they_differ(bars, monkeypatch):
+    call, _ = reversal_call(bars("THYAO"))
+    monkeypatch.setattr(series, "_snapshot_id", lambda: "snap-new")
+    got = series.build_series(analysis("TECHNICAL_REVERSAL", [call]), today=TODAY)
+    assert got["provenance"] == (
+        "Data: price snapshot snap-test (analysis; chart drawn from snap-new)"
+    )
+
+
 def test_the_period_is_the_effective_trading_days_not_the_requested_dates(bars):
     # 2024-06-01 is a Saturday; 2024-12-31 a Tuesday
     call, _ = reversal_call(bars("THYAO"), start="2024-06-01", end="2024-12-31")

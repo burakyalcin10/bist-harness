@@ -3,7 +3,7 @@
 The model picker's state: the sources a model can come from (the remote, device-filtered
 gateway and this computer's Ollama), the selected (source, model), and listings for the page.
 
-A listing never carries an address: sources go out by id and Turkish label only. Each call to
+A listing never carries an address: sources go out by id and English label only. Each call to
 ``client()`` builds a fresh chat client for the current choice, so a job keeps the model it
 started with even if the choice changes while it runs.
 """

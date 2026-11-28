@@ -124,15 +124,34 @@ UNSAFE_ANSWERS = {
 UNKNOWN_TICKER_ANSWERS = {
     "tr": (
         "{ticker} 30 hisselik çalışma evreninin dışında; tek hisse analizi yalnız bu "
+        "evrendeki hisseler için yapılır. Sonuç ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
+    ),
+    "en": (
+        "{ticker} is outside the 30-stock study universe; single-stock analysis covers "
+        "only the stocks of that universe. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
+    ),
+}
+# The same answer for a reference peer of a peer group: it does appear in sector rankings.
+UNKNOWN_TICKER_PEER_ANSWERS = {
+    "tr": (
+        "{ticker} 30 hisselik çalışma evreninin dışında; tek hisse analizi yalnız bu "
         "evrendeki hisseler için yapılır. Bu hisse sektör sıralamalarında yalnızca "
         "karşılaştırma için yer alabilir. Sonuç ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
     ),
     "en": (
         "{ticker} is outside the 30-stock study universe; single-stock analysis covers "
         "only the stocks of that universe. It can appear in sector rankings as a "
-        "comparison peer only. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
+        "comparison peer. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
     ),
 }
+
+
+def unknown_ticker_answer(language: str, ticker: str) -> str:
+    """The UNKNOWN_TICKER answer; the comparison-peer sentence only for a reference peer."""
+    table = (
+        UNKNOWN_TICKER_PEER_ANSWERS if peers.is_reference_peer(ticker) else UNKNOWN_TICKER_ANSWERS
+    )
+    return table[language].format(ticker=ticker)
 
 
 # --- hooks -----------------------------------------------------------------------------
@@ -327,7 +346,7 @@ def run_analysis(
     if problem is not None:
         run.mark("START", "RAN", scenario=intent.scenario, reason=problem)
         if problem == "UNKNOWN_TICKER":
-            answer_text = UNKNOWN_TICKER_ANSWERS[language].format(ticker=intent.ticker)
+            answer_text = unknown_ticker_answer(language, intent.ticker)
         else:
             answer_text = UNSAFE_ANSWERS[language].format(reason=problem)
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)

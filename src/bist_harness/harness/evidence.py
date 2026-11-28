@@ -556,9 +556,21 @@ def _usable_calls(analysis) -> list:
     return calls
 
 
-def _study_stocks_only(call):
-    """The call with only the study stocks (role ``universe``) among the ranking members."""
-    members = [m for m in call.output.get("members") or [] if m.get("role") == "universe"]
+def _study_stocks_only(call, question: str = ""):
+    """The call with only the study stocks (role ``universe``) among the ranking members,
+    plus any reference peer the question names ("Did AKBNK lag Garanti?" keeps GARAN)."""
+    from bist_harness.harness import intent as intent_module  # lazy: it imports the validator
+
+    named = set(
+        intent_module._known_named(
+            intent_module._written_codes(question), intent_module.fold_text(question)
+        )
+    )
+    members = [
+        m
+        for m in call.output.get("members") or []
+        if m.get("role") == "universe" or m.get("ticker") in named
+    ]
     return dataclasses.replace(call, output={**call.output, "members": members})
 
 
@@ -833,7 +845,9 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     named_stock = (analysis.intent or {}).get("ticker") is not None
     for call in calls:
         if named_stock and call.tool == "rank_sector_relative_strength":
-            call = _study_stocks_only(call)  # a stock question: its peers' rows add nothing
+            call = _study_stocks_only(
+                call, analysis.question
+            )  # a stock question: its peers' rows add nothing
         for field, value, sentence in _lead_items(
             _items_of_call(call, language), scenario, call.tool
         ):

@@ -1507,3 +1507,20 @@ def test_a_defaulted_period_keeps_the_models_own_horizon():
     assert machine.with_period_horizon("rank_sector_relative_strength", proposal, one_bound) == (
         proposal
     )
+
+
+@pytest.mark.parametrize(("ticker", "peer_sentence"), [("XYZAB", False), ("GARAN", True)])
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_unknown_ticker_mentions_comparison_peer_only_for_a_reference_peer(
+    ticker, peer_sentence, language, conn
+):
+    question = (
+        f"{ticker} 2025-01-02 ile 2025-06-30 arasında nasıl gitti?"
+        if language == "tr"
+        else f"How did {ticker} do between 2025-01-02 and 2025-06-30?"
+    )
+    client = ScriptedClient(intent(language=language, ticker=ticker))
+    analysis = machine.run_analysis(question, client, call_tool=FakeTools(), today=TODAY, conn=conn)
+    assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_TICKER"
+    marker = "karşılaştırma" if language == "tr" else "comparison peer"
+    assert (marker in analysis.answer) is peer_sentence

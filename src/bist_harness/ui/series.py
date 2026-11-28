@@ -258,7 +258,10 @@ def build_series(analysis: session.Analysis, *, today: str) -> dict | None:
     cap = min(today, analysis.today) if analysis.today else today
     call = _call(analysis, tools)
     ticker, start, end = _period(analysis, call, cap)
-    snapshot_id = _snapshot_id()
+    current = _snapshot_id()
+    used = analysis.snapshot_id or current
+    # the analysis's own snapshot; both when the chart is drawn from a newer one
+    snapshot_id = used if used == current else f"{used} (analysis; chart drawn from {current})"
     try:
         return _build(analysis, scenario, call, ticker, start, end, snapshot_id)
     except (DataUnavailableError, ValueError, KeyError):

@@ -90,6 +90,12 @@ def peer_group_of(ticker: str) -> PeerGroup:
     raise KeyError(name)
 
 
+def is_reference_peer(ticker: str) -> bool:
+    """Is the ticker a reference peer (not a study stock) of some peer group?"""
+    name = normalize_ticker(ticker)
+    return any(name in group.reference for group in _groups().values())
+
+
 def resolve_sector(name: str) -> PeerGroup:
     """Find a group by its own name or by a sector label of the universe file."""
     wanted = name.strip().casefold()

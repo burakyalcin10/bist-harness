@@ -408,3 +408,38 @@ def test_reversal_candidate_needs_successful_events_in_their_direction(
         candidate_offered("TECHNICAL_REVERSAL", analysis=analysis, values=values, extra=extra)
         is offered
     )
+
+
+def test_a_reference_peer_lag_does_not_make_a_sector_question_a_catch_up_candidate():
+    """Sector-only question: only study-universe rows count; a lagging reference peer alone
+    must not offer POTENTIAL_CATCH_UP_CANDIDATE."""
+    analysis = analysis_of("SECTOR_LAGGARD", backtest={})
+    analysis.intent["ticker"] = None
+    members = [
+        {"ticker": "THYAO", "role": "universe"},
+        {"ticker": "GARAN", "role": "reference"},
+    ]
+    session.record_call(
+        analysis,
+        state="RUN_SECTOR_RELATIVE_ANALYSIS",
+        tool="rank_sector_relative_strength",
+        arguments={},
+        output={"result_id": "rank_sector_relative_strength-1", "members": members},
+    )
+
+    def offered(study_lag):
+        peer = (LAG, -5.0)  # the reference peer lags
+        items = evidence_of(
+            "SECTOR_LAGGARD", values={"lag_score": (LAG, study_lag)}, extra=(peer,), committed=False
+        )
+        items = [
+            dataclasses.replace(item, field="members[GARAN].lag_score_pct")
+            if item.value == -5.0
+            else item
+            for item in items
+        ]
+        committed = committed_set(items, "SECTOR_LAGGARD")
+        return "POTENTIAL_CATCH_UP_CANDIDATE" in eligible_actions(analysis, committed, GATE_PASS)
+
+    assert offered(3.0) is False  # the study stock leads; only the reference peer lags
+    assert offered(-2.0) is True  # a study stock lags

@@ -80,14 +80,25 @@ def _values(committed: Sequence, tool: str, field: str) -> list:
     return [item.value for item in committed if item.tool == tool and item.field == field]
 
 
+def _reference_peers(analysis) -> set[str]:
+    """Tickers the ranking calls mark as reference peers (never the study's own stocks)."""
+    return {
+        member.get("ticker")
+        for output in _calls(analysis, "rank_sector_relative_strength")
+        for member in output.get("members") or []
+        if member.get("role") == "reference"
+    }
+
+
 def _catch_up(analysis, committed: Sequence) -> bool:
     ticker = (analysis.intent or {}).get("ticker")
+    peers = _reference_peers(analysis) if ticker is None else set()  # a sector question
     lags = []
     for item in committed:
         match = (
             _LAG_FIELD.match(item.field) if item.tool == "rank_sector_relative_strength" else None
         )
-        if match and (ticker is None or match.group(1) == ticker):
+        if match and (match.group(1) == ticker if ticker else match.group(1) not in peers):
             lags.append(_number(item.value))
     if not lags or None in lags:
         return False

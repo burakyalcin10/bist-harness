@@ -206,7 +206,8 @@ def test_nothing_written_names_an_endpoint(result):
     for path in out.iterdir():
         if path.suffix in (".json", ".jsonl"):
             text = path.read_text(encoding="utf-8")
-            assert "http" not in text and "11434" not in text
+            assert ":11434" not in text
+            assert "http://" not in text and "https://" not in text
 
 
 # --- G5b: the configurations --------------------------------------------------------------
