@@ -70,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None, help="model tag (default: BIST_LLM_MODEL)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--constrained-tools", action="store_true")
+    parser.add_argument(
+        "--lock-model",
+        action="store_true",
+        help="presentation: the model cannot be switched from the page",
+    )
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
     if not _valid_date(args.today):
@@ -121,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             store=lambda: db.connect(session._store_path()),
             port=args.port,
             models=choice,
+            lock_model=args.lock_model,
         )
     except OSError:
         print(f"error: port {args.port} is not available", file=sys.stderr)

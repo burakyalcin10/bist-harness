@@ -143,3 +143,13 @@ def test_iso_dates_are_shown_readably_without_changing_the_text():
     app_js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "ISO_DATE" in app_js and 'el("time"' in app_js
     assert 'setAttribute("datetime"' in app_js  # the ISO value stays on the element
+
+
+def test_page_shows_the_wrong_model_warning_the_lock_and_the_demo_label():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    for node in ("modelwarn", "demolabel", "modelpicklabel"):
+        assert f'id="{node}"' in html
+    assert "Not the delivered model: " in script
+    for field in ("s.delivered", "s.model_locked", "s.demo_label"):
+        assert field in script

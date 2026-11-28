@@ -19,8 +19,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import demo
-from ..harness import replay, review, session
+from ..harness import model_card, replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
+from ..trace_export import LABEL_FROM
 from . import labels, series, view
 from .jobs import Busy, JobRunner
 from .models import ModelChoice
@@ -74,11 +75,13 @@ class UIServer(ThreadingHTTPServer):
         model_probe: Callable[[], str],
         store: Callable[[], sqlite3.Connection],
         models: ModelChoice | None = None,
+        lock_model: bool = False,
     ) -> None:
         super().__init__(address, _Handler)
         self.runner = runner
         self._model_label = model_label
         self.models = models
+        self.lock_model = lock_model
         self.today = today
         self.constrained_tools = constrained_tools
         self.store = store
@@ -95,6 +98,11 @@ class UIServer(ThreadingHTTPServer):
             return None
         source_id = self.models.current()[0]
         return self.models.source_label(source_id)
+
+    def delivered(self) -> bool:
+        """Is the selected model the delivered one (``model_card.DEPLOYED_TAG``)?"""
+        tag = self.model_label
+        return tag.removesuffix(":latest") == model_card.DEPLOYED_TAG
 
     def forget_probe(self) -> None:
         with self._probe_lock:
@@ -125,6 +133,7 @@ def make_server(
     store: Callable[[], sqlite3.Connection],
     port: int = 8765,
     models: ModelChoice | None = None,
+    lock_model: bool = False,
 ) -> UIServer:
     """The server, bound to 127.0.0.1 only; ``OSError`` when the port is taken."""
     return UIServer(
@@ -136,6 +145,7 @@ def make_server(
         model_probe=model_probe,
         store=store,
         models=models,
+        lock_model=lock_model,
     )
 
 
@@ -298,6 +308,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "today": srv.today,
                 "band": labels.band_text(srv.today, srv.runner.data_until),
                 "source_label": srv.source_label(),
+                "delivered": srv.delivered(),
+                "model_locked": srv.lock_model,
+                "demo_label": labels.demo_label(srv.today, LABEL_FROM),
                 "constrained_tools": srv.constrained_tools,
                 "busy": srv.runner.busy,
                 "chips": [list(chip) for chip in labels.CHIPS],
@@ -333,6 +346,9 @@ class _Handler(BaseHTTPRequestHandler):
         models = self.server.models
         if models is None:
             self._error(404, "not_found")
+            return
+        if self.server.lock_model:  # the presentation: the delivered model, no switching
+            self._error(409, "model_locked")
             return
         data = self._body()
         if data is None:

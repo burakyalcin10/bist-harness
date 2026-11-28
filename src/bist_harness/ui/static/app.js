@@ -230,6 +230,7 @@
   const ui = {
     form: $("askform"), input: $("q"), send: $("send"), chips: $("chips"), askNote: $("asknote"),
     led: $("led"), modelText: $("modeltext"), modelPick: $("modelpick"), dataUntil: $("datauntil"),
+    modelWarn: $("modelwarn"), pickLabel: $("modelpicklabel"), demoLabel: $("demolabel"),
     live: $("live"), stage: $("stage"), asked: $("asked"), label: $("label"), code: $("code"),
     answer: $("answer"), more: $("more"), notices: $("notices"), retryWrap: $("retrywrap"), retry: $("retry"),
     horizon: $("horizon"), hcap: $("hcap"), hsub: $("hsub"), hchart: $("hchart"),
@@ -274,6 +275,16 @@
     ui.modelText.textContent = MODEL_TEXT[known];
   }
 
+  // The wrong-model warning, the model lock and the demonstration label (from /api/status).
+  function renderGuards(s) {
+    const wrong = s.delivered === false;
+    ui.modelWarn.textContent = wrong ? "Not the delivered model: " + (s.model || "unknown") : "";
+    show(ui.modelWarn, wrong);
+    show(ui.pickLabel, !s.model_locked);
+    ui.demoLabel.textContent = s.demo_label || "";
+    show(ui.demoLabel, !!s.demo_label);
+  }
+
   async function loadStatus() {
     try {
       const r = await fetch("/api/status", { cache: "no-store" });
@@ -284,6 +295,7 @@
       refreshDownNote();
       if (!ui.modelPick.options.length && s.model) ensureCurrentOption(s.model);
       ui.dataUntil.textContent = s.band || "";
+      renderGuards(s);
       if (!ui.chips.childElementCount) renderChips(s.chips || []);
       if (st.mode === "welcome") renderFacts();
     } catch (e) {

@@ -65,17 +65,27 @@ def _simple_view(request, monkeypatch):
 class Live:
     """A running server and a tiny client."""
 
-    def __init__(self, runner, *, probe=lambda: "ready", store=None, models=None):
+    def __init__(
+        self,
+        runner,
+        *,
+        probe=lambda: "ready",
+        store=None,
+        models=None,
+        lock_model=False,
+        today=TODAY,
+    ):
         self.runner = runner
         self.srv = server.make_server(
             runner=runner,
             model_label="m:1",
-            today=TODAY,
+            today=today,
             constrained_tools=False,
             model_probe=probe,
             store=store or (lambda: pytest.fail("store not expected")),
             port=0,
             models=models,
+            lock_model=lock_model,
         )
         self.port = self.srv.server_address[1]
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
@@ -111,8 +121,9 @@ def live():
     made = []
 
     def make(run=_fake_run, **kw):
-        runner = jobs.JobRunner(run, today=kw.pop("today", TODAY))
-        item = Live(runner, **kw)
+        today = kw.pop("today", TODAY)
+        runner = jobs.JobRunner(run, today=today)
+        item = Live(runner, today=today, **kw)
         made.append(item)
         return item
 
@@ -808,7 +819,7 @@ def test_series_endpoint_serves_the_stored_analysis(live, tmp_path, monkeypatch)
         data = json.loads(body)
     assert status == 200 and headers["Cache-Control"] == "no-store"
     assert headers["Content-Security-Policy"] == CSP
-    assert data["provenance"] == "Data: price snapshot snap-x"
+    assert data["provenance"] == "Data: price snapshot s (analysis; chart drawn from snap-x)"
     assert data["last_date"] <= TODAY and data["last_date"] <= "2024-06-28"  # analysis.today caps
     assert data["shown_points"] <= 600
 
@@ -855,3 +866,57 @@ def test_series_endpoint_without_a_price_chart_is_null(live, tmp_path):
         lv = live(store=lambda: db.connect(session._store_path()))
         status, data = lv.json("GET", "/api/series?analysis=a1")
     assert (status, data) == (200, None)
+
+
+# --- demo label, wrong-model guard, model lock -------------------------------------------
+def test_status_has_the_demo_label_from_2025_on(live):
+    _, old = live(today="2024-12-31").json("GET", "/api/status")
+    assert old["demo_label"] is None
+    _, new = live(today="2026-11-28").json("GET", "/api/status")
+    assert new["demo_label"] == "Descriptive demonstration, not the pre-registered test result"
+    _, edge = live(today="2025-01-01").json("GET", "/api/status")
+    assert edge["demo_label"]
+
+
+def test_status_says_whether_the_selected_model_is_the_delivered_one(live):
+    from bist_harness.harness import model_card
+
+    _, data = live().json("GET", "/api/status")
+    assert data["model"] == "m:1" and data["delivered"] is False
+    choice = _model_choice()
+    choice.select("remote", "bist-base-9b:latest")
+    _, other = live(models=choice).json("GET", "/api/status")
+    assert other["delivered"] is False
+    assert model_card.DEPLOYED_TAG == "bist-r16-e2"
+
+
+def test_the_delivered_tag_is_delivered_with_or_without_latest(live):
+    from bist_harness.harness import model_card
+
+    srv_cls = server.UIServer
+    for tag in (model_card.DEPLOYED_TAG, model_card.DEPLOYED_TAG + ":latest"):
+        fake = type("S", (), {"model_label": tag})()
+        assert srv_cls.delivered(fake) is True
+
+
+def test_a_locked_model_cannot_be_switched(live):
+    lv = live(models=_model_choice(), lock_model=True)
+    status, data = lv.json("POST", "/api/model", {"source": "local", "model": "wsp-defect-w2"})
+    assert status == 409 and data == {"error": "model_locked"}
+    _, st = lv.json("GET", "/api/status")
+    assert st["model"] == "m:1" and st["model_locked"] is True
+    assert live().json("GET", "/api/status")[1]["model_locked"] is False
+
+
+@pytest.mark.parametrize(("flags", "locked"), [([], False), (["--lock-model"], True)])
+def test_main_passes_the_lock_model_flag(monkeypatch, flags, locked):
+    monkeypatch.setenv("BIST_LLM_BASE_URL", "https://gateway.test")
+    seen = {}
+
+    def fake_make_server(**kw):
+        seen.update(kw)
+        return _FakeServer()
+
+    monkeypatch.setattr(ui_main, "make_server", fake_make_server)
+    assert ui_main.main(["--no-browser", "--model", "bist-r16-e2", *flags]) == 0
+    assert seen["lock_model"] is locked

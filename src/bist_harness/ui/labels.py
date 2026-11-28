@@ -169,6 +169,15 @@ def band_text(today: str, last_price_date: str | None) -> str:
     return text
 
 
+DEMO_LABEL = "Descriptive demonstration, not the pre-registered test result"
+
+
+def demo_label(today: str, label_from: str) -> str | None:
+    """The demonstration label once the reference date is on or after the day the
+    pre-registered test period is closed (the trace export's rule); else ``None``."""
+    return DEMO_LABEL if today >= label_from else None
+
+
 def data_until(today: str, last_price_date: str | None) -> str:
     """The date the data runs to: today, capped by the snapshot's last price date."""
     return today if last_price_date is None else min(today, last_price_date)
