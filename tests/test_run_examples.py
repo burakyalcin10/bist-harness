@@ -135,3 +135,23 @@ def test_a_stored_error_never_holds_the_address(tmp_path):
     # The export scrub and the error_detail scrub of an exception that escapes the machine.
     bad = mod.secrets()
     assert HOST not in json.dumps(mod.scrub({"error_detail": f"x {BASE} {HOST}"}, bad))
+
+
+def test_summary_and_readme_name_the_git_commit_and_dirty_flag(tmp_path):
+    mod = _load()
+    out = mod.run_examples(
+        QUESTIONS[:1],
+        out_dir=tmp_path / "ex",
+        make_client=lambda: ScriptedClient(*price_summary_script()),
+        call_tool=FakeTools(),
+        today="2026-11-28",
+        state={"commit": "abc1234", "dirty": True},
+    )
+    for name in ("summary.md", "README.md"):
+        text = (out / name).read_text(encoding="utf-8")
+        assert "git commit abc1234, working tree dirty" in text, name
+
+
+def test_code_state_reads_the_repo():
+    state = _load().code_state()
+    assert state["commit"] != "" and isinstance(state["dirty"], bool)

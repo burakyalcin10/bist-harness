@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -37,6 +38,26 @@ README = (
     "pre-registered test result). Each `<id>.trace.json` holds the full trace of one run; "
     "`summary.md` lists the outcomes.\n"
 )
+
+
+def code_state(repo: Path = ROOT) -> dict:
+    """The short git commit and whether tracked files differ from it (``dirty``)."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8"
+        )
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    commit = git("rev-parse", "--short", "HEAD") or "unknown"
+    return {"commit": commit, "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+
+
+def code_line(state: dict | None) -> str:
+    if not state:
+        return ""
+    tree = "dirty" if state["dirty"] else "clean"
+    return f"Code: git commit {state['commit']}, working tree {tree}."
 
 
 def load_questions(path: Path = SCENARIOS) -> list[dict]:
@@ -125,12 +146,13 @@ def notes_md(rows: list[dict]) -> str:
     return chr(10).join(["", "## Question notes", "", *lines]) + chr(10)
 
 
-def summary_md(results: list[dict]) -> str:
+def summary_md(results: list[dict], state: dict | None = None) -> str:
     lines = [
         "# Scenario example runs",
         "",
         "Descriptive demonstration, not the pre-registered test result.",
         "",
+        *([code_line(state), ""] if state else []),
         "| id | scenario | language | outcome | latency | model | adapter sha256 | first sentence"
         " |",
         "|---|---|---|---|---|---|---|---|",
@@ -147,7 +169,9 @@ def summary_md(results: list[dict]) -> str:
     return chr(10).join(lines) + chr(10) + notes_md([r["row"] for r in results])
 
 
-def run_examples(questions, *, out_dir: Path, make_client, call_tool, today: str) -> Path:
+def run_examples(
+    questions, *, out_dir: Path, make_client, call_tool, today: str, state: dict | None = None
+) -> Path:
     out_dir = Path(out_dir)
     bad = secrets()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -157,8 +181,12 @@ def run_examples(questions, *, out_dir: Path, make_client, call_tool, today: str
         f"{r['row']['id']}.trace.json": json.dumps(r["export"], ensure_ascii=False, indent=2)
         for r in results
     }
-    files["summary.md"] = summary_md(results)
-    files["README.md"] = README + notes_md([r["row"] for r in results])
+    files["summary.md"] = summary_md(results, state)
+    files["README.md"] = (
+        README
+        + (code_line(state) + chr(10) if state else "")
+        + notes_md([r["row"] for r in results])
+    )
     conn.close()
     # The store is binary: scan its bytes too (the address could sit in a stored question).
     files["store.sqlite"] = (out_dir / "store.sqlite").read_bytes().decode("utf-8", "ignore")
@@ -183,6 +211,7 @@ def main(argv=None) -> int:
         make_client=lambda: demo._make_client(args.model),
         call_tool=run_eval._server_call_tool,
         today=args.today,
+        state=code_state(),
     )
     print(f"examples written to {out}")
     return 0
