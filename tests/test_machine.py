@@ -1471,3 +1471,18 @@ def test_sector_horizon_keeps_twenty_for_a_defaulted_period():
     assert machine.sector_horizon(intent_) == 20
     one_bound = dataclasses.replace(intent_, defaulted_bound="start")
     assert machine.sector_horizon(one_bound) == 20
+
+
+def test_a_model_sector_call_gets_the_horizon_of_the_asked_period():
+    intent_ = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking")  # six months: 60
+    model_call = {"sector": "Banking", "horizon_days": 20, "as_of": "2025-06-30"}
+    adjusted = machine.with_period_horizon("rank_sector_relative_strength", model_call, intent_)
+    assert adjusted == {**model_call, "horizon_days": 60}
+    assert model_call["horizon_days"] == 20  # the proposal itself is not changed
+    # other tools and a defaulted period are left alone
+    stock = {"ticker": "THYAO", "start": "2025-01-02", "end": "2025-06-30"}
+    assert machine.with_period_horizon("get_stock_history", stock, intent_) == stock
+    defaulted = dataclasses.replace(intent_, defaulted_period=True)
+    assert machine.with_period_horizon("rank_sector_relative_strength", model_call, defaulted) == (
+        model_call
+    )

@@ -597,6 +597,14 @@ def sector_horizon(intent: Intent) -> int:
     return max((h for h in SECTOR_HORIZONS if h <= days), default=SECTOR_HORIZONS[0])
 
 
+def with_period_horizon(name: str, arguments: dict, intent: Intent) -> dict:
+    """The model's sector call with the horizon of the asked period (a copy): the window
+    follows the question's period, not the model's habit of 20. Other calls unchanged."""
+    if name == "rank_sector_relative_strength" and "horizon_days" in arguments:
+        return {**arguments, "horizon_days": sector_horizon(intent)}
+    return arguments
+
+
 def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[tuple[str, dict]]:
     """The calls a tool state makes for this intent, every one valid under ``check_call``
     (with the same ``question``: the reversal event follows what the question names).
@@ -712,6 +720,7 @@ def _model_state(
     allowed = ", ".join(ALLOWED_TOOLS[state])
     attempts = rejected = text_replies = 0
     executed = False
+    horizon_adjusted: list[dict] = []
     while attempts < max_attempts and not executed:
         attempts += 1
         if schema is None:
@@ -769,7 +778,12 @@ def _model_state(
                 rejected += 1
                 errors.append(message)
                 continue
-            run.execute(call_tool, state, proposal.name, arguments, "model")
+            adjusted = with_period_horizon(proposal.name, arguments, intent)
+            if adjusted != arguments:
+                horizon_adjusted.append(
+                    {"from": arguments["horizon_days"], "to": adjusted["horizon_days"]}
+                )
+            run.execute(call_tool, state, proposal.name, adjusted, "model")
             executed = True
         if not executed:
             messages = [
@@ -791,6 +805,8 @@ def _model_state(
             run.execute(call_tool, state, name, arguments, "harness")
             topped_up.append(name)
     extra = {"topped_up": topped_up} if topped_up else {}
+    if horizon_adjusted:  # the model asked another window than the period's: traced
+        extra["horizon_adjusted"] = horizon_adjusted
     run.mark(
         state,
         "RAN",
