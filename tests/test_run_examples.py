@@ -44,7 +44,7 @@ QUESTIONS = [
 
 
 class Flaky:
-    """Fails the first calls with an unavailable-model error; later calls delegate."""
+    """First call: error text that carries the address (URL and bare host); later calls delegate."""
 
     def __init__(self, inner, fails):
         self.inner, self.fails, self.model = inner, fails, inner.model
@@ -52,9 +52,7 @@ class Flaky:
     def chat(self, *a, **k):
         if self.fails:
             self.fails -= 1
-            raise LLMUnavailableError(
-                "cannot reach the LLM endpoint (the real client never puts the address in the error)"
-            )
+            raise LLMUnavailableError(f"cannot reach {BASE}/api/chat on {HOST}")
         return self.inner.chat(*a, **k)
 
 
@@ -117,3 +115,23 @@ def test_question_notes_are_disclosed_in_summary_and_readme(tmp_path):
     for name in ("summary.md", "README.md"):
         text = (out / name).read_text(encoding="utf-8")
         assert f"- T-1: {note}" in text and "T-2:" not in text.split("Question notes")[1]
+
+
+def test_a_stored_error_never_holds_the_address(tmp_path):
+    mod = _load()
+    out = mod.run_examples(
+        QUESTIONS[:1],
+        out_dir=tmp_path / "ex",
+        make_client=lambda: Flaky(ScriptedClient(), 99),
+        call_tool=FakeTools(),
+        today="2026-11-28",
+    )
+    blob = (out / "store.sqlite").read_bytes().decode("utf-8", "ignore").lower()
+    assert HOST not in blob and BASE.lower() not in blob
+    for p in out.iterdir():
+        if p.name != "store.sqlite":
+            text = p.read_text(encoding="utf-8")
+            assert HOST not in text and BASE not in text, p.name
+    # The export scrub and the error_detail scrub of an exception that escapes the machine.
+    bad = mod.secrets()
+    assert HOST not in json.dumps(mod.scrub({"error_detail": f"x {BASE} {HOST}"}, bad))

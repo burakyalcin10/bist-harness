@@ -817,3 +817,14 @@ def test_a_weekday_answer_opens_with_the_edge_and_its_significance_before_the_be
     assert fields.index("best_day") > max(fields.index(f) for f in ("spread_pct", "p_value"))
     assert fields[0] == "spread_pct"
     assert [i.label for i in items] == [f"E{n}" for n in range(1, len(items) + 1)]
+
+
+def test_the_in_call_reorder_leaves_the_committed_flags_unchanged():
+    for scenario, tool in (
+        ("BACKTEST", "run_backtest"),
+        ("CALENDAR_PATTERN", "test_weekday_pattern"),
+    ):
+        items = build_evidence(make_analysis((tool,), scenario=scenario), language="en")
+        chosen = {(i.tool, i.field) for i in committed_set(items, scenario)}
+        assert {(i.tool, i.field) for i in items if i.committed} == chosen
+        assert chosen  # the set is not empty, and the same fields as the minimum asks for

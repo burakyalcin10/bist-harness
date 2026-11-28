@@ -967,3 +967,24 @@ def test_the_sector_fill_applies_to_sector_laggard_only():
         "Banks lagged the banking sector", scenario="PRICE_SUMMARY", ticker=None, sector=None
     )
     assert intent.sector is None
+
+
+def test_the_sector_fill_needs_no_stock_named_in_the_question():
+    intent, _ = ask(
+        "How did THYAO do against the banking sector?",
+        scenario="SECTOR_LAGGARD",
+        ticker=None,
+        sector=None,
+    )
+    assert intent.sector is None
+
+
+def test_bank_holiday_counts_as_naming_the_banking_sector():
+    # Pinned, known limitation: "bank" is a word start of Banking, so "bank holiday" fills it.
+    intent, _ = ask(
+        "Which stocks lagged after the bank holiday?",
+        scenario="SECTOR_LAGGARD",
+        ticker=None,
+        sector=None,
+    )
+    assert intent.sector == "Banking"

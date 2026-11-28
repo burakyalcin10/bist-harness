@@ -645,7 +645,7 @@ def ground_intent(intent: Intent, question: str) -> Intent:
     if intent.sector is None and intent.scenario == "SECTOR_LAGGARD":
         # The model left the sector out and no stock is named (neither by it nor by the
         # question): the one sector the question words fills it; none or several do not.
-        if values.get("ticker", intent.ticker) is None:
+        if values.get("ticker", intent.ticker) is None and _named_ticker(codes, folded) is None:
             named_sector = _named_sector(folded)
             if named_sector is not None:
                 values["sector"] = named_sector

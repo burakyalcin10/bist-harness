@@ -33,7 +33,7 @@ from bist_harness.backtest.strategies import FEATURE_FILTERS
 from bist_harness.data import peers
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.harness import memory as episodic
-from bist_harness.harness import session
+from bist_harness.harness import session, trace
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
     intent_group,
@@ -429,7 +429,8 @@ def run_analysis(
 
 def _failure(exc: BaseException) -> dict:
     """The error class and a short message, with any server address taken out."""
-    message = _ADDRESS.sub("<address>", str(exc))[:300]
+    message = _ADDRESS.sub("<address>", str(exc))
+    message = str(trace.scrub(message, trace.configured_secrets()))[:300]  # a bare host too
     return {"error": type(exc).__name__, "message": message}
 
 
