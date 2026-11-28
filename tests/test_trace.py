@@ -230,3 +230,22 @@ def test_clients_own_address_is_scrubbed(tmp_path):
     )
     row = conn.execute("SELECT trace_json FROM traces").fetchone()[0]
     assert "picker-source" not in row and "9999" not in row and "<model-endpoint>" in row
+
+
+def test_empty_or_blank_secrets_never_change_the_text():
+    from bist_harness.harness.trace import scrub
+
+    assert scrub("abc def", [""]) == "abc def"
+    assert scrub("abc def", ["  "]) == "abc def"
+    assert scrub("abc host", ["", " ", "host"]) == "abc <model-endpoint>"
+
+
+def test_client_secrets_has_no_empty_entries_for_an_empty_base_url():
+    from bist_harness.harness.trace import client_secrets
+
+    class C:
+        def __init__(self, url):
+            self.base_url = url
+
+    for url in ("", None, "   "):
+        assert all(s.strip() for s in client_secrets(C(url)))

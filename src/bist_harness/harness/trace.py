@@ -52,7 +52,7 @@ def _address_forms(url: str) -> set[str]:
         found.add(parts.hostname)
     if parts.netloc:
         found.add(parts.netloc)
-    return found
+    return {f for f in found if f.strip()}
 
 
 def client_secrets(client) -> list[str]:
@@ -66,12 +66,13 @@ def client_secrets(client) -> list[str]:
 def configured_secrets(extra: list[str] | None = None) -> list[str]:
     """The configured base URL and its host (and host:port), plus ``extra``, longest first."""
     found = _address_forms(Settings.from_env().llm_base_url) | set(extra or [])
-    return sorted((s for s in found if s), key=len, reverse=True)
+    return sorted((s for s in found if s and s.strip()), key=len, reverse=True)
 
 
 def scrub(value, secrets: list[str] | None = None):
     """A copy of ``value`` with every secret in every string (and dict key) replaced."""
     secrets = configured_secrets() if secrets is None else secrets
+    secrets = [s for s in secrets if s and s.strip()]  # an empty one would match everywhere
     if not secrets:
         return value
     pattern = re.compile("|".join(re.escape(s) for s in secrets), re.IGNORECASE)

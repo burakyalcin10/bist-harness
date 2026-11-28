@@ -127,11 +127,11 @@ def test_a_stored_error_never_holds_the_address(tmp_path):
         today="2026-11-28",
     )
     blob = (out / "store.sqlite").read_bytes().decode("utf-8", "ignore").lower()
-    assert HOST not in blob and BASE.lower() not in blob
+    assert HOST.lower() not in blob and BASE.lower() not in blob
     for p in out.iterdir():
         if p.name != "store.sqlite":
-            text = p.read_text(encoding="utf-8")
-            assert HOST not in text and BASE not in text, p.name
+            text = p.read_text(encoding="utf-8").lower()
+            assert HOST.lower() not in text and BASE.lower() not in text, p.name
     # The export scrub and the error_detail scrub of an exception that escapes the machine.
     bad = mod.secrets()
     assert HOST not in json.dumps(mod.scrub({"error_detail": f"x {BASE} {HOST}"}, bad))

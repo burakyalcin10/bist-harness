@@ -827,4 +827,4 @@ def test_the_in_call_reorder_leaves_the_committed_flags_unchanged():
         items = build_evidence(make_analysis((tool,), scenario=scenario), language="en")
         chosen = {(i.tool, i.field) for i in committed_set(items, scenario)}
         assert {(i.tool, i.field) for i in items if i.committed} == chosen
-        assert chosen  # the set is not empty, and the same fields as the minimum asks for
+        assert chosen  # the committed set is not empty
