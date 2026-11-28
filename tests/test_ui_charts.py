@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from bist_harness.data.kap import TOPICS as KAP_TOPICS
 from bist_harness.speech.features import TOPICS
 from bist_harness.speech.verify import CONTRADICTED, UNVERIFIABLE, VERIFIED
 from bist_harness.ui import charts
@@ -223,7 +224,7 @@ def test_news_topics_empty_period_warning():
     chart = charts.chart_for("get_news_events", out)
     assert chart["kind"] == "news_topics"
     assert chart["title"] == "Bu dönemde KAP olayı yok"
-    assert chart["warnings"] == ["Araç uyarısı: No events"] and chart["topics"] == []
+    assert chart["warnings"] == ["Araç uyarısı (İngilizce): No events"] and chart["topics"] == []
     busy = charts.chart_for(
         "get_news_events", {"total": 5, "by_topic": {"a": 1, "b": 4}, "warnings": []}
     )
@@ -296,6 +297,37 @@ def test_every_real_speech_topic_has_turkish_label(topic):
     assert name != topic and "_" not in name
 
 
+@pytest.mark.parametrize("topic", sorted(KAP_TOPICS))
+def test_every_real_news_topic_has_turkish_label(topic):
+    out = {"total": 3, "by_topic": {topic: 3}, "warnings": []}
+    row = charts.chart_for("get_news_events", out)["topics"][0]
+    assert row["name"] == topic and row["count"] == 3
+    assert row["name_tr"] != topic and "_" not in row["name_tr"]
+
+
+def test_news_coverage_warning_is_turkish():
+    out = {
+        "total": 0,
+        "by_topic": {},
+        "warnings": [
+            "COVERAGE_STARTS_LATER: disclosures are held from 2025-01-02; earlier days are not "
+            "covered, which is not the same as no disclosure."
+        ],
+    }
+    (warning,) = charts.chart_for("get_news_events", out)["warnings"]
+    assert warning.startswith("KAP olay verisi 2025-01-02 tarihinde başlıyor")
+    assert "COVERAGE" not in warning and "Araç uyarısı" not in warning
+
+
+def test_policy_tile_without_change_has_no_points_phrase():
+    out = {"policy_rate_start": None, "policy_rate_end": 50.0, "policy_rate_change_pp": None}
+    tiles = {t["label"]: t for t in charts.chart_for("get_macro_context", out)["tiles"]}
+    policy = tiles["Politika faizi"]
+    assert policy["value_text"] == "%50,00"
+    assert "puan" not in policy["detail"]
+    assert policy["detail"] == "Başta veri yok"
+
+
 @pytest.mark.parametrize("stance", ["hawkish", "dovish", "neutral"])
 def test_every_real_stance_has_turkish_label(stance):
     chart = charts.chart_for("get_speech_features", {"topics": [], "stance": stance})
@@ -328,7 +360,7 @@ def test_reversal_split_turkish_title_and_warning():
     tiny = charts.chart_for("detect_reversal_events", dict(out, sample_warning=VERY_SMALL_SAMPLE))
     assert tiny["warning"] == "Örneklem çok küçük; sonuç güvenilir değil."
     other = charts.chart_for("detect_reversal_events", dict(out, sample_warning="Odd text"))
-    assert other["warning"] == "Araç uyarısı: Odd text"
+    assert other["warning"] == "Araç uyarısı (İngilizce): Odd text"
 
 
 def test_quality_findings_turkish_by_code():
@@ -375,8 +407,8 @@ def test_tool_warnings_prefixed_in_speech_and_sector():
     speech = charts.chart_for(
         "get_speech_features", {"title": "T", "topics": [], "warnings": ["ASR is poor"]}
     )
-    assert speech["warnings"] == ["Araç uyarısı: ASR is poor"]
+    assert speech["warnings"] == ["Araç uyarısı (İngilizce): ASR is poor"]
     sector = charts.chart_for(
         "rank_sector_relative_strength", {"members": [], "warnings": ["Few members"]}
     )
-    assert sector["warnings"] == ["Araç uyarısı: Few members"]
+    assert sector["warnings"] == ["Araç uyarısı (İngilizce): Few members"]

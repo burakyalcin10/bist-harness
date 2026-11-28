@@ -6,6 +6,7 @@ number/date formatting (design spec sections 4.1-4.3 and 10).
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from datetime import date
@@ -180,9 +181,15 @@ def data_until(today: str, last_price_date: str | None) -> str:
 def number_tr(
     value: float | None, digits: int = 2, *, percent: bool = False, signed: bool = False
 ) -> str:
-    """Format like the evidence sentences: decimal comma, thousands dot, ASCII minus."""
-    if value is None:
+    """Format like the evidence sentences: decimal comma, thousands dot, ASCII minus.
+
+    ``None``, NaN and infinities read "veri yok"; a value that rounds to zero has no sign.
+    """
+    if value is None or not math.isfinite(value):
         return "veri yok"
+    if round(value, digits) == 0:
+        value = 0.0  # no "-0,00" (and no "+0,00")
+        signed = False
     sign = "+" if signed else ""
     text = f"{value:{sign},.{digits}f}".replace(",", "\0").replace(".", ",").replace("\0", ".")
     return f"%{text}" if percent else text
@@ -220,7 +227,7 @@ VERDICT_TR: dict[str, str] = {
 
 
 # --- tool and gate texts (English in the harness, Turkish on the page) -----------------------
-TOOL_WARNING_PREFIX = "Araç uyarısı: "
+TOOL_WARNING_PREFIX = "Araç uyarısı (İngilizce): "
 
 SAMPLE_WARNING_TR: dict[str, str] = {
     "Limited sample size": "Örneklem sınırlı; sonuç dikkatle okunmalı.",
@@ -324,6 +331,181 @@ _PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = 
 )
 
 
+def _decimal_tr(text: str) -> str:
+    """``"0.31"`` becomes ``"0,31"`` (dates and words are left alone)."""
+    return re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+
+
+# "CODE: message" warnings of the tools (mcp_server/server.py, tools/sector.py, tools/macro.py,
+# tools/fundamentals.py): code -> (pattern of the message, Turkish sentence). Dates, tickers
+# and counts of the message are kept.
+_Render = Callable[[re.Match[str]], str]
+CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
+    "COVERAGE_STARTS_LATER": (
+        (
+            re.compile(r"^disclosures are held from (\S+); earlier days are not covered"),
+            lambda m: (
+                f"KAP olay verisi {m[1]} tarihinde başlıyor; daha önceki günler kapsanmıyor "
+                "(bu, o günlerde bildirim olmadığı anlamına gelmez)."
+            ),
+        ),
+    ),
+    "NO_DATA": (
+        (
+            re.compile(r"^(\S+) is not in the snapshot and was left out\.?$"),
+            lambda m: f"{m[1]} veri anlık görüntüsünde yok; hesaba katılmadı.",
+        ),
+        (
+            re.compile(r"^(\S+) has no (\d+)-day history on (\S+?)\.?$"),
+            lambda m: f"{m[1]} için {m[3]} tarihinde {m[2]} günlük geçmiş yok.",
+        ),
+    ),
+    "STALE_DATA": (
+        (
+            re.compile(r"^(\S+) was left out; its last bar is (\S+?)\.?$"),
+            lambda m: f"{m[1]} hesaba katılmadı; son fiyat günü {m[2]}.",
+        ),
+    ),
+    "PRICE_JUMP": (
+        (
+            re.compile(r"^(\S+) was left out; a daily move above (\d+)% in the window"),
+            lambda m: (
+                f"{m[1]} hesaba katılmadı; dönemdeki %{m[2]} üzeri günlük hareket "
+                "düzeltilmemiş bir sermaye işlemine işaret ediyor."
+            ),
+        ),
+    ),
+    "DATA_ENDS_BEFORE_AS_OF": (
+        (
+            re.compile(r"^the latest bar is (\S+); the ranking describes that day, not (\S+?)\.?$"),
+            lambda m: f"Son fiyat günü {m[1]}; sıralama {m[2]} gününü değil, o günü anlatıyor.",
+        ),
+    ),
+    "PEER_GROUP_TOO_SMALL": (
+        (
+            re.compile(r"^(\d+) member\(s\) with data; .* need at least (\d+)\.?$"),
+            lambda m: (
+                f"Verisi olan {m[1]} üye var; medyan, geride kalma puanı ve öncüler ile geride "
+                f"kalanlar için en az {m[2]} üye gerekir."
+            ),
+        ),
+    ),
+    "DATA_STARTS_LATER": (
+        (
+            re.compile(r"^market data begin on (\S+); the backtest covers"),
+            lambda m: (
+                f"Piyasa verisi {m[1]} tarihinde başlıyor; strateji testi dönemin o günden "
+                "sonraki kısmını kapsar."
+            ),
+        ),
+    ),
+    "NOT_AVAILABLE_BEFORE_2025": (
+        (
+            re.compile(r"^(\S+) uses fundamentals; signals before (\S+) were not traded\.?$"),
+            lambda m: (
+                f"{m[1]} temel verilere dayanıyor; {m[2]} öncesindeki sinyallerle işlem yapılmadı."
+            ),
+        ),
+    ),
+    "TOO_FEW_BARS": (
+        (
+            re.compile(r"^the period has (\d+) trading days; levels need at least (\d+)\.?$"),
+            lambda m: (
+                f"Dönemde {m[1]} işlem günü var; destek ve direnç seviyeleri için en az {m[2]} "
+                "gün gerekir."
+            ),
+        ),
+    ),
+    "LOW_TRANSCRIPT_QUALITY": (
+        (
+            re.compile(r"^Video transcript quality is low \(WER (\S+) > (\S+) against"),
+            lambda m: (
+                "Video dökümünün kalitesi düşük (resmî metne göre kelime hata oranı "
+                f"{_decimal_tr(m[1])} > {_decimal_tr(m[2])})."
+            ),
+        ),
+    ),
+    "NO_RATE_SERIES": (
+        (
+            re.compile(r"^the (\S+) series is not in the snapshot"),
+            lambda m: (
+                f"{m[1]} serisi veri anlık görüntüsünde yok; bu konuşmadaki faiz iddiaları "
+                "doğrulanamıyor."
+            ),
+        ),
+    ),
+    "NO_FX_DATA": (
+        (
+            re.compile(r"^no exchange-rate data for the period\.?$"),
+            lambda m: "Dönem için döviz kuru verisi yok.",
+        ),
+    ),
+    "FX_DATA_STARTS_LATER": (
+        (
+            re.compile(r"^exchange rates begin after (\S+); the start value"),
+            lambda m: (
+                f"Döviz kuru verisi {m[1]} tarihinden sonra başlıyor; dönem başı değeri ve "
+                "dönem içindeki değişim verilemiyor."
+            ),
+        ),
+    ),
+    "NO_POLICY_RATE_DATA": (
+        (
+            re.compile(r"^no TCMB policy decision known by (\S+?)\.?$"),
+            lambda m: f"{m[1]} tarihine kadar bilinen bir TCMB faiz kararı yok.",
+        ),
+    ),
+    "NO_FED_TARGET_DATA": (
+        (
+            re.compile(r"^no Federal Reserve target known by (\S+?)\.?$"),
+            lambda m: f"{m[1]} tarihine kadar bilinen bir Fed hedef aralığı yok.",
+        ),
+    ),
+    "NO_CPI_DATA": (
+        (
+            re.compile(r"^no consumer-price figure published by (\S+?)\.?$"),
+            lambda m: f"{m[1]} tarihine kadar yayımlanmış bir TÜFE verisi yok.",
+        ),
+    ),
+    "COMPARATIVE_NOT_RESTATED": (
+        (
+            re.compile(r"^the report does not restate last year's figures"),
+            lambda m: (
+                "Rapor geçen yılın rakamlarını yeniden düzenlemiyor (enflasyon muhasebesi yok: "
+                "bankalar, sigortacılar, başka işlevsel para biriminde raporlayanlar); reel "
+                "büyüme bu rakamları TÜFE ile arındırır."
+            ),
+        ),
+    ),
+    "NO_COMPARABLE_YEAR": (
+        (
+            re.compile(r"^last year's published figure is not in the data"),
+            lambda m: (
+                "Geçen yılın yayımlanmış rakamı veride yok; reel büyüme ve on iki aylık "
+                "toplamlar verilmez."
+            ),
+        ),
+    ),
+    "COMPARATIVE_BEFORE_TMS29": (
+        (
+            re.compile(r"^the year-earlier period predates inflation accounting"),
+            lambda m: (
+                "Bir önceki yılın dönemi enflasyon muhasebesinden (TMS 29) önce; yıllık "
+                "değişimler iki farklı esası karıştırıyor."
+            ),
+        ),
+    ),
+}
+
+
+def _coded_warning_tr(code: str, message: str) -> str | None:
+    for pattern, render in CODED_WARNING_TR.get(code, ()):
+        match = pattern.match(message)
+        if match:
+            return render(match)
+    return None
+
+
 def quality_text(code: str | None, message: str | None, count: object = None) -> str | None:
     """Turkish sentence of a quality finding; ``count`` else the first number in ``message``."""
     texts = QUALITY_TR.get(code or "")
@@ -337,8 +519,8 @@ def quality_text(code: str | None, message: str | None, count: object = None) ->
     return texts[0].format(count=number_tr(count, 0))
 
 
-def tool_text_tr(text: str) -> str:
-    """A gate or tool text in Turkish; unknown text keeps its words behind a prefix."""
+def tool_text_known(text: str) -> str | None:
+    """A gate or tool text in Turkish, or ``None`` when the text is not a known one."""
     text = str(text).strip()
     if text in SAMPLE_WARNING_TR:
         return SAMPLE_WARNING_TR[text]
@@ -351,6 +533,127 @@ def tool_text_tr(text: str) -> str:
         if match:
             return render(match)
     coded = _CODE_MESSAGE.match(text)
-    if coded and coded.group(1) in QUALITY_TR:
-        return quality_text(coded.group(1), coded.group(2)) or text
-    return f"{TOOL_WARNING_PREFIX}{text}"
+    if coded:
+        found = _coded_warning_tr(coded.group(1), coded.group(2).strip())
+        if found is not None:
+            return found
+        if coded.group(1) in QUALITY_TR:
+            return quality_text(coded.group(1), coded.group(2))
+    return None
+
+
+def tool_text_tr(text: str) -> str:
+    """A gate or tool text in Turkish; unknown text keeps its words behind one prefix."""
+    found = tool_text_known(text)
+    return found if found is not None else f"{TOOL_WARNING_PREFIX}{str(text).strip()}"
+
+
+def warning_line(text: str) -> str:
+    """One "Uyarı:" line of a notice; unknown text gets one prefix, never "Uyarı: Araç…"."""
+    found = tool_text_known(text)
+    return f"Uyarı: {found}" if found is not None else tool_text_tr(text)
+
+
+def block_line(text: str) -> str:
+    """One "Engel:" line of a notice; unknown text is marked as English, with one prefix."""
+    found = tool_text_known(text)
+    return f"Engel: {found}" if found is not None else f"Engel (İngilizce): {str(text).strip()}"
+
+
+# --- validator problems (harness/validator.py; English there, Turkish on the page) ------------
+def _kind_tr(kind: str, value: str) -> str:
+    return f"{_decimal_tr(value)} sayısı" if kind == "number" else f"{value} tarihi"
+
+
+_PROBLEM_PATTERNS: tuple[tuple[re.Pattern[str], _Render], ...] = (
+    (
+        re.compile(r"^sentence (\d+) cites no evidence item: (.*)$", re.S),
+        lambda m: f"{m[1]}. cümle hiçbir kanıt etiketi göstermiyor: {m[2]}",
+    ),
+    (re.compile(r"^(E\d+) is not an evidence item$"), lambda m: f"{m[1]} kanıt listesinde yok."),
+    (
+        re.compile(r"^(E\d+) is not in the committed evidence set$"),
+        lambda m: f"{m[1]} kesinleşmiş kanıtlar arasında değil.",
+    ),
+    (
+        re.compile(r"^(number|date) (\S+) is not in the committed evidence or the question$"),
+        lambda m: f"{_kind_tr(m[1], m[2])} kesinleşmiş kanıtlarda ya da soruda yok.",
+    ),
+    (
+        re.compile(
+            r"^sentence (\d+): (number|date) (\S+) is not in the items it cites \((.*)\) or "
+            r"the question$"
+        ),
+        lambda m: (
+            f"{m[1]}. cümle: {_kind_tr(m[2], m[3])} cümlenin gösterdiği kanıtlarda ({m[4]}) "
+            "ya da soruda yok."
+        ),
+    ),
+    (
+        re.compile(r"^number (\S+) is a number of an unverified speech claim"),
+        lambda m: (
+            f"{_decimal_tr(m[1])} sayısı doğrulanmamış bir konuşma iddiasından geliyor (yalnız "
+            "gözlenen, kanıt değil)."
+        ),
+    ),
+    (
+        re.compile(r"^advice or prediction language: (.*)$", re.S),
+        lambda m: f"Tavsiye ya da tahmin dili: {m[1]}.",
+    ),
+    (
+        re.compile(r"^company or ticker not in the evidence: (.*)$", re.S),
+        lambda m: f"Kanıtlarda olmayan şirket ya da hisse: {m[1]}.",
+    ),
+    (
+        re.compile(r"^action (.*) is not one of the eligible actions: (.*)$", re.S),
+        lambda m: f"{m[1]} etiketi izin verilen etiketlerden biri değil: {m[2]}.",
+    ),
+    (
+        re.compile(r"^the disclaimer line is missing: (.*)$", re.S),
+        lambda m: f"Yasal uyarı satırı eksik: {m[1]}",
+    ),
+    (
+        re.compile(r"^the default-period note is missing: (.*)$", re.S),
+        lambda m: f"Varsayılan dönem notu eksik: {m[1]}",
+    ),
+    (
+        re.compile(r"^the default-period note is present but the question gave a period$"),
+        lambda m: "Soru bir dönem verdiği hâlde varsayılan dönem notu var.",
+    ),
+    (
+        re.compile(r"^a period note that does not fit the question is present$"),
+        lambda m: "Soruya uymayan bir dönem notu var.",
+    ),
+    (
+        re.compile(r"^the reply is not a JSON object with a string action and explanation$"),
+        lambda m: "Cevap, metin olarak bir etiket ve açıklama içeren bir JSON nesnesi değil.",
+    ),
+)
+
+
+def problem_tr(text: str) -> str | None:
+    """One validator problem in Turkish (quoted words and numbers kept), else ``None``."""
+    text = str(text).strip()
+    for pattern, render in _PROBLEM_PATTERNS:
+        match = pattern.match(text)
+        if match:
+            return render(match)
+    return None
+
+
+# --- replay snapshot check (data/snapshot.py verify_snapshot) ---------------------------------
+_SNAPSHOT_PROBLEM_TR = {
+    "file missing": "Anlık görüntüde {name} dosyası eksik.",
+    "content changed": "Anlık görüntüde {name} dosyasının içeriği değişti.",
+    "not sealed": "Anlık görüntüde {name} dosyası mühürlenmemiş.",
+}
+
+
+def snapshot_problem_tr(text: str) -> str:
+    """One snapshot verify problem in Turkish; unknown text is marked as English."""
+    text = str(text).strip()
+    name, _, what = text.rpartition(": ")
+    template = _SNAPSHOT_PROBLEM_TR.get(what)
+    if name and template:
+        return template.format(name=name)
+    return f"Anlık görüntü denetimi (İngilizce): {text}"

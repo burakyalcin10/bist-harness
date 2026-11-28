@@ -88,6 +88,23 @@ _TOPIC_TR = {
     "inflation": "Enflasyon",
     "interest_rates": "Faiz oranları",
 }
+# KAP disclosure topics (data/kap.py TOPICS, the news tool's topic list)
+_NEWS_TOPIC_TR = {
+    "regulation_legal": "Dava, ceza ve düzenleyici",
+    "management": "Yönetim ve genel kurul",
+    "credit_rating": "Kredi derecelendirme",
+    "structured_products": "Varant ve yapılandırılmış ürünler",
+    "share_transactions": "Pay alım satımı",
+    "buyback": "Pay geri alımı",
+    "dividend": "Kâr payı",
+    "merger_acquisition": "Birleşme ve devralma",
+    "capital_increase": "Sermaye artırımı",
+    "financing": "Borçlanma ve finansman",
+    "contract": "Sözleşme ve ihale",
+    "investment": "Yatırım",
+    "earnings": "Finansal rapor",
+    "other": "Diğer",
+}
 _EVENT_TYPE_TR = {
     "BOLLINGER_LOWER_TOUCH": "Bollinger alt bandına değme",
     "BOLLINGER_MIDDLE_TEST": "Bollinger orta bant testi",
@@ -429,11 +446,10 @@ def _macro_tiles(out: dict, subject: str | None) -> dict | None:
     if start is None and end is None and change is None:
         policy = {"label": "Politika faizi", "value_text": number_tr(None), "detail": ""}
     else:
-        policy = {
-            "label": "Politika faizi",
-            "value_text": _pct(end),
-            "detail": f"Başta {_pct(start)}; {number_tr(change, signed=True)} puan",
-        }
+        detail = f"Başta {_pct(start)}"
+        if change is not None:
+            detail += f"; {number_tr(change, signed=True)} puan"
+        policy = {"label": "Politika faizi", "value_text": _pct(end), "detail": detail}
     tiles = [
         fx("USD/TRY değişimi", "usdtry"),
         fx("EUR/TRY değişimi", "eurtry"),
@@ -493,7 +509,10 @@ def _news_topics(out: dict, subject: str | None) -> dict | None:
     by_topic = out.get("by_topic")
     if not isinstance(by_topic, dict):
         return None
-    topics = [{"name": name, "count": count} for name, count in by_topic.items()]
+    topics = [
+        {"name": name, "name_tr": _NEWS_TOPIC_TR.get(name, name), "count": count}
+        for name, count in by_topic.items()
+    ]
     topics.sort(key=lambda t: -(t["count"] or 0))
     total = out.get("total") or 0
     warnings = _tool_warnings(out)

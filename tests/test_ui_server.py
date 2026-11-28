@@ -373,6 +373,50 @@ def test_replay_exception_is_error_status(live, tmp_path, monkeypatch):
         status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
     assert status == 200 and data["status"] == "ERROR"
     assert "10.1.2.3" not in data["message"]
+    assert data["message"] == "Tekrar oynatma çalıştırılamadı."
+    assert data["detail"].startswith("RuntimeError: down at ")
+    assert "10.1.2.3" not in data["detail"]
+
+
+def test_replay_mismatch_is_shown_in_turkish(live, tmp_path, monkeypatch):
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        a = _analysis()
+        a.tool_calls.append(session.ToolCallRecord(1, "S", "t", {}, {}, "r", allowed=True))
+        session.save(a, conn)
+        conn.close()
+
+        def mismatch(analysis):
+            return server.replay.ReplayResult(
+                analysis_id=analysis.analysis_id,
+                status="MISMATCH",
+                snapshot_id="s",
+                current_snapshot_id="s",
+                today=None,
+                replayed=2,
+                snapshot_problems=[
+                    "AKBNK: content changed",
+                    "kap_layer: not sealed",
+                    "XU100: file missing",
+                    "odd",
+                ],
+                differences=[
+                    server.replay.Difference(1, "get_stock_history", "r", "q", "changed output"),
+                    server.replay.Difference(2, "new_tool", "r", None, "tool failed: boom"),
+                ],
+            )
+
+        monkeypatch.setattr(server.replay, "replay", mismatch)
+        lv = live(store=lambda: db.connect(session._store_path()))
+        status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
+    assert status == 200 and data["status"] == "MISMATCH"
+    assert [d["tool_tr"] for d in data["differences"]] == ["Hisse fiyatı", "new_tool"]
+    assert data["snapshot_problems_tr"] == [
+        "Anlık görüntüde AKBNK dosyasının içeriği değişti.",
+        "Anlık görüntüde kap_layer dosyası mühürlenmemiş.",
+        "Anlık görüntüde XU100 dosyası eksik.",
+        "Anlık görüntü denetimi (İngilizce): odd",
+    ]
 
 
 def test_review_validation_and_unknown(live, tmp_path):

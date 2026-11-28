@@ -25,10 +25,14 @@ from bist_harness.ui.labels import (
     STEPS,
     TOOL_TR,
     VERDICT_TR,
+    block_line,
+    month_tr,
     outcome_tr,
+    problem_tr,
     reason_tr,
-    tool_text_tr,
+    warning_line,
 )
+from bist_harness.ui.labels import data_until as capped_until
 
 BADGE = re.compile(r"\bE(\d+)\b")  # the validator's own pattern
 # One bracketed group of labels, "[E4]", "(E4)", "[E4, E5]"; groups may follow each other.
@@ -39,6 +43,7 @@ NO_CARD_TOOLS = frozenset({"build_evidence_bundle", "check_data_quality"})
 HARD_BLOCK_TEXT = "Kalite kapısı analizi durdurdu; açıklama üretilmedi."
 FALLBACK_COMMAND = "python -m bist_harness.demo --replay data/demo/prova-2.jsonl"
 FALLBACK_TEXT = "Cevabı harness yazdı: yalnız kesinleşmiş kanıtlar."
+VALIDATOR_ORIGINAL = "Doğrulayıcının özgün iletisi: "
 
 
 # --- answer ------------------------------------------------------------------------------
@@ -105,10 +110,30 @@ def _subject(intent: dict | None) -> str | None:
     return intent.get("ticker") or intent.get("sector")
 
 
-def _problem_text(problem: object) -> str:
-    if isinstance(problem, (list, tuple)):
-        return "; ".join(str(p) for p in problem)
-    return str(problem)
+def _problem_lines(n: int, attempt: object) -> list[str]:
+    """One line per rejected attempt in Turkish; text the page cannot translate follows in
+    a secondary line with the validator's own (English) words."""
+    items = [str(p) for p in attempt] if isinstance(attempt, (list, tuple)) else [str(attempt)]
+    known: list[str] = []
+    unknown: list[str] = []
+    for item in items:
+        found = problem_tr(item)
+        if found is None:
+            unknown.append(item.strip())
+        else:
+            known.append(found)
+    text = " ".join(known) if known else "Doğrulayıcının iletisi çevrilemedi."
+    lines = [f"Deneme {n}: {text}"]
+    if unknown:
+        lines.append(VALIDATOR_ORIGINAL + "; ".join(unknown))
+    return lines
+
+
+def _error(call: session.ToolCallRecord) -> str | None:
+    """The error code of an allowed call whose tool failed, else None."""
+    out = call.output
+    code = out.get("error") if isinstance(out, dict) else None
+    return code if isinstance(code, str) and call.allowed else None
 
 
 def _result_id(call: session.ToolCallRecord) -> str | None:
@@ -151,10 +176,14 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
     for n, (name, states) in enumerate(STEPS, start=1):
         status = _group_status(analysis, states)
         calls = [c for c in analysis.tool_calls if c.state in states]
-        tools = [{"name": TOOL_TR.get(c.tool, c.tool), "allowed": bool(c.allowed)} for c in calls]
+        tools = [
+            {"name": TOOL_TR.get(c.tool, c.tool), "allowed": bool(c.allowed), "error": _error(c)}
+            for c in calls
+        ]
         ids = {_result_id(c) for c in calls if c.allowed} - {None}
         labels = [e["label"] for e in evidence if e.get("result_id") in ids]
         detail = ""
+        code = ""  # a harness code the page shows in small type after the Turkish detail
         if n == 1:
             parts = [SCENARIO_TR.get(intent.get("scenario"), intent.get("scenario") or "")]
             subject = _subject(intent)
@@ -170,7 +199,7 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
             if gate_state in BLOCKING_STATUSES:
                 status = "blocked"
             if gate_state:
-                detail = f"{GATE_TR.get(gate_state, gate_state)} ({gate_state})"
+                detail, code = GATE_TR.get(gate_state, str(gate_state)), str(gate_state)
         elif n == 5:
             strategies = [
                 str(c.arguments.get("strategy"))
@@ -178,7 +207,10 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
                 if c.tool == "run_backtest" and isinstance(c.arguments, dict)
             ]
             if strategies:
-                detail = "Strateji: " + ", ".join(dict.fromkeys(strategies))
+                names = list(dict.fromkeys(strategies))
+                # the chart's form, "Strateji A"; the code follows in small type
+                detail = "Strateji " + ", ".join(dict.fromkeys(s.split("_")[0] for s in names))
+                code = ", ".join(names)
         elif n == 6:
             if status == "done":
                 detail = _counts(evidence)
@@ -192,6 +224,7 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
                 "name": name,
                 "status": status,
                 "detail": detail,
+                "code": code,
                 "tools": tools,
                 "labels": labels,
             }
@@ -340,21 +373,22 @@ def _notices(
     elif outcome == "ANALYSIS_UNSAFE" and not ran and start_reason:
         text = f"Analiz yapılmadı: {reason_tr(str(start_reason))}"
         if start_reason == "FUTURE_DATE":
-            text += f" Sistem verisi {until} tarihinde bitiyor."
+            text += f" Sistem verisi {month_tr(until)} tarihinde bitiyor."
         notices.append({"kind": "guarded", "text": text})
     if ran and gate_status in BLOCKING_STATUSES:
         lines = ["Kalite kapısı analizi durdurdu."]
-        lines += [f"Engel: {tool_text_tr(b)}" for b in blocks]
-        lines += [f"Uyarı: {tool_text_tr(w)}" for w in warnings]
+        lines += [block_line(b) for b in blocks]
+        lines += [warning_line(w) for w in warnings]
         notices.append({"kind": "hard_block", "text": "\n".join(lines)})
     elif ran and gate_status == "PASS_WITH_WARNINGS":
         lines = ["Kalite kapısı uyarılarla geçti."]
-        lines += [f"Uyarı: {tool_text_tr(w)}" for w in warnings]
+        lines += [warning_line(w) for w in warnings]
         notices.append({"kind": "gate_warnings", "text": "\n".join(lines)})
     problems = validator["problems"]
     if problems:
         lines = [f"Doğrulayıcı {len(problems)} model cevabını reddetti."]
-        lines += [_problem_text(p) for p in problems]
+        for n, attempt in enumerate(problems, start=1):
+            lines += _problem_lines(n, attempt)
         notices.append({"kind": "validator", "text": "\n".join(lines)})
     if validator["fallback"]:
         notices.append({"kind": "fallback", "text": FALLBACK_TEXT})
@@ -369,8 +403,12 @@ def build_view(
     review: tuple[str, str] | None = None,
     data_until: str | None = None,
 ) -> dict:
-    """The JSON view of one finished analysis (key names are the page's contract)."""
-    until = data_until or today
+    """The JSON view of one finished analysis (key names are the page's contract).
+
+    ``data_until`` (the snapshot's last price date) is capped by ``today`` here, like the
+    band, so no caller can show a date after the reference date (spec 10).
+    """
+    until = capped_until(today, data_until)
     intent = analysis.intent or {}
     ran = any(r.state == "RISK_GATE" and r.status == "RAN" for r in analysis.trail)
     evidence, warnings, blocks = _evidence_items(analysis)

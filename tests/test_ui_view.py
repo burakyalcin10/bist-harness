@@ -161,8 +161,8 @@ def test_view_hard_block(tmp_path, monkeypatch):
         )
         v = view.build_view(analysis, today=q.today)
     assert _step(v, 3)["status"] == "blocked"
-    assert "HARD_BLOCK" in _step(v, 3)["detail"]
-    assert labels.GATE_TR["HARD_BLOCK"] in _step(v, 3)["detail"]
+    assert _step(v, 3)["detail"] == labels.GATE_TR["HARD_BLOCK"]
+    assert _step(v, 3)["code"] == "HARD_BLOCK"
     assert _step(v, 7)["status"] == "skipped"
     hb = _notice(v, "hard_block")
     assert hb and "veri eksik" in hb["text"]
@@ -229,10 +229,22 @@ def test_view_future_date_reason():
     v = view.build_view(a, today=TODAY)
     text = _notice(v, "guarded")["text"]
     assert labels.REASON_TR["FUTURE_DATE"] in text
-    assert "Sistem verisi 2024-06-28 tarihinde bitiyor." in text
+    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in text
     assert _notice(v, "hard_block") is None
     v2 = view.build_view(a, today="2024-12-31", data_until="2024-06-28")
-    assert "Sistem verisi 2024-06-28 tarihinde bitiyor." in _notice(v2, "guarded")["text"]
+    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in _notice(v2, "guarded")["text"]
+
+
+def test_view_future_date_never_names_a_snapshot_end_after_today():
+    a = _analysis(
+        [("START", "RAN", {"scenario": "PRICE_SUMMARY", "reason": "FUTURE_DATE"})],
+        outcome="ANALYSIS_UNSAFE",
+        intent={"scenario": "PRICE_SUMMARY", "ticker": "AKBNK", "language": "tr"},
+    )
+    v = view.build_view(a, today=TODAY, data_until="2026-11-16")
+    text = _notice(v, "guarded")["text"]
+    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in text
+    assert "2026" not in json.dumps(v, ensure_ascii=False)
 
 
 def test_view_step8_from_review():
@@ -272,7 +284,8 @@ def test_view_notices_translate_gate_texts(tmp_path, monkeypatch):
         v = view.build_view(analysis, today=q.today)
     text = _notice(v, "gate_warnings")["text"]
     assert "Uyarı: Az işlem: sonuç güvenilir değil." in text
-    assert "Uyarı: Araç uyarısı: Odd tool text" in text
+    assert "\nAraç uyarısı (İngilizce): Odd tool text" in text
+    assert "Uyarı: Araç uyarısı" not in text
     assert "FEW_TRADES" not in text
 
 
@@ -297,7 +310,8 @@ def test_view_gate_status_from_risk_gate_detail():
     )
     v = view.build_view(a, today=TODAY)
     assert v["gate"]["status"] == "PASS_WITH_WARNINGS"
-    assert "PASS_WITH_WARNINGS" in _step(v, 3)["detail"]
+    assert _step(v, 3)["detail"] == "Uyarıyla geçti"
+    assert _step(v, 3)["code"] == "PASS_WITH_WARNINGS"
 
 
 def test_view_step8_absent_when_not_reviewable():
@@ -321,3 +335,62 @@ def test_apply_review_updates_step8_only_when_reviewable():
     view.apply_review(gone, ("ACCEPT", "x"))
     assert _step(gone, 8)["status"] == "absent"
     assert view.apply_review({"question": "no steps"}, ("ACCEPT", "x")) == {"question": "no steps"}
+
+
+def _validator_view(problems):
+    detail = {"eligible": ["WATCH"], "attempts": 2, "fallback": False, "problems": problems}
+    a = _analysis(
+        [
+            ("START", "RAN", {"scenario": "PRICE_SUMMARY"}),
+            ("GENERATE_EXPLANATION", "RAN", detail),
+        ],
+        intent={"scenario": "PRICE_SUMMARY", "ticker": "AKBNK", "language": "tr"},
+    )
+    return _notice(view.build_view(a, today=TODAY), "validator")["text"].split("\n")
+
+
+def test_validator_problems_in_turkish_with_original_kept_aside():
+    lines = _validator_view(
+        [
+            ["advice or prediction language: 'should'", "E9 is not an evidence item"],
+            ["number 12.3 is not in the committed evidence or the question", "odd new text"],
+        ]
+    )
+    assert lines[0] == "Doğrulayıcı 2 model cevabını reddetti."
+    assert lines[1] == "Deneme 1: Tavsiye ya da tahmin dili: 'should'. E9 kanıt listesinde yok."
+    assert lines[2] == "Deneme 2: 12,3 sayısı kesinleşmiş kanıtlarda ya da soruda yok."
+    assert lines[3] == f"{view.VALIDATOR_ORIGINAL}odd new text"
+    assert len(lines) == 4
+
+
+def test_validator_problem_fully_unknown_still_names_the_attempt():
+    lines = _validator_view([["odd new text"]])
+    assert lines[1] == "Deneme 1: Doğrulayıcının iletisi çevrilemedi."
+    assert lines[2] == "Doğrulayıcının özgün iletisi: odd new text"
+
+
+def test_step_tools_carry_the_error_code():
+    calls = [
+        session.ToolCallRecord(
+            1, "LOAD_MARKET_DATA", "get_stock_history", {}, {"error": "X"}, None
+        ),
+        session.ToolCallRecord(2, "LOAD_MARKET_DATA", "get_index_history", {}, {"a": 1}, "r2"),
+        session.ToolCallRecord(3, "LOAD_MARKET_DATA", "get_index_history", {}, {}, None, False),
+    ]
+    a = _analysis([("START", "RAN", {}), ("LOAD_MARKET_DATA", "RAN", {})], calls=calls)
+    tools = _step(view.build_view(a, today=TODAY), 2)["tools"]
+    assert [t["error"] for t in tools] == ["X", None, None]
+    assert [t["allowed"] for t in tools] == [True, True, False]
+
+
+def test_step5_names_the_strategy_by_letter_with_code_aside():
+    calls = [
+        session.ToolCallRecord(
+            1, "RUN_BACKTEST", "run_backtest", {"strategy": "A_TECHNICAL"}, {"x": 1}, "r1"
+        ),
+    ]
+    a = _analysis([("START", "RAN", {}), ("RUN_BACKTEST", "RAN", {})], calls=calls)
+    step = _step(view.build_view(a, today=TODAY), 5)
+    assert step["detail"] == "Strateji A"
+    assert step["code"] == "A_TECHNICAL"
+    assert _step(view.build_view(a, today=TODAY), 1)["code"] == ""

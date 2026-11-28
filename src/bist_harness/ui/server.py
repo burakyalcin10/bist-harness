@@ -31,6 +31,7 @@ PROBE_TTL = 20.0
 KEEPALIVE_S = 15.0
 MODEL_STATES = ("ready", "missing", "down", "unknown")
 DB_BUSY = "Veritabanı meşgul, birazdan yeniden deneyin."
+REPLAY_FAILED = "Tekrar oynatma çalıştırılamadı."
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -44,6 +45,17 @@ TYPES = {
     ".txt": "text/plain; charset=utf-8",
 }
 _DISCONNECTS = (ConnectionAbortedError, BrokenPipeError, ConnectionResetError)
+
+
+def _replay_payload(result: replay.ReplayResult) -> dict:
+    """The replay result with the Turkish names the page shows (raw fields kept)."""
+    payload = dataclasses.asdict(result)
+    for diff in payload["differences"]:
+        diff["tool_tr"] = labels.TOOL_TR.get(diff["tool"], diff["tool"])
+    payload["snapshot_problems_tr"] = [
+        labels.snapshot_problem_tr(p) for p in payload["snapshot_problems"]
+    ]
+    return payload
 
 
 class UIServer(ThreadingHTTPServer):
@@ -412,6 +424,8 @@ class _Handler(BaseHTTPRequestHandler):
             except sqlite3.OperationalError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a replay failure is a status, not a 500
-                self._json(200, {"status": "ERROR", "message": _failure(exc)["message"]})
+                failure = _failure(exc)  # the address is already taken out
+                detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
+                self._json(200, {"status": "ERROR", "message": REPLAY_FAILED, "detail": detail})
                 return
-        self._json(200, dataclasses.asdict(result))
+        self._json(200, _replay_payload(result))

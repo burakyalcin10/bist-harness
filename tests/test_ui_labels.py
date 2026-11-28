@@ -86,6 +86,18 @@ def test_number_tr_formats():
     assert labels.number_tr(1234567.891) == "1.234.567,89"
 
 
+def test_number_tr_non_finite_and_rounded_zero():
+    assert labels.number_tr(float("nan")) == "veri yok"
+    assert labels.number_tr(float("inf"), percent=True) == "veri yok"
+    assert labels.number_tr(float("-inf")) == "veri yok"
+    assert labels.number_tr(-0.001) == "0,00"
+    assert labels.number_tr(-0.004, percent=True) == "%0,00"
+    assert labels.number_tr(-0.0) == "0,00"
+    assert labels.number_tr(-0.4, 0) == "0"
+    assert labels.number_tr(-0.004, signed=True, percent=True) == "%0,00"
+    assert labels.number_tr(-0.006, percent=True) == "%-0,01"
+
+
 @pytest.mark.parametrize(
     ("year", "suffix"),
     [
@@ -171,8 +183,8 @@ def test_fonts_and_licences_are_bundled():
             "itibarıyla kullanıldı.",
         ),
         ("get_stock_history: no price rows were returned", "Hisse fiyatı: fiyat satırı dönmedi."),
-        ("Something new happened", "Araç uyarısı: Something new happened"),
-        ("NEW_CODE: odd message", "Araç uyarısı: NEW_CODE: odd message"),
+        ("Something new happened", "Araç uyarısı (İngilizce): Something new happened"),
+        ("NEW_CODE: odd message", "Araç uyarısı (İngilizce): NEW_CODE: odd message"),
     ],
 )
 def test_tool_text_tr(text, expected):
@@ -191,3 +203,242 @@ def test_every_backtest_and_calendar_flag_has_turkish_text():
     flags += [f"UNDERPERFORMS_{n.upper()}" for n in ("buy_and_hold", "xu100", "sector_peers")]
     for flag in flags:
         assert not labels.tool_text_tr(flag).startswith("Araç uyarısı"), flag
+
+
+# Tool warnings "CODE: message": the message texts are those of the tool sources
+# (mcp_server/server.py, tools/sector.py, tools/macro.py, tools/fundamentals.py).
+CODED_WARNINGS = [
+    (
+        "COVERAGE_STARTS_LATER: disclosures are held from 2025-01-02; earlier days are not "
+        "covered, which is not the same as no disclosure.",
+        "KAP olay verisi 2025-01-02 tarihinde başlıyor; daha önceki günler kapsanmıyor (bu, o "
+        "günlerde bildirim olmadığı anlamına gelmez).",
+    ),
+    (
+        "NO_DATA: AKBNK is not in the snapshot and was left out.",
+        "AKBNK veri anlık görüntüsünde yok; hesaba katılmadı.",
+    ),
+    (
+        "NO_DATA: PGSUS has no 20-day history on 2024-06-28.",
+        "PGSUS için 2024-06-28 tarihinde 20 günlük geçmiş yok.",
+    ),
+    (
+        "STALE_DATA: PGSUS was left out; its last bar is 2024-05-02.",
+        "PGSUS hesaba katılmadı; son fiyat günü 2024-05-02.",
+    ),
+    (
+        "PRICE_JUMP: PGSUS was left out; a daily move above 40% in the window points to an "
+        "unadjusted corporate action.",
+        "PGSUS hesaba katılmadı; dönemdeki %40 üzeri günlük hareket düzeltilmemiş bir sermaye "
+        "işlemine işaret ediyor.",
+    ),
+    (
+        "DATA_ENDS_BEFORE_AS_OF: the latest bar is 2024-06-21; the ranking describes that day, "
+        "not 2024-06-28.",
+        "Son fiyat günü 2024-06-21; sıralama 2024-06-28 gününü değil, o günü anlatıyor.",
+    ),
+    (
+        "PEER_GROUP_TOO_SMALL: 2 member(s) with data; a median, a lag score and leaders or "
+        "laggards need at least 3.",
+        "Verisi olan 2 üye var; medyan, geride kalma puanı ve öncüler ile geride kalanlar için "
+        "en az 3 üye gerekir.",
+    ),
+    (
+        "DATA_STARTS_LATER: market data begin on 2020-01-02; the backtest covers the part of "
+        "the period from that day on.",
+        "Piyasa verisi 2020-01-02 tarihinde başlıyor; strateji testi dönemin o günden sonraki "
+        "kısmını kapsar.",
+    ),
+    (
+        "NOT_AVAILABLE_BEFORE_2025: C_FUNDAMENTAL uses fundamentals; signals before 2025-01-01 "
+        "were not traded.",
+        "C_FUNDAMENTAL temel verilere dayanıyor; 2025-01-01 öncesindeki sinyallerle işlem "
+        "yapılmadı.",
+    ),
+    (
+        "TOO_FEW_BARS: the period has 12 trading days; levels need at least 30.",
+        "Dönemde 12 işlem günü var; destek ve direnç seviyeleri için en az 30 gün gerekir.",
+    ),
+    (
+        "NO_FX_DATA: no exchange-rate data for the period.",
+        "Dönem için döviz kuru verisi yok.",
+    ),
+    (
+        "FX_DATA_STARTS_LATER: exchange rates begin after 2019-01-02; the start value and the "
+        "change over the period are not available.",
+        "Döviz kuru verisi 2019-01-02 tarihinden sonra başlıyor; dönem başı değeri ve dönem "
+        "içindeki değişim verilemiyor.",
+    ),
+    (
+        "NO_POLICY_RATE_DATA: no TCMB policy decision known by 2024-06-28.",
+        "2024-06-28 tarihine kadar bilinen bir TCMB faiz kararı yok.",
+    ),
+    (
+        "NO_FED_TARGET_DATA: no Federal Reserve target known by 2024-06-28.",
+        "2024-06-28 tarihine kadar bilinen bir Fed hedef aralığı yok.",
+    ),
+    (
+        "NO_CPI_DATA: no consumer-price figure published by 2024-06-28.",
+        "2024-06-28 tarihine kadar yayımlanmış bir TÜFE verisi yok.",
+    ),
+    (
+        "COMPARATIVE_NOT_RESTATED: the report does not restate last year's figures (no "
+        "inflation accounting: banks, insurers, companies reporting in another functional "
+        "currency); real growth deflates them with the CPI.",
+        "Rapor geçen yılın rakamlarını yeniden düzenlemiyor (enflasyon muhasebesi yok: "
+        "bankalar, sigortacılar, başka işlevsel para biriminde raporlayanlar); reel büyüme bu "
+        "rakamları TÜFE ile arındırır.",
+    ),
+    (
+        "NO_COMPARABLE_YEAR: last year's published figure is not in the data; real growth and "
+        "twelve-month sums are not given.",
+        "Geçen yılın yayımlanmış rakamı veride yok; reel büyüme ve on iki aylık toplamlar "
+        "verilmez.",
+    ),
+    (
+        "COMPARATIVE_BEFORE_TMS29: the year-earlier period predates inflation accounting; "
+        "year-over-year changes mix two bases.",
+        "Bir önceki yılın dönemi enflasyon muhasebesinden (TMS 29) önce; yıllık değişimler iki "
+        "farklı esası karıştırıyor.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), CODED_WARNINGS)
+def test_coded_tool_warnings_in_turkish(text, expected):
+    assert labels.tool_text_tr(text) == expected
+    assert labels.warning_line(text) == f"Uyarı: {expected}"
+
+
+def _source_text() -> str:
+    root = Path(labels.__file__).resolve().parents[1]
+    names = ("mcp_server/server.py", "tools/sector.py", "tools/macro.py", "tools/fundamentals.py")
+    text = "".join((root / name).read_text(encoding="utf-8") for name in names)
+    # join the implicit string concatenation of the f-strings across lines
+    return re.sub(r'"\s*\n\s*f?"', "", text)
+
+
+def test_coded_warning_messages_match_the_tool_sources():
+    source = _source_text()
+    for text, _ in CODED_WARNINGS:
+        code, message = text.split(": ", 1)
+        assert f"{code}: " in source, code
+        # the fixed words between the placeholders are still in the source
+        for words in re.split(r"\S*\d\S*|\b[A-Z][A-Z0-9_]{2,}\b", message):
+            words = words.strip(" ;.()")
+            if len(words) > 12:
+                assert words in source, (code, words)
+
+
+def test_speech_tool_warnings_in_turkish():
+    from bist_harness.mcp_server import server
+
+    low = server.LOW_TRANSCRIPT_WARNING.format(wer=0.31)
+    no_rate = server.NO_RATE_SERIES_WARNING.format(series="fed_target")
+    assert labels.tool_text_tr(low) == (
+        "Video dökümünün kalitesi düşük (resmî metne göre kelime hata oranı 0,31 > 0,15)."
+    )
+    assert labels.tool_text_tr(no_rate) == (
+        "fed_target serisi veri anlık görüntüsünde yok; bu konuşmadaki faiz iddiaları "
+        "doğrulanamıyor."
+    )
+
+
+def test_unknown_warning_has_one_prefix_only():
+    assert labels.tool_text_tr("Odd") == "Araç uyarısı (İngilizce): Odd"
+    assert labels.warning_line("Odd") == "Araç uyarısı (İngilizce): Odd"
+    assert labels.block_line("Odd") == "Engel (İngilizce): Odd"
+    assert labels.block_line("no quality check was run") == (
+        "Engel: Veri kalitesi denetimi çalışmadı."
+    )
+    assert labels.warning_line("FEW_TRADES") == "Uyarı: Az işlem: sonuç güvenilir değil."
+    for line in (labels.warning_line("Odd"), labels.block_line("Odd")):
+        assert line.count(":") == 1
+
+
+# Validator problem sentences (harness/validator.py) shown on the page.
+PROBLEMS = [
+    (
+        "sentence 2 cites no evidence item: 'Fiyat yükseldi.'",
+        "2. cümle hiçbir kanıt etiketi göstermiyor: 'Fiyat yükseldi.'",
+    ),
+    ("E9 is not an evidence item", "E9 kanıt listesinde yok."),
+    ("E3 is not in the committed evidence set", "E3 kesinleşmiş kanıtlar arasında değil."),
+    (
+        "number 12.3 is not in the committed evidence or the question",
+        "12,3 sayısı kesinleşmiş kanıtlarda ya da soruda yok.",
+    ),
+    (
+        "date 2024-05-02 is not in the committed evidence or the question",
+        "2024-05-02 tarihi kesinleşmiş kanıtlarda ya da soruda yok.",
+    ),
+    (
+        "sentence 3: number -4.5 is not in the items it cites (E1, E2) or the question",
+        "3. cümle: -4,5 sayısı cümlenin gösterdiği kanıtlarda (E1, E2) ya da soruda yok.",
+    ),
+    (
+        "sentence 1: date 2024-01-02 is not in the items it cites (E4) or the question",
+        "1. cümle: 2024-01-02 tarihi cümlenin gösterdiği kanıtlarda (E4) ya da soruda yok.",
+    ),
+    (
+        "number 50 is a number of an unverified speech claim (observed only, not evidence)",
+        "50 sayısı doğrulanmamış bir konuşma iddiasından geliyor (yalnız gözlenen, kanıt değil).",
+    ),
+    ("advice or prediction language: 'should'", "Tavsiye ya da tahmin dili: 'should'."),
+    (
+        "company or ticker not in the evidence: THYAO",
+        "Kanıtlarda olmayan şirket ya da hisse: THYAO.",
+    ),
+    (
+        "action 'BUY' is not one of the eligible actions: WATCH, HOLD",
+        "'BUY' etiketi izin verilen etiketlerden biri değil: WATCH, HOLD.",
+    ),
+    (
+        "the disclaimer line is missing: 'Not investment advice.'",
+        "Yasal uyarı satırı eksik: 'Not investment advice.'",
+    ),
+    (
+        "the default-period note is missing: 'Period: default.'",
+        "Varsayılan dönem notu eksik: 'Period: default.'",
+    ),
+    (
+        "the default-period note is present but the question gave a period",
+        "Soru bir dönem verdiği hâlde varsayılan dönem notu var.",
+    ),
+    (
+        "a period note that does not fit the question is present",
+        "Soruya uymayan bir dönem notu var.",
+    ),
+    (
+        "the reply is not a JSON object with a string action and explanation",
+        "Cevap, metin olarak bir etiket ve açıklama içeren bir JSON nesnesi değil.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PROBLEMS)
+def test_validator_problem_in_turkish(text, expected):
+    assert labels.problem_tr(text) == expected
+
+
+def test_unknown_validator_problem_is_none():
+    assert labels.problem_tr("something the validator never said") is None
+
+
+def test_real_validator_problems_all_translate():
+    from bist_harness.harness import validator
+    from bist_harness.harness.evidence import Evidence
+
+    evidence = [Evidence("E1", "t", "r", "f", 1.0, "Bir.", True)]
+    found = validator.validate_explanation(
+        "THYAO should rise 12.3 on 2024-05-02 [E9]. Second sentence.",
+        action="BUY",
+        eligible=["WATCH"],
+        evidence=evidence,
+        question="q",
+        language="en",
+        defaulted_period=True,
+    )
+    assert len(found) >= 6
+    for problem in [*found, validator.NOT_JSON]:
+        assert labels.problem_tr(problem) is not None, problem
