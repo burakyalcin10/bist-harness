@@ -33,7 +33,10 @@ LARGE_BYTES = 10 * 1024 * 1024
 CODE_PATHS = ["src", "scripts", "configs", "pyproject.toml", "uv.lock", "README.md", "docs/demo.md"]
 BINARY_SUFFIXES = {".safetensors", ".parquet", ".sqlite", ".npy", ".bin", ".gguf"}
 IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
-CGNAT = ipaddress.ip_network("100.64.0.0/10")
+BLOCKED_NETS = [
+    ipaddress.ip_network(n)
+    for n in ("100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+]
 UNIVERSE_NOTE = (
     "The study universe is the 30 stocks of the assignment PDF (section 5). Reference peers "
     "appear inside sector rankings only and are never single-stock analysis targets."
@@ -70,6 +73,9 @@ class Inputs:
     commit: str
     secrets: list[str]
     code_files: list[str] | None = None
+    allow_no_endpoint: bool = False
+    allow_dirty: bool = False
+    dirty_files: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 
@@ -120,6 +126,19 @@ def _git_code_files(repo: Path) -> list[str]:
     return [line for line in done.stdout.splitlines() if line.strip()]
 
 
+def dirty_code_files(repo: Path) -> list[str]:
+    """Tracked files under the code paths that differ from HEAD (staged or not)."""
+    done = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no", "--", *CODE_PATHS],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return [line[3:].strip() for line in done.stdout.splitlines() if line.strip()]
+
+
 def _git_commit(repo: Path) -> str:
     done = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
@@ -160,8 +179,8 @@ def _scan(stage: Path, secrets: list[str]) -> None:
                     ip = ipaddress.ip_address(".".join(match.groups()))
                 except ValueError:
                     continue
-                if ip in CGNAT:
-                    kind = "an IPv4 address in 100.64.0.0/10"
+                if any(ip in net for net in BLOCKED_NETS):
+                    kind = "a private or tailnet IPv4 address"
                     break
         if kind:
             raise SubmissionRefused(
@@ -228,9 +247,11 @@ def _stage(stage: Path, inp: Inputs) -> dict:
         "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "universe_note": UNIVERSE_NOTE,
         "model_tag": card.get("tag"),
+        "address_scan": "full" if inp.secrets else "partial",
         "code": {
             "description": "Python source: tool definitions, agent/harness code, run scripts.",
             "git_commit": inp.commit,
+            "dirty": bool(inp.dirty_files),
             "files": files["code"],
         },
         "finetune": {
@@ -286,6 +307,17 @@ _SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "wsp")
 def build(out: Path, inp: Inputs) -> dict:
     """Stage, scan, then publish into ``out`` (an existing README.md there is kept)."""
     out = Path(out)
+    if not inp.secrets and not inp.allow_no_endpoint:
+        raise SubmissionRefused(
+            "Refusing to build the submission: no remote model endpoint is configured "
+            "(BIST_LLM_BASE_URL is unset or loopback), so the address scan would be "
+            "incomplete. Configure it, or pass --allow-no-endpoint to accept a partial scan."
+        )
+    if inp.dirty_files and not inp.allow_dirty:
+        raise SubmissionRefused(
+            "Refusing to build the submission: tracked code files differ from HEAD "
+            f"({', '.join(inp.dirty_files[:5])}). Commit them, or pass --allow-dirty."
+        )
     stage = out.parent / f"{out.name}.building"
     if stage.exists():
         shutil.rmtree(stage)
@@ -326,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-dir", type=Path, default=sprint5 / "runs" / "finetune-r16-e2")
     parser.add_argument("--adapter-dir", type=Path, default=None)
     parser.add_argument("--wsp-dir", type=Path, default=ROOT / "runs" / "wsp-edits")
+    parser.add_argument("--allow-no-endpoint", action="store_true")
+    parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
@@ -366,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
         card=model_card.model_card(model_card.DEPLOYED_TAG, adapter_dir),
         commit=_git_commit(ROOT),
         secrets=_secrets(),
+        allow_no_endpoint=args.allow_no_endpoint,
+        allow_dirty=args.allow_dirty,
+        dirty_files=dirty_code_files(ROOT),
     )
     try:
         manifest = build(args.out, inp)
@@ -377,7 +414,10 @@ def main(argv: list[str] | None = None) -> int:
     for section in _SECTIONS:
         print(f"  {section}: {len(manifest[section]['files'])} files")
     print(f"  adapter sha256: {manifest['adapter']['adapter_sha256']}")
-    print("  address scan: passed")
+    if manifest["address_scan"] == "full":
+        print("  address scan: passed")
+    else:
+        print("  address scan: partial (no remote endpoint configured)")
     return 0
 
 

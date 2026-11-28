@@ -161,7 +161,7 @@ def test_refuses_host_only_and_tailnet_and_cgnat_ip(inputs, tmp_path):
         _w(inputs.repo / "scripts/run.py", bad + "\n")
         with pytest.raises(bs.SubmissionRefused):
             bs.build(tmp_path / "submission", inputs)
-    _w(inputs.repo / "scripts/run.py", "ip 100.200.1.1 or 10.0.0.1\n")  # outside 100.64/10
+    _w(inputs.repo / "scripts/run.py", "ip 100.200.1.1 or 8.8.8.8\n")  # outside 100.64/10
     bs.build(tmp_path / "submission", inputs)
 
 
@@ -185,3 +185,59 @@ def test_rebuild_replaces_output_and_keeps_readme(inputs, tmp_path):
     bs.build(out, inputs)
     assert (out / "README.md").read_text(encoding="utf-8") == "keep"
     assert not (out / "old").exists()
+
+
+def test_refuses_private_ipv4_ranges(inputs, tmp_path):
+    for bad in ("192.168.1.20", "10.1.2.3", "172.20.0.5"):
+        _w(inputs.repo / "scripts/run.py", f"host = '{bad}'\n")
+        with pytest.raises(bs.SubmissionRefused):
+            bs.build(tmp_path / "submission", inputs)
+    _w(inputs.repo / "scripts/run.py", "host = '127.0.0.1'\n")
+    bs.build(tmp_path / "submission", inputs)
+
+
+def test_no_endpoint_fails_closed_unless_allowed(inputs, tmp_path):
+    inputs.secrets = []
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(tmp_path / "submission", inputs)
+    assert "--allow-no-endpoint" in str(err.value)
+    assert not (tmp_path / "submission" / "submission.json").exists()
+    inputs.allow_no_endpoint = True
+    assert bs.build(tmp_path / "submission", inputs)["address_scan"] == "partial"
+
+
+def test_full_scan_recorded(inputs, tmp_path):
+    assert bs.build(tmp_path / "submission", inputs)["address_scan"] == "full"
+
+
+def test_dirty_tree_refused_unless_allowed(inputs, tmp_path):
+    inputs.dirty_files = ["src/pkg/mod.py"]
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(tmp_path / "submission", inputs)
+    assert "--allow-dirty" in str(err.value)
+    inputs.allow_dirty = True
+    assert bs.build(tmp_path / "submission", inputs)["code"]["dirty"] is True
+    inputs.dirty_files = []
+    assert bs.build(tmp_path / "submission", inputs)["code"]["dirty"] is False
+
+
+def test_dirty_code_files_sees_tracked_changes_only(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "r"
+    _w(repo / "src/a.py", "1\n")
+    _w(repo / "notes.txt", "n\n")
+
+    def git(*args):
+        base = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run([*base, *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "x")
+    assert bs.dirty_code_files(repo) == []
+    _w(repo / "notes.txt", "changed\n")
+    _w(repo / "src/new.py", "untracked\n")
+    assert bs.dirty_code_files(repo) == []
+    _w(repo / "src/a.py", "2\n")
+    assert bs.dirty_code_files(repo) == ["src/a.py"]
