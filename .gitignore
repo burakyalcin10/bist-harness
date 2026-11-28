@@ -22,3 +22,7 @@ tools/llama.cpp/
 # Speech preparation: audio and the transcripts as published stay out of git (EC-017)
 data/speech/audio/
 data/speech/pdf/
+
+# Submission package: built by scripts/build_submission.py; only its README is tracked
+submission/*
+!submission/README.md
