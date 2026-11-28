@@ -484,3 +484,28 @@ def test_teacher_sector_targets_keep_the_frozen_20_day_horizon():
     assert "rank_sector_relative_strength" in text
     assert '\\"horizon_days\\": 20' in text or '"horizon_days": 20' in text
     assert "60" not in text.split("horizon_days")[1][:6]
+
+
+def _executed_sector_horizons(analysis) -> list[int]:
+    return [
+        c.arguments["horizon_days"]
+        for c in analysis.tool_calls
+        if c.tool == "rank_sector_relative_strength" and c.source == "model"
+    ]
+
+
+def test_teacher_run_executes_horizon_20_for_an_explicit_six_month_period():
+    """The teacher path opts out of the period-horizon rewrite: the executed call is 20."""
+    question, teacher_gold = SECTOR_ONLY
+    teacher = TeacherClient(teacher_gold, question_id="t-0001")
+    analysis = machine.run_analysis(
+        question, teacher, call_tool=real_tools, today=TODAY, period_horizon=False
+    )
+    assert _executed_sector_horizons(analysis) == [20]
+    live = machine.run_analysis(
+        question,
+        TeacherClient(teacher_gold, question_id="t-0002"),
+        call_tool=real_tools,
+        today=TODAY,
+    )
+    assert _executed_sector_horizons(live) == [60]

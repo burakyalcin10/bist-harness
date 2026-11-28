@@ -257,6 +257,7 @@ def run_analysis(
     constrained_tools: bool = False,
     roles: bool = False,
     observer: Callable[[str, object], None] | None = None,
+    period_horizon: bool = True,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -269,6 +270,9 @@ def run_analysis(
     stock at BUILD_EVIDENCE: they are kept in that state's trail record and appended to the
     shown answer after it was validated. No prompt and no evidence given to the gate or the
     explanation step changes (``harness.memory``).
+
+    ``period_horizon=False`` keeps the model's sector horizon as proposed (the fine-tuning
+    teacher's frozen 20-day window); the live harness leaves it on.
 
     ``constrained_tools=True`` (EC-056) makes every tool turn a JSON content turn under the
     intent-bound schema of ``harness.constrain``; off, the requests are unchanged.
@@ -406,6 +410,7 @@ def run_analysis(
                     constrained=constrained_tools,
                     roles=roles,
                     speech_sources=named_sources,
+                    period_horizon=period_horizon,
                 )
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
@@ -707,6 +712,7 @@ def _model_state(
     constrained: bool = False,
     roles: bool = False,
     speech_sources: list[str] | None = None,
+    period_horizon: bool = True,
 ) -> None:
     """One model turn in a tool state: propose, check and execute; retry, then fall back.
 
@@ -784,7 +790,11 @@ def _model_state(
                 rejected += 1
                 errors.append(message)
                 continue
-            adjusted = with_period_horizon(proposal.name, arguments, intent)
+            adjusted = (
+                with_period_horizon(proposal.name, arguments, intent)
+                if period_horizon
+                else arguments
+            )
             if adjusted != arguments:
                 horizon_adjusted.append(
                     {"from": arguments["horizon_days"], "to": adjusted["horizon_days"]}

@@ -198,7 +198,11 @@ def _run(question: gen.GenQuestion, call_tool: ToolCaller):
     before = set(session._LIVE)
     try:
         analysis = machine.run_analysis(
-            question.text, teacher, call_tool=call_tool, today=question.today
+            question.text,
+            teacher,
+            call_tool=call_tool,
+            today=question.today,
+            period_horizon=False,
         )
     finally:  # a build runs hundreds of questions: drop each finished run from memory
         for key in set(session._LIVE) - before:
