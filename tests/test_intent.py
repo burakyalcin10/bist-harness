@@ -1104,3 +1104,76 @@ def test_a_relative_period_makes_the_sector_horizon_explicit():
     )
     assert not intent.defaulted_period
     assert sector_horizon(intent) == 60
+
+
+# --- Task 10 fix round 1 -------------------------------------------------------------
+@pytest.mark.parametrize(
+    "question",
+    [
+        "ASELS 2000 TL ile kaç lot alınır",
+        "ASELS 2024 adet hisse",
+        "ASELS 2024 sonrası getirisi",
+        "ASELS 1.2000 TL",
+        "ASELS 2025 lot",
+        "ASELS %2025 arttı",
+        "ASELS since 2024",
+        "ASELS nasıl gitti 2024",
+    ],
+)
+def test_a_number_that_is_not_a_cued_year_is_no_period(question):
+    intent = ask_on(question, ticker="ASELS")
+    assert intent.defaulted_period and "period" not in intent.grounded
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "2025 yılının son 3 ayında ASELS",
+        "ASELS in the last 5 days of 2025",
+        "ASELS last 3 months of 2024",
+        "ASELS 2025'te son 3 ay",
+    ],
+)
+def test_a_counted_phrase_with_a_year_keeps_the_default(question):
+    intent = ask_on(question, ticker="ASELS")
+    assert intent.defaulted_period and "period" not in intent.grounded
+
+
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("ASELS 2025 yılında nasıl gitti", "2025-01-01", "2025-12-31"),
+        ("ASELS 2025 yılı boyunca", "2025-01-01", "2025-12-31"),
+        ("ASELS during 2025", "2025-01-01", "2025-12-31"),
+        ("ASELS for 2025", "2025-01-01", "2025-12-31"),
+        ("ASELS 2025'de nasıl gitti", "2025-01-01", "2025-12-31"),
+        ("ASELS 2025'te.", "2025-01-01", "2025-12-31"),
+    ],
+)
+def test_cued_years(question, start, end):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, end, False)
+
+
+@pytest.mark.parametrize(
+    ("question", "start"),
+    [
+        ("ASELS son 6 ayda ne oldu", "2026-05-28"),
+        ("ASELS son 3 ayın getirisi", "2026-08-28"),
+        ("ASELS son iki yılı", "2024-11-28"),
+        ("ASELS son 90 günde", "2026-08-30"),
+        ("ASELS son bir yılda", "2025-11-28"),
+        ("ASELS son üç ay", "2026-08-28"),
+        ("ASELS son altı ay", "2026-05-28"),
+        ("ASELS son on iki ay", "2025-11-28"),
+    ],
+)
+def test_inflected_counted_phrases(question, start):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, LIVE_TODAY, False)
+
+
+def test_a_window_equal_to_the_default_still_counts_as_named():
+    intent = ask_on("ASELS son 90 gün", ticker="ASELS")
+    assert intent.start == "2026-08-30" and intent.defaulted_period is False
+    assert intent.grounded["period"][1] == ["2026-08-30", LIVE_TODAY]

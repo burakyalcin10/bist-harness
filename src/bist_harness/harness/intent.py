@@ -907,16 +907,51 @@ def parse_intent(
 # names no date. The window ends today (the run's ``today`` is already capped to the data end).
 _NUMBER_WORDS = {
     "bir": 1, "iki": 2, "uc": 3, "dort": 4, "bes": 5, "alti": 6, "yedi": 7, "sekiz": 8,
-    "dokuz": 9, "on": 10, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "a": 1, "an": 1,
+    "dokuz": 9, "on": 10, "on bir": 11, "on iki": 12, "one": 1, "two": 2, "three": 3,
+    "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "a": 1, "an": 1,
 }  # fmt: skip
 _COUNT = r"(\d{1,2}|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
 _REL_COUNTED = re.compile(
-    rf" (?:son|last|past|previous) {_COUNT} (yil|years?|ay|months?|hafta|weeks?|gun|days?)(?= )"
+    rf" (?:son|last|past|previous) {_COUNT} "
+    r"(yil[a-z]*|years?|ay[a-z]*|months?|hafta[a-z]*|weeks?|gun[a-z]*|days?)(?= )"
 )
-_REL_YEAR = re.compile(r" (?:yillik|gecen yil|last year|past year|annual|annually|1 yillik) ")
+_REL_YEAR = re.compile(r" (?:yillik|gecen yil|last year|past year|annual|annually) ")
 _REL_YTD = re.compile(r" (?:bu yil|this year|year to date|ytd|yil basindan beri) ")
-_BARE_YEAR = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})(?![0-9])")
+# A year is a number of four digits not glued to digits, "." or "," ("1.2000 TL").
+_YEAR_TOKEN = re.compile(r"(?<![0-9.,])((?:19|20)[0-9]{2})(?![0-9]|[.,][0-9])")
+# What follows a number that is an amount, a count or a date cue, not a year.
+_NOT_YEAR_NEXT = frozenset(
+    "tl lira try adet lot hisse sonra sonrasi oncesi once since after before usd dolar".split()
+)
+_YEAR_WORD_NEXT = frozenset("yil yili yilinda yilinin yilini yilina yilindan".split())
+_CASE_AFTER_YEAR = re.compile(r"['’](?:te|de|da|ta|ten|den|dan|tan|nin|nun|in|un)(?![a-z])", re.I)
+
+
+def _year_mentions(question: str, today_year: int, *, cued: bool) -> list[int]:
+    """The plausible years (2020..this year) the question writes. ``cued`` keeps only those
+    with a year cue: a Turkish case suffix ("2025'te"), "2025 yılında", or an English "in /
+    during / for 2025". A year before "TL", "adet", "sonrası", "%", "since"... never counts."""
+    years = []
+    for m in _YEAR_TOKEN.finditer(question):
+        year = int(m[1])
+        if not 2020 <= year <= today_year:
+            continue
+        after_raw = question[m.end() :]
+        after = fold_text(after_raw).split()
+        if after_raw.startswith("%") or (after and after[0] in _NOT_YEAR_NEXT):
+            continue
+        if cued:
+            before = fold_text(question[: m.start()]).split()
+            has_cue = (
+                _CASE_AFTER_YEAR.match(after_raw)
+                or (after and after[0] in _YEAR_WORD_NEXT and not after_raw.startswith("'"))
+                or (before and before[-1] in ("in", "during", "for"))
+            )
+            if not has_cue:
+                continue
+        years.append(year)
+    return years
 
 
 def _shift_back(end: date, *, years: int = 0, months: int = 0) -> date:
@@ -928,9 +963,14 @@ def _shift_back(end: date, *, years: int = 0, months: int = 0) -> date:
 
 
 def relative_period(question: str, today: str) -> tuple[str, str] | None:
-    """The (start, end) a relative phrase of the question names, else None."""
+    """The (start, end) a relative phrase or a cued year of the question names, else None.
+
+    A counted or relative phrase together with a year ("last 3 months of 2024") names no
+    window here: the model's period or the default stays.
+    """
     folded = fold_text(question)
     end = date.fromisoformat(today)
+    window = None
     counted = _REL_COUNTED.search(folded)
     if counted:
         raw, unit = counted.groups()
@@ -945,15 +985,18 @@ def relative_period(question: str, today: str) -> tuple[str, str] | None:
             start = end - timedelta(weeks=n)
         else:
             start = end - timedelta(days=n)
-        return start.isoformat(), end.isoformat()
-    if _REL_YEAR.search(folded):
-        return (end - timedelta(days=365)).isoformat(), end.isoformat()
-    if _REL_YTD.search(folded):
-        return date(end.year, 1, 1).isoformat(), end.isoformat()
-    years = sorted({int(y) for y in _BARE_YEAR.findall(folded)})
-    if years and years[0] <= end.year:
-        last = min(years[-1], end.year)
-        return date(years[0], 1, 1).isoformat(), min(date(last, 12, 31), end).isoformat()
+        window = (start, end)
+    elif _REL_YEAR.search(folded):
+        window = (end - timedelta(days=365), end)
+    elif _REL_YTD.search(folded):
+        window = (date(end.year, 1, 1), end)
+    if window is not None:
+        if _year_mentions(question, end.year, cued=False):
+            return None
+        return window[0].isoformat(), window[1].isoformat()
+    years = sorted(set(_year_mentions(question, end.year, cued=True)))
+    if years:
+        return date(years[0], 1, 1).isoformat(), min(date(years[-1], 12, 31), end).isoformat()
     return None
 
 
@@ -969,7 +1012,7 @@ def _apply_relative_period(intent: Intent, question: str, today: str) -> Intent:
     if named_dates_in_order(question):
         return intent
     window = relative_period(question, today)
-    if window is None or window == (intent.start, intent.end):
+    if window is None:
         return intent
     # The model's own bounds, when grounding dropped them (else it gave none).
     given = [intent.grounded.get(key, [None])[0] for key in ("start", "end")]
