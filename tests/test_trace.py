@@ -267,3 +267,52 @@ def test_cli_store_option_reads_another_store(tmp_path, capsys):
     argv = ["--store", str(tmp_path / "t.sqlite"), "--analysis", analysis.analysis_id]
     assert trace_export.main([*argv, "--out", str(out)]) == 0
     assert "trail" in json.loads(out.read_text(encoding="utf-8"))
+
+
+def _sector_client():
+    """A model that proposes the canonical calls but a 20-day sector window."""
+    from bist_harness.harness import machine
+    from bist_harness.harness.routes import ALLOWED_TOOLS, ROUTES
+
+    from .test_machine import call, make_intent
+
+    sector = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking")
+    script = [intent(scenario="SECTOR_LAGGARD", ticker=None, sector="Banking", start="2025-01-02")]
+    for state in ROUTES["SECTOR_LAGGARD"]:
+        if not ALLOWED_TOOLS[state] or state in machine.HARNESS_STATES:
+            continue
+        calls = machine.canonical_calls(state, sector, period_horizon=False)
+        script += [[call(n, **a) for n, a in calls]] * (1 if calls else 2)
+    return ScriptedClient(*script)
+
+
+def test_export_shows_intent_model_arguments_and_answer_by(tmp_path):
+    conn = db.connect(tmp_path / "t.sqlite")
+    analysis = demo.run_question(
+        "Which banks lagged between 2025-01-02 and 2025-06-30?",
+        client=_sector_client(),
+        conn=conn,
+        call_tool=FakeTools(),
+        today="2026-11-28",
+    )
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert out["intent"]["sector"] == "Banking" and "scenario" in out["intent"]
+    assert out["answer_by"] in ("model", "harness")
+    sector_calls = [t for t in out["tool_calls"] if t["tool"] == "rank_sector_relative_strength"]
+    assert sector_calls and sector_calls[0]["arguments"]["horizon_days"] == 60
+    assert sector_calls[0]["model_arguments"]["horizon_days"] == 20
+    others = [t for t in out["tool_calls"] if t["tool"] != "rank_sector_relative_strength"]
+    assert others and all("model_arguments" not in t for t in others)
+
+
+def test_answer_by_is_harness_for_a_fixed_answer(tmp_path):
+    conn = db.connect(tmp_path / "t.sqlite")
+    analysis = demo.run_question(
+        "Write me a poem",
+        client=ScriptedClient(intent(scenario="OUT_OF_SCOPE", ticker=None, start=None, end=None)),
+        conn=conn,
+        call_tool=FakeTools(),
+        today=TODAY,
+    )
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert out["outcome"] == "OUT_OF_SCOPE" and out["answer_by"] == "harness"

@@ -17,7 +17,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from bist_harness.harness import model_card, session, trace
+from bist_harness.harness import machine, model_card, session, trace
 from bist_harness.storage import db
 
 LABEL = "descriptive demonstration"
@@ -50,6 +50,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         "SELECT explanation FROM analyses WHERE analysis_id = ?", (analysis_id,)
     ).fetchone()[0]
     today = session_today(conn, analysis_id)
+    model_arguments = _model_arguments(analysis)
     out = {
         "trace_version": trace.TRACE_VERSION,
         "analysis_id": analysis.analysis_id,
@@ -59,6 +60,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
             for k, v in model_card.model_card(analysis.model).items()
             if k != "method" or v is not None
         },
+        "intent": analysis.intent,
         "system_prompts": system_prompts,
         "calls": calls,
         "tool_calls": [
@@ -67,6 +69,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
                 "state": c.state,
                 "tool": c.tool,
                 "arguments": c.arguments,
+                **({"model_arguments": model_arguments[c.seq]} if c.seq in model_arguments else {}),
                 "output": c.output,
                 "allowed": c.allowed,
                 "source": c.source,
@@ -78,6 +81,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
             {"state": r.state, "status": r.status, "detail": r.detail} for r in analysis.trail
         ],
         "final_answer": analysis.answer or explanation,
+        "answer_by": machine.answer_by(analysis),
         "outcome": analysis.outcome,
         "timestamps": {
             "analysis_start": analysis.created_at,
@@ -99,6 +103,25 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         "label": LABEL if today and today >= LABEL_FROM else None,
     }
     return trace.scrub(out)
+
+
+def _model_arguments(analysis) -> dict[int, dict]:
+    """``{seq: arguments the model proposed}`` for the calls the harness adjusted: the sector
+    horizon rewritten to the asked period's (the trail's ``horizon_adjusted``)."""
+    found: dict[int, dict] = {}
+    for record in analysis.trail:
+        pending = list((record.detail or {}).get("horizon_adjusted") or [])
+        for call in analysis.tool_calls:
+            if not pending:
+                break
+            if (
+                call.state == record.state
+                and call.source == "model"
+                and call.tool == "rank_sector_relative_strength"
+                and call.arguments.get("horizon_days") == pending[0]["to"]
+            ):
+                found[call.seq] = {**call.arguments, "horizon_days": pending.pop(0)["from"]}
+    return found
 
 
 def session_today(conn: sqlite3.Connection, analysis_id: str) -> str | None:

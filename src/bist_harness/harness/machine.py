@@ -58,6 +58,7 @@ from bist_harness.llm.client import ToolCall
 from bist_harness.speech import grounding as speech_grounding
 from bist_harness.tools.events import SINGLE_DIRECTION
 from bist_harness.tools.schemas import (
+    ACTIONS,
     REVERSAL_EVENT_TYPES,
     STRATEGY_VARIANTS,
     to_ollama_tools,
@@ -162,6 +163,26 @@ GateFn = Callable[[session.Analysis, Any], Any]  # (analysis, evidence) -> resul
 ExplainFn = Callable[..., Any]  # (analysis, client, evidence, gate) -> None or result
 # Optional attributes of an explain result that are recorded in the state trail.
 EXPLANATION_DETAIL = ("eligible", "attempts", "fallback", "problems")
+
+
+def answer_by(analysis: session.Analysis, *, free_text: bool = False) -> str | None:
+    """Who wrote the final answer: ``"model"`` (the explanation turn) or ``"harness"`` (a
+    fixed refusal, out-of-scope, unsafe or model-unavailable text, or the templated
+    fallback). ``None`` while there is no answer. ``free_text``: experiments A and B, where
+    the model's reply is the answer. One rule for the evaluation records and the trace export.
+    """
+    if analysis.answer is None:
+        return None
+    if analysis.outcome == MODEL_UNAVAILABLE:
+        return "harness"
+    if free_text:
+        return "model"
+    conclusions = tuple(a for a in ACTIONS if a != "ANALYSIS_UNSAFE")
+    if analysis.outcome in conclusions or analysis.outcome == COMPLETED:
+        explained = [r for r in analysis.trail if r.state == "GENERATE_EXPLANATION"]
+        fallback = any(r.detail.get("fallback") is True for r in explained)
+        return "harness" if fallback else "model"
+    return "harness"
 
 
 # --- counters for the evaluation (Task 9) --------------------------------------------

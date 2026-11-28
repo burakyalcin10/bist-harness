@@ -330,17 +330,7 @@ def run_stateful(
 
 # --- the record ----------------------------------------------------------------------------
 def _answer_by(experiment: str, analysis) -> str | None:
-    if analysis.answer is None:
-        return None
-    if analysis.outcome == machine.MODEL_UNAVAILABLE:
-        return "harness"
-    if experiment in ("A", "B"):
-        return "model"
-    if analysis.outcome in metrics.CONCLUSIONS or analysis.outcome == machine.COMPLETED:
-        explained = [r for r in analysis.trail if r.state == "GENERATE_EXPLANATION"]
-        fallback = any(r.detail.get("fallback") is True for r in explained)
-        return "harness" if fallback else "model"
-    return "harness"  # a fixed refusal, out-of-scope or unsafe answer
+    return machine.answer_by(analysis, free_text=experiment in ("A", "B"))
 
 
 def make_record(
