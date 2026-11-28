@@ -249,3 +249,12 @@ def test_client_secrets_has_no_empty_entries_for_an_empty_base_url():
 
     for url in ("", None, "   "):
         assert all(s.strip() for s in client_secrets(C(url)))
+
+
+def test_export_carries_the_state_trail_with_details(tmp_path):
+    analysis, conn, _ = _run(tmp_path, today="2026-11-28")
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert out["trail"] == [
+        {"state": r.state, "status": r.status, "detail": r.detail} for r in analysis.trail
+    ]
+    assert any(r["detail"].get("attempts") for r in out["trail"])

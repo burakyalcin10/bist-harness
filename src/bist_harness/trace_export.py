@@ -74,6 +74,9 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
             }
             for c in analysis.tool_calls
         ],
+        "trail": [
+            {"state": r.state, "status": r.status, "detail": r.detail} for r in analysis.trail
+        ],
         "final_answer": analysis.answer or explanation,
         "outcome": analysis.outcome,
         "timestamps": {
