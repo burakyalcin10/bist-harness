@@ -290,3 +290,49 @@ def test_cidr_notation_is_not_an_address(inputs, tmp_path):
 def test_wheel_file_names_are_not_addresses(inputs, tmp_path):
     _w(inputs.repo / "scripts/run.py", "url = 'x/nvidia_curand_cu12-10.3.9.90-py3-none.whl'\n")
     bs.build(tmp_path / "submission", inputs)
+
+
+CAUGHT = [
+    "http://10.1.2.3/v1/chat",
+    "user@10.1.2.3/",
+    "host is 100.101.102.103.",
+    'api_version = "100.101.102.103"',
+    "endpoint_version: 100.101.102.103",
+    "node-10.1.2.3",
+    "x-10.1.2.3",
+    "BASE_IP_10.1.2.3",
+    "http://10.1.2.3:11434/api",
+    "host=10.1.2.3",
+    "'10.1.2.3'",
+    "100.101.102.103 is the box",
+    "ip=10.1.2.3/24/extra",
+    "see http://192.168.1.20/24",
+    "foo.10.1.2.3",
+]
+NOT_CAUGHT = [
+    'version = "10.3.9.90"',
+    '"version": "10.3.9.90"',
+    "pkg==10.3.9.90",
+    "pkg>=10.3.9.90",
+    "pkg~=10.3.9.90",
+    "nvidia_curand_cu12-10.3.9.90-py3-none-win_amd64.whl",
+    "nvidia_curand_cu12-10.3.9.90.tar.gz",
+    "ip=10.1.2.3/24",
+    '"100.64.0.0/10"',
+    "host = '127.0.0.1'",
+    "build 10.1.2.3.4",
+    "v 8.8.8.8 and 100.200.1.1",
+]
+
+
+@pytest.mark.parametrize("line", CAUGHT)
+def test_scan_catches(line, tmp_path):
+    _w(tmp_path / "f.txt", f"prefix\n{line}\nsuffix\n")
+    with pytest.raises(bs.SubmissionRefused):
+        bs._scan(tmp_path, ["gateway.example.test"])
+
+
+@pytest.mark.parametrize("line", NOT_CAUGHT)
+def test_scan_lets_through(line, tmp_path):
+    _w(tmp_path / "f.txt", f"prefix\n{line}\nsuffix\n")
+    bs._scan(tmp_path, ["gateway.example.test"])

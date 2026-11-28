@@ -8,8 +8,11 @@ adapter/ (the LoRA adapter only, no base weights), rag/ (knowledge-base document
 metadata), traces/ (the scenario Q&A records), wsp/ (side experiment). Every file is copied
 and hashed (SHA-256). The build is staged and scanned first; it refuses (non-zero exit, no
 address printed) if a copied text file holds the configured model address, a tailnet name or
-an IPv4 in 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16 (dotted numbers
-after `version =`, `"version":` or `==` are version strings, not addresses). Binary files
+an IPv4 in 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16
+is refused. Not addresses (skipped): a dotted number after a bare `version` key
+(`version = "x"`, `"version": "x"`) or after `==`, `>=`, `<=`, `~=`, `!=`; one with a fifth dotted
+part; one in a wheel or sdist name (`-10.3.9.90-py3`, `-10.3.9.90.tar`); one in CIDR notation
+(`/NN` not followed by more path). A number after `://` or `@` is always checked. Binary files
 (safetensors, parquet, sqlite) are hashed, not scanned. `--check-only` runs the scan and
 builds nothing.
 """
@@ -35,7 +38,11 @@ sys.path.insert(0, str(ROOT / "src"))
 LARGE_BYTES = 10 * 1024 * 1024
 CODE_PATHS = ["src", "scripts", "configs", "pyproject.toml", "uv.lock", "README.md", "docs/demo.md"]
 BINARY_SUFFIXES = {".safetensors", ".parquet", ".sqlite", ".npy", ".bin", ".gguf"}
-IPV4 = re.compile(r"(?<![\w.\-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
+IPV4 = re.compile(r"(?<!\d)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)")
+_AFTER_LONGER = re.compile(r"\.\d")  # a fifth dotted part: a version, not an address
+_BEFORE_LONGER = re.compile(r"\d\.$")
+_AFTER_CIDR = re.compile(r"/\d{1,2}(?![\w/])")
+_AFTER_PACKAGE = re.compile(r"-py|-cp|\.whl|\.tar")  # wheel and sdist file names
 TAILNET_SUFFIX = ".ts" + ".net"  # split so this script does not match its own scan
 BLOCKED_NETS = [
     ipaddress.ip_network(n)
@@ -134,14 +141,24 @@ def _git_code_files(repo: Path) -> list[str]:
 def dirty_code_files(repo: Path) -> list[str]:
     """Tracked files under the code paths that differ from HEAD (staged or not)."""
     done = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no", "--", *CODE_PATHS],
+        ["git", "status", "--porcelain", "-z", "--untracked-files=no", "--", *CODE_PATHS],
         cwd=repo,
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
     )
-    return [line[3:].split(" -> ")[-1].strip() for line in done.stdout.splitlines() if line.strip()]
+    entries = done.stdout.split("\0")
+    found, i = [], 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        found.append(entry[3:])  # with -z a rename lists the new path, then the old one
+        if entry[0] in "RC":
+            i += 1
+    return found
 
 
 def _git_commit(repo: Path) -> str:
@@ -151,13 +168,25 @@ def _git_commit(repo: Path) -> str:
     return done.stdout.strip()
 
 
-_VERSION_CONTEXT = re.compile(r"""(?:version["']?\s*[:=]\s*["']?|[=!<>~]=\s*)$""", re.IGNORECASE)
+_VERSION_CONTEXT = re.compile(
+    r"""(?:(?:^|[\s{,(\[])["']?version["']?\s*[:=]\s*["']?|[=!<>~]=\s*)$""", re.IGNORECASE
+)
 
 
-def _is_version(text: str, start: int) -> bool:
-    """True if a dotted number follows `version = "`, `"version": "` or `==`/`>=`/`~=` etc."""
-    line_start = text.rfind("\n", 0, start) + 1
-    return bool(_VERSION_CONTEXT.search(text[line_start:start]))
+def _skipped(text: str, match: re.Match) -> bool:
+    """True if a dotted quad is a version, wheel name or CIDR network, not an address."""
+    line_start = text.rfind("\n", 0, match.start()) + 1
+    before = text[line_start : match.start()]
+    after = text[match.end() : match.end() + 12]
+    if before.endswith(("://", "@")):
+        return False
+    if _BEFORE_LONGER.search(before) or _AFTER_LONGER.match(after):
+        return True
+    if before.endswith("-") and _AFTER_PACKAGE.match(after):
+        return True
+    if _AFTER_CIDR.match(after):
+        return True
+    return bool(_VERSION_CONTEXT.search(before))
 
 
 def _text_of(path: Path) -> str | None:
@@ -189,7 +218,7 @@ def _scan(stage: Path, secrets: list[str]) -> None:
             kind = "a tailnet name"
         else:
             for match in IPV4.finditer(text):
-                if text[match.end() : match.end() + 1] == "/" or _is_version(text, match.start()):
+                if _skipped(text, match):
                     continue
                 try:
                     ip = ipaddress.ip_address(".".join(match.groups()))
