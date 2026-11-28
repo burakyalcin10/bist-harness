@@ -177,6 +177,15 @@ def is_informational(analysis: session.Analysis) -> bool:
     return any(r.state == "START" and r.detail.get("informational") is True for r in analysis.trail)
 
 
+def question_scenario(analysis: session.Analysis) -> str | None:
+    """The scenario the question was read as (intent turn, before a refusal turned into a
+    past-record run); the intent's own scenario for every other run."""
+    for record in analysis.trail:
+        if record.state == "START" and record.detail.get("scenario"):
+            return record.detail["scenario"]
+    return (analysis.intent or {}).get("scenario")
+
+
 def _explanation_shown(analysis: session.Analysis) -> bool:
     """The model's own explanation (not the templated fallback) follows the refusal."""
     for record in analysis.trail:

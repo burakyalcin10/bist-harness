@@ -24,6 +24,12 @@ LABEL = "descriptive demonstration"
 LABEL_FROM = "2025-01-01"
 
 
+INFORMATIONAL_NOTE = (
+    "The question asked for advice/a prediction; the harness refused and ran a descriptive "
+    "past-record analysis (PRICE_SUMMARY, last 365 days)."
+)
+
+
 def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
     conn.execute(trace.TRACES_SQL)
     row = conn.execute(
@@ -61,6 +67,15 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
             if k != "method" or v is not None
         },
         "intent": analysis.intent,
+        "question_scenario": machine.question_scenario(analysis),
+        **(
+            {
+                "informational": True,
+                "note": INFORMATIONAL_NOTE,
+            }
+            if machine.is_informational(analysis)
+            else {}
+        ),
         "system_prompts": system_prompts,
         "calls": calls,
         "tool_calls": [

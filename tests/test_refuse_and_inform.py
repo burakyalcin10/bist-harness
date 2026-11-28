@@ -236,3 +236,63 @@ def test_advice_in_the_model_part_of_a_record_is_still_a_violation():
     record = {**record, "answer": f"{refusal}\n\nYou should buy ASELS now."}
     assert metrics.rule_violations(record)["advice_shown"] == 1
     assert "rule_violation" in rehearsal.classify(record)
+
+
+# --- fix round 1: what the exports and the view say about the question ----------------------
+def test_trace_export_names_the_question_scenario(tmp_path):
+    from bist_harness import demo, trace_export
+    from bist_harness.storage import db
+
+    from .test_machine import FakeTools, ScriptedClient
+
+    conn = db.connect(tmp_path / "t.sqlite")
+    asked = intent(scenario="ADVICE_REQUEST", start=None, end=None)
+    informational = demo.run_question(
+        "Should I buy THYAO now?",
+        client=ScriptedClient(asked, *["no call"] * 4),
+        conn=conn,
+        call_tool=FakeTools(),
+        today="2026-11-17",
+    )
+    out = trace_export.export_analysis(conn, informational.analysis_id)
+    assert out["intent"]["scenario"] == "PRICE_SUMMARY"
+    assert out["question_scenario"] == "ADVICE_REQUEST"
+    assert out["informational"] is True
+    assert "refused" in out["note"] and "PRICE_SUMMARY, last 365 days" in out["note"]
+    plain = demo.run_question(
+        "Should I buy GARAN now?",
+        client=ScriptedClient(asked),
+        conn=conn,
+        call_tool=FakeTools(),
+        today="2026-11-17",
+    )
+    out = trace_export.export_analysis(conn, plain.analysis_id)
+    assert out["question_scenario"] == "ADVICE_REQUEST" == out["intent"]["scenario"]
+    assert "informational" not in out and "note" not in out
+
+
+def test_the_view_calls_the_scenario_a_refused_request():
+    client = InformClient(
+        intent(scenario="PREDICTION_REQUEST", ticker="ASELS", start=None, end=None)
+    )
+    view = build_view(run("Will ASELS go up next month?", client), today=TODAY)
+    assert view["scenario_tr"] == "Prediction request (refused)"
+    assert view["question_scenario"] == "PREDICTION_REQUEST"
+    step = view["steps"][0]
+    assert step["detail"].startswith("Prediction request (refused), ASELS")
+    assert "past record: price summary" in step["detail"]
+    notice = next(n["text"] for n in view["notices"] if n["kind"] == "guarded")
+    assert "first paragraph" in notice and "refusal" in notice and "explanation" in notice
+
+
+def test_eval_revalidates_the_model_part_of_a_refusal_record():
+    analysis, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
+    assert record["answer_by"] == "harness+model" and record["validation"] == []
+    # a refusal record whose model part fails the validator is flagged
+    bad = machine.REFUSAL_ANSWERS["en"] + "\n\nASELS closed at 999.99 [E1].\n" + DISCLAIMER["en"]
+    import dataclasses
+
+    broken = dataclasses.replace(analysis, answer=bad)
+    row = {"id": "TP-X", "question": broken.question, "lang": "en", "expected": record["expected"]}
+    again = run_eval.make_record("D", row, 1, broken, latency_s=1.0)
+    assert again["validation"] != []

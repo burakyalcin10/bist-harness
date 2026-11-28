@@ -363,12 +363,18 @@ def make_record(
     answer_by = _answer_by(experiment, analysis)
     validation: list[str] = []
     concluded = analysis.outcome not in (*REFUSALS, machine.ANALYSIS_UNSAFE)
-    if answer_by == "model" and concluded:
+    refusal_part = answer_by == "harness+model"  # the refusal line, then the model's text
+    if (answer_by == "model" and concluded) or refusal_part:
         eligible = eligible_actions(scored, evidence, quality_gate(scored, evidence))
+        text, action = analysis.answer, str(analysis.outcome)
+        if refusal_part:
+            text = text.replace(machine.REFUSAL_ANSWERS[language], "", 1).strip()
+            explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+            action = str(explained.detail.get("action"))
         # the memory section the harness appended after validation is not model text
         validation = validate_explanation(
-            harness_memory.strip_section(analysis.answer, analysis.trail, language),
-            action=str(analysis.outcome),
+            harness_memory.strip_section(text, analysis.trail, language),
+            action=action,
             eligible=eligible,
             evidence=evidence,
             question=analysis.question,

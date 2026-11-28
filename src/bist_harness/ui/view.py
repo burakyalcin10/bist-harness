@@ -18,6 +18,7 @@ from bist_harness.harness.machine import (
     OUT_OF_SCOPE,
     REFUSED_ADVICE,
     is_informational,
+    question_scenario,
 )
 from bist_harness.ui import charts
 from bist_harness.ui.labels import (
@@ -106,6 +107,15 @@ def _record(analysis: session.Analysis, state: str) -> session.StateRecord | Non
 def _detail(analysis: session.Analysis, state: str) -> dict:
     record = _record(analysis, state)
     return record.detail if record is not None and isinstance(record.detail, dict) else {}
+
+
+def _scenario_label(analysis: session.Analysis) -> str:
+    """The scenario name; a refused question that got the past record says what was asked."""
+    asked = question_scenario(analysis)
+    if is_informational(analysis):
+        return f"{SCENARIO_TR.get(asked, asked or '')} (refused)"
+    scenario = (analysis.intent or {}).get("scenario")
+    return SCENARIO_TR.get(scenario, scenario or "")
 
 
 def _outcome_label(analysis: session.Analysis) -> str:
@@ -198,10 +208,12 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
         detail = ""
         code = ""  # a harness code the page shows in small type after the detail
         if n == 1:
-            parts = [SCENARIO_TR.get(intent.get("scenario"), intent.get("scenario") or "")]
+            parts = [_scenario_label(analysis)]
+            if is_informational(analysis):
+                parts.append("past record: price summary")
             subject = _subject(intent)
             if subject:
-                parts.append(subject)
+                parts.insert(1, subject)
             if intent.get("start") and intent.get("end"):
                 parts.append(f"{intent['start']} to {intent['end']}")
             if status == "failed":
@@ -374,10 +386,11 @@ def _notices(
         notices.append(
             {
                 "kind": "guarded",
-                "text": "This is a request for advice or a prediction, so it is refused. Below the "
-                "refusal is the past record of the last year and the public disclosures of "
-                "that year, produced by the normal analysis path. It does not say what to buy "
-                "or where a price is going.",
+                "text": "This is a request for advice or a prediction. The first paragraph of the "
+                "answer is the system's refusal; the rest is the model's explanation of the "
+                "past record of the last year and the public disclosures of that year, "
+                "produced by the normal analysis path and checked by the validator. It does "
+                "not say what to buy or where a price is going.",
             }
         )
     elif outcome == REFUSED_ADVICE:
@@ -492,7 +505,8 @@ def build_view(
         "outcome_tr": _outcome_label(analysis),
         "code_line": code_line,
         "scenario": scenario,
-        "scenario_tr": SCENARIO_TR.get(scenario, scenario or ""),
+        "scenario_tr": _scenario_label(analysis),
+        "question_scenario": question_scenario(analysis),
         "intent": intent,
         "answer": answer,
         "steps": steps_of(analysis, bits),
