@@ -129,6 +129,7 @@ class JobRunner:
                     "seq": record.seq,
                     "state": record.state,
                     "tool": record.tool,
+                    "tool_tr": labels.TOOL_TR.get(record.tool, record.tool),
                     "allowed": record.allowed,
                     "source": record.source,
                     "error": code if isinstance(code, str) else None,

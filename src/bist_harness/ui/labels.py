@@ -6,7 +6,11 @@ number/date formatting (design spec sections 4.1-4.3 and 10).
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from datetime import date
+
+from bist_harness.harness.gate import SASA_VOLUME_WARNING
 
 DEFAULT_TODAY = "2024-06-28"
 
@@ -213,3 +217,140 @@ VERDICT_TR: dict[str, str] = {
     "MODIFY": "Değiştirildi",
     "REJECT": "Reddedildi",
 }
+
+
+# --- tool and gate texts (English in the harness, Turkish on the page) -----------------------
+TOOL_WARNING_PREFIX = "Araç uyarısı: "
+
+SAMPLE_WARNING_TR: dict[str, str] = {
+    "Limited sample size": "Örneklem sınırlı; sonuç dikkatle okunmalı.",
+    "Very small sample size": "Örneklem çok küçük; sonuç güvenilir değil.",
+}
+
+# quality finding code -> (text with {count}, text without a count)
+QUALITY_TR: dict[str, tuple[str, str]] = {
+    "EMPTY_SERIES": ("Seride hiç satır yok.", "Seride hiç satır yok."),
+    "SHORT_HISTORY": ("Geçmiş kısa: {count} satır.", "Geçmiş kısa."),
+    "DUPLICATE_DATES": ("{count} tarih tekrarlanıyor.", "Tarihler tekrarlanıyor."),
+    "NON_MONOTONIC_INDEX": ("Tarihler sıralı değil.", "Tarihler sıralı değil."),
+    "MISSING_DAYS": ("{count} işlem günü eksik.", "İşlem günü eksik."),
+    "NON_POSITIVE_PRICE": (
+        "{count} günde fiyat sıfır ya da negatif.",
+        "Fiyat sıfır ya da negatif olan gün var.",
+    ),
+    "OHLC_INCONSISTENT": (
+        "{count} günde açılış/yüksek/düşük/kapanış tutarsız.",
+        "Açılış/yüksek/düşük/kapanış tutarsız olan gün var.",
+    ),
+    "PRICE_JUMP": (
+        "{count} günde olağan dışı fiyat sıçraması.",
+        "Olağan dışı fiyat sıçraması var.",
+    ),
+    "STALE_DATA": ("Veri güncel değil.", "Veri güncel değil."),
+    "ZERO_VOLUME": ("{count} günde işlem hacmi sıfır.", "İşlem hacmi sıfır olan gün var."),
+    "FUTURE_ROWS": (
+        "{count} satır referans tarihinden sonra.",
+        "Referans tarihinden sonraki satır var.",
+    ),
+}
+
+# backtest and calendar-pattern flags
+FLAG_TR: dict[str, str] = {
+    "FEW_TRADES": "Az işlem: sonuç güvenilir değil.",
+    "NEGATIVE_AFTER_COST": "İşlem maliyeti sonrası ortalama getiri negatif.",
+    "UNDERPERFORMS_BUY_AND_HOLD": "Strateji al-tut getirisinin altında kaldı.",
+    "UNDERPERFORMS_XU100": "Strateji XU100 getirisinin altında kaldı.",
+    "UNDERPERFORMS_SECTOR_PEERS": "Strateji sektör getirisinin altında kaldı.",
+    "NOT_SIGNIFICANT": "Fark istatistiksel olarak anlamlı değil.",
+    "UNSTABLE_OUT_OF_SAMPLE": "Sonuç örneklem dışında tutarlı değil.",
+}
+
+_SASA_VOLUME_TR = (
+    "SASA'da 155 günün hacim verisi yok (Sprint 2 veri denetimi); hacme dayalı göstergeler "
+    "SASA için güvenilir değil."
+)
+_COUNT = re.compile(r"\d+")
+_CODE_MESSAGE = re.compile(r"^([A-Z][A-Z0-9_]+): (.*)$", re.S)
+# fixed English sentences of the gate and the tools, with their Turkish form
+_PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+    (
+        re.compile(
+            r"^Requested period (\S+) to (\S+) extends beyond the available data "
+            r"\((\S+) to (\S+)\); results cover the available part only\.$"
+        ),
+        lambda m: (
+            f"İstenen dönem ({m[1]} ile {m[2]}) eldeki verinin ({m[3]} ile {m[4]}) "
+            "dışına taşıyor; sonuç yalnız eldeki kısmı kapsar."
+        ),
+    ),
+    (
+        re.compile(r"^(\S+) is not in the study universe$"),
+        lambda m: f"{m[1]} çalışma evreninde değil.",
+    ),
+    (re.compile(r"^no quality check was run$"), lambda m: "Veri kalitesi denetimi çalışmadı."),
+    (
+        re.compile(r"^the quality check gave no status: (\S+)$"),
+        lambda m: f"Veri kalitesi denetimi durum vermedi ({m[1]}).",
+    ),
+    (
+        re.compile(r"^the quality check reported HARD_BLOCK$"),
+        lambda m: "Veri kalitesi denetimi analizi durdurdu.",
+    ),
+    (
+        re.compile(r"^quality finding ([A-Z0-9_]+): (.*)$", re.S),
+        lambda m: f"Veri kalitesi bulgusu: {quality_text(m[1], m[2])}",
+    ),
+    (
+        re.compile(r"^empty data for (\S+) to (\S+)$"),
+        lambda m: f"{m[1]} için {m[2]} tarihine kadar veri yok.",
+    ),
+    (
+        re.compile(r"^(\w+): a trade used information of (\S+) for a signal on (\S+)$"),
+        lambda m: (
+            f"{TOOL_TR.get(m[1], m[1])}: {m[3]} sinyali için {m[2]} tarihli bilgi kullanıldı."
+        ),
+    ),
+    (
+        re.compile(r"^(\w+): a statement known from (\S+) is used as of (\S+)$"),
+        lambda m: (
+            f"{TOOL_TR.get(m[1], m[1])}: {m[2]} tarihinde bilinen bir bilanço {m[3]} "
+            "itibarıyla kullanıldı."
+        ),
+    ),
+    (
+        re.compile(r"^(\w+): no price rows were returned$"),
+        lambda m: f"{TOOL_TR.get(m[1], m[1])}: fiyat satırı dönmedi.",
+    ),
+)
+
+
+def quality_text(code: str | None, message: str | None, count: object = None) -> str | None:
+    """Turkish sentence of a quality finding; ``count`` else the first number in ``message``."""
+    texts = QUALITY_TR.get(code or "")
+    if texts is None:
+        return message
+    if not (isinstance(count, int | float) and not isinstance(count, bool)):
+        found = _COUNT.search(message or "")
+        count = int(found.group(0)) if found else None
+    if count is None:
+        return texts[1]
+    return texts[0].format(count=number_tr(count, 0))
+
+
+def tool_text_tr(text: str) -> str:
+    """A gate or tool text in Turkish; unknown text keeps its words behind a prefix."""
+    text = str(text).strip()
+    if text in SAMPLE_WARNING_TR:
+        return SAMPLE_WARNING_TR[text]
+    if text in FLAG_TR:
+        return FLAG_TR[text]
+    if text == SASA_VOLUME_WARNING:
+        return _SASA_VOLUME_TR
+    for pattern, render in _PATTERNS:
+        match = pattern.match(text)
+        if match:
+            return render(match)
+    coded = _CODE_MESSAGE.match(text)
+    if coded and coded.group(1) in QUALITY_TR:
+        return quality_text(coded.group(1), coded.group(2)) or text
+    return f"{TOOL_WARNING_PREFIX}{text}"

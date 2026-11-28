@@ -123,3 +123,71 @@ def test_fonts_and_licences_are_bundled():
         assert (FONT_DIR / f"{name}.woff2").read_bytes()[:4] == b"wOF2"
     for name in ("OFL-InstrumentSans.txt", "OFL-Tektur.txt"):
         assert "SIL Open Font License" in (FONT_DIR / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Very small sample size", "Örneklem çok küçük; sonuç güvenilir değil."),
+        ("Limited sample size", "Örneklem sınırlı; sonuç dikkatle okunmalı."),
+        ("FEW_TRADES", "Az işlem: sonuç güvenilir değil."),
+        ("NEGATIVE_AFTER_COST", "İşlem maliyeti sonrası ortalama getiri negatif."),
+        ("UNDERPERFORMS_BUY_AND_HOLD", "Strateji al-tut getirisinin altında kaldı."),
+        ("UNDERPERFORMS_XU100", "Strateji XU100 getirisinin altında kaldı."),
+        ("UNDERPERFORMS_SECTOR_PEERS", "Strateji sektör getirisinin altında kaldı."),
+        ("NOT_SIGNIFICANT", "Fark istatistiksel olarak anlamlı değil."),
+        ("UNSTABLE_OUT_OF_SAMPLE", "Sonuç örneklem dışında tutarlı değil."),
+        ("ZERO_VOLUME: 1 day(s) with zero volume.", "1 günde işlem hacmi sıfır."),
+        (
+            "MISSING_DAYS: 3 trading day(s) of the benchmark calendar are absent.",
+            "3 işlem günü eksik.",
+        ),
+        ("STALE_DATA: the last row is old.", "Veri güncel değil."),
+        (
+            "Requested period 2022-11-05 to 2023-12-05 extends beyond the available data "
+            "(2023-01-02 to 2024-06-28); results cover the available part only.",
+            "İstenen dönem (2022-11-05 ile 2023-12-05) eldeki verinin (2023-01-02 ile "
+            "2024-06-28) dışına taşıyor; sonuç yalnız eldeki kısmı kapsar.",
+        ),
+        ("FOO is not in the study universe", "FOO çalışma evreninde değil."),
+        ("no quality check was run", "Veri kalitesi denetimi çalışmadı."),
+        (
+            "the quality check gave no status: NO_STATUS",
+            "Veri kalitesi denetimi durum vermedi (NO_STATUS).",
+        ),
+        ("the quality check reported HARD_BLOCK", "Veri kalitesi denetimi analizi durdurdu."),
+        (
+            "quality finding EMPTY_SERIES: no rows at all",
+            "Veri kalitesi bulgusu: Seride hiç satır yok.",
+        ),
+        ("empty data for AKBNK to 2024-06-28", "AKBNK için 2024-06-28 tarihine kadar veri yok."),
+        (
+            "run_backtest: a trade used information of 2024-02-02 for a signal on 2024-02-01",
+            "Strateji testi: 2024-02-01 sinyali için 2024-02-02 tarihli bilgi kullanıldı.",
+        ),
+        (
+            "get_fundamental_metrics: a statement known from 2024-05-10 is used as of 2024-03-31",
+            "Temel göstergeler: 2024-05-10 tarihinde bilinen bir bilanço 2024-03-31 "
+            "itibarıyla kullanıldı.",
+        ),
+        ("get_stock_history: no price rows were returned", "Hisse fiyatı: fiyat satırı dönmedi."),
+        ("Something new happened", "Araç uyarısı: Something new happened"),
+        ("NEW_CODE: odd message", "Araç uyarısı: NEW_CODE: odd message"),
+    ],
+)
+def test_tool_text_tr(text, expected):
+    assert labels.tool_text_tr(text) == expected
+
+
+def test_tool_text_tr_sasa_volume_warning():
+    from bist_harness.harness.gate import SASA_VOLUME_WARNING
+
+    out = labels.tool_text_tr(SASA_VOLUME_WARNING)
+    assert out.startswith("SASA") and "Araç uyarısı" not in out and "volume" not in out
+
+
+def test_every_backtest_and_calendar_flag_has_turkish_text():
+    flags = ["FEW_TRADES", "NEGATIVE_AFTER_COST", "NOT_SIGNIFICANT", "UNSTABLE_OUT_OF_SAMPLE"]
+    flags += [f"UNDERPERFORMS_{n.upper()}" for n in ("buy_and_hold", "xu100", "sector_peers")]
+    for flag in flags:
+        assert not labels.tool_text_tr(flag).startswith("Araç uyarısı"), flag

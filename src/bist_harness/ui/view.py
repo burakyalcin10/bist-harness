@@ -27,6 +27,7 @@ from bist_harness.ui.labels import (
     VERDICT_TR,
     outcome_tr,
     reason_tr,
+    tool_text_tr,
 )
 
 BADGE = re.compile(r"\bE(\d+)\b")  # the validator's own pattern
@@ -140,7 +141,8 @@ def _counts(evidence: list[dict]) -> str:
 
 
 def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
-    """The eight steps; ``view_bits`` holds ``evidence`` (dicts), ``review`` and ``data_until``."""
+    """The eight steps; ``view_bits`` holds ``evidence`` (dicts), ``review``, ``data_until``
+    and ``reviewable``."""
     evidence: list[dict] = view_bits.get("evidence") or []
     review = view_bits.get("review")
     intent = analysis.intent or {}
@@ -183,11 +185,7 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
         elif n == 7:
             detail, status = _validator_step(analysis, status)
         elif n == 8:
-            if review is None:
-                status, detail = "waiting", "Sizi bekliyor"
-            else:
-                status = "reviewed"
-                detail = VERDICT_TR.get(review[0], review[0])
+            status, detail = _human_step(review, view_bits.get("reviewable", True))
         steps.append(
             {
                 "n": n,
@@ -199,6 +197,24 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
             }
         )
     return steps
+
+
+def _human_step(review: tuple[str, str] | None, reviewable: bool) -> tuple[str, str]:
+    """Step 8: no review possible, waiting for one, or the latest decision (spec 10.2)."""
+    if not reviewable:
+        return "absent", ""
+    if review is None:
+        return "waiting", "Sizi bekliyor"
+    return "reviewed", VERDICT_TR.get(review[0], review[0])
+
+
+def apply_review(view: dict, review: tuple[str, str] | None) -> dict:
+    """Set step 8 of a built view from the latest review; a view without steps is unchanged."""
+    steps = view.get("steps")
+    if isinstance(steps, list) and len(steps) >= 8 and isinstance(steps[7], dict):
+        status, detail = _human_step(review, bool(view.get("reviewable", True)))
+        steps[7]["status"], steps[7]["detail"] = status, detail
+    return view
 
 
 def _validator_step(analysis: session.Analysis, status: str) -> tuple[str, str]:
@@ -328,12 +344,12 @@ def _notices(
         notices.append({"kind": "guarded", "text": text})
     if ran and gate_status in BLOCKING_STATUSES:
         lines = ["Kalite kapısı analizi durdurdu."]
-        lines += [f"Engel: {b}" for b in blocks]
-        lines += [f"Uyarı: {w}" for w in warnings]
+        lines += [f"Engel: {tool_text_tr(b)}" for b in blocks]
+        lines += [f"Uyarı: {tool_text_tr(w)}" for w in warnings]
         notices.append({"kind": "hard_block", "text": "\n".join(lines)})
     elif ran and gate_status == "PASS_WITH_WARNINGS":
         lines = ["Kalite kapısı uyarılarla geçti."]
-        lines += [f"Uyarı: {w}" for w in warnings]
+        lines += [f"Uyarı: {tool_text_tr(w)}" for w in warnings]
         notices.append({"kind": "gate_warnings", "text": "\n".join(lines)})
     problems = validator["problems"]
     if problems:
@@ -373,17 +389,20 @@ def build_view(
                 "card_id": card_id if card_id in card_of else None,
             }
         )
-    gate_status = analysis.gate_status if ran else None
+    # spec 10.3: the gate value lives in the RISK_GATE record (step 3 reads the same place)
+    gate_status = _detail(analysis, "RISK_GATE").get("status") if ran else None
     detail = _detail(analysis, "GENERATE_EXPLANATION")
     validator = {
         "eligible": list(detail.get("eligible") or []),
         "problems": list(detail.get("problems") or []),
         "fallback": bool(detail.get("fallback")),
     }
+    reviewable = analysis.outcome != MODEL_UNAVAILABLE
     bits = {
         "evidence": [{**e, "result_id": e["result_id"]} for e in evidence_view],
         "review": review,
         "data_until": until,
+        "reviewable": reviewable,
     }
     if analysis.answer is None and ran and gate_status in BLOCKING_STATUSES:
         answer = [[{"t": HARD_BLOCK_TEXT}]]
@@ -398,9 +417,8 @@ def build_view(
         code_line = head
         if "eligible" in detail:
             code_line += f" Doğrulayıcı {len(validator['eligible'])} etikete izin verdi."
-    reviewable = analysis.outcome != MODEL_UNAVAILABLE
     scenario = intent.get("scenario")
-    return {
+    built = {
         "analysis_id": analysis.analysis_id,
         "question": analysis.question,
         "today": today,
@@ -430,3 +448,4 @@ def build_view(
         "reviewable": reviewable,
         "replayable": reviewable and any(c.allowed for c in analysis.tool_calls),
     }
+    return apply_review(built, review)

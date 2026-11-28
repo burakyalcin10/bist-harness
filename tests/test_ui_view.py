@@ -261,3 +261,63 @@ def test_view_is_json_serialisable(tmp_path):
         v = view.build_view(analysis, today=q.today, review=("ACCEPT", "tamam"))
     text = json.dumps(v, ensure_ascii=False)
     assert json.loads(text)["analysis_id"] == analysis.analysis_id
+
+
+def test_view_notices_translate_gate_texts(tmp_path, monkeypatch):
+    with synthetic(tmp_path):
+        analysis, q = _run_with_gate(
+            lambda a, e: GateResult("PASS_WITH_WARNINGS", (), ("FEW_TRADES", "Odd tool text")),
+            monkeypatch,
+        )
+        v = view.build_view(analysis, today=q.today)
+    text = _notice(v, "gate_warnings")["text"]
+    assert "Uyarı: Az işlem: sonuç güvenilir değil." in text
+    assert "Uyarı: Araç uyarısı: Odd tool text" in text
+    assert "FEW_TRADES" not in text
+
+
+def test_view_hard_block_reasons_in_turkish(tmp_path, monkeypatch):
+    with synthetic(tmp_path):
+        analysis, q = _run_with_gate(
+            lambda a, e: GateResult("HARD_BLOCK", ("no quality check was run",), ()),
+            monkeypatch,
+        )
+        v = view.build_view(analysis, today=q.today)
+    assert "Engel: Veri kalitesi denetimi çalışmadı." in _notice(v, "hard_block")["text"]
+
+
+def test_view_gate_status_from_risk_gate_detail():
+    a = _analysis(
+        [
+            ("START", "RAN", {"scenario": "PRICE_SUMMARY"}),
+            ("RISK_GATE", "RAN", {"status": "PASS_WITH_WARNINGS"}),
+        ],
+        gate_status="PASS",
+        intent={"scenario": "PRICE_SUMMARY", "ticker": "AKBNK", "language": "tr"},
+    )
+    v = view.build_view(a, today=TODAY)
+    assert v["gate"]["status"] == "PASS_WITH_WARNINGS"
+    assert "PASS_WITH_WARNINGS" in _step(v, 3)["detail"]
+
+
+def test_view_step8_absent_when_not_reviewable():
+    a = _analysis([("START", "FAILED", {})], outcome="MODEL_UNAVAILABLE")
+    v = view.build_view(a, today=TODAY, review=("ACCEPT", "x"))
+    assert v["reviewable"] is False
+    assert _step(v, 8)["status"] == "absent" and _step(v, 8)["detail"] == ""
+
+
+def test_apply_review_updates_step8_only_when_reviewable():
+    a = _analysis([("START", "RAN", {})])
+    v = view.build_view(a, today=TODAY)
+    assert _step(v, 8)["status"] == "waiting"
+    view.apply_review(v, ("MODIFY", "x"))
+    assert _step(v, 8)["status"] == "reviewed" and _step(v, 8)["detail"] == "Değiştirildi"
+    view.apply_review(v, None)
+    assert _step(v, 8)["status"] == "waiting" and _step(v, 8)["detail"] == "Sizi bekliyor"
+    gone = view.build_view(
+        _analysis([("START", "FAILED", {})], outcome="MODEL_UNAVAILABLE"), today=TODAY
+    )
+    view.apply_review(gone, ("ACCEPT", "x"))
+    assert _step(gone, 8)["status"] == "absent"
+    assert view.apply_review({"question": "no steps"}, ("ACCEPT", "x")) == {"question": "no steps"}

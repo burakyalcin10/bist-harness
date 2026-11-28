@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from bist_harness.ui.labels import GATE_TR, number_tr
+from bist_harness.ui.labels import GATE_TR, number_tr, quality_text, tool_text_tr
 
 KINDS: tuple[str, ...] = (
     "sector_bars",
@@ -99,37 +99,6 @@ _EVENT_TYPE_TR = {
     "ICHIMOKU_BREAKOUT": "Ichimoku kırılımı",
     "SUPPORT_RESISTANCE_TOUCH": "Destek/direnç teması",
 }
-_SAMPLE_WARNING_TR = {
-    "Limited sample size": "Örneklem sınırlı; sonuç dikkatle okunmalı.",
-    "Very small sample size": "Örneklem çok küçük; sonuç güvenilir değil.",
-}
-# code -> (text with {count}, text without a count)
-_QUALITY_TR = {
-    "EMPTY_SERIES": ("Seride hiç satır yok.", "Seride hiç satır yok."),
-    "SHORT_HISTORY": ("Geçmiş kısa: {count} satır.", "Geçmiş kısa."),
-    "DUPLICATE_DATES": ("{count} tarih tekrarlanıyor.", "Tarihler tekrarlanıyor."),
-    "NON_MONOTONIC_INDEX": ("Tarihler sıralı değil.", "Tarihler sıralı değil."),
-    "MISSING_DAYS": ("{count} işlem günü eksik.", "İşlem günü eksik."),
-    "NON_POSITIVE_PRICE": (
-        "{count} günde fiyat sıfır ya da negatif.",
-        "Fiyat sıfır ya da negatif olan gün var.",
-    ),
-    "OHLC_INCONSISTENT": (
-        "{count} günde açılış/yüksek/düşük/kapanış tutarsız.",
-        "Açılış/yüksek/düşük/kapanış tutarsız olan gün var.",
-    ),
-    "PRICE_JUMP": (
-        "{count} günde olağan dışı fiyat sıçraması.",
-        "Olağan dışı fiyat sıçraması var.",
-    ),
-    "STALE_DATA": ("Veri güncel değil.", "Veri güncel değil."),
-    "ZERO_VOLUME": ("{count} günde işlem hacmi sıfır.", "İşlem hacmi sıfır olan gün var."),
-    "FUTURE_ROWS": (
-        "{count} satır referans tarihinden sonra.",
-        "Referans tarihinden sonraki satır var.",
-    ),
-}
-_TOOL_WARNING_PREFIX = "Araç uyarısı: "
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 
 
@@ -143,8 +112,8 @@ def _num(out: dict, key: str) -> float | None:
 
 
 def _tool_warnings(out: dict) -> list[str]:
-    """Tool warnings are English; mark them as the tool's own words."""
-    return [f"{_TOOL_WARNING_PREFIX}{w}" for w in (out.get("warnings") or []) if w]
+    """Tool warnings in Turkish where the text is known, else marked as the tool's own words."""
+    return [tool_text_tr(w) for w in (out.get("warnings") or []) if w]
 
 
 def _base(kind: str, title: str, caption: str, **fields: Any) -> dict:
@@ -226,7 +195,7 @@ def _weekday_bars(out: dict, subject: str | None) -> dict | None:
 def _sample_warning(text: str | None) -> str | None:
     if not text:
         return None
-    return _SAMPLE_WARNING_TR.get(text, f"{_TOOL_WARNING_PREFIX}{text}")
+    return tool_text_tr(text)
 
 
 def _reversal_split(out: dict, _subject: str | None) -> dict | None:
@@ -540,13 +509,7 @@ def _news_topics(out: dict, subject: str | None) -> dict | None:
 
 
 def _finding_text(finding: dict) -> str | None:
-    texts = _QUALITY_TR.get(finding.get("code"))
-    if texts is None:
-        return finding.get("message")
-    count = finding.get("count")
-    if isinstance(count, int | float) and not isinstance(count, bool):
-        return texts[0].format(count=number_tr(count, 0))
-    return texts[1]
+    return quality_text(finding.get("code"), finding.get("message"), finding.get("count"))
 
 
 def _quality(out: dict, subject: str | None) -> dict | None:

@@ -7,7 +7,11 @@ The REAL harness runs against the REAL data folder, but the model is replaced by
 question is a generated gold question of the chip's family, and the page shows that text.
 Every date stays on or before 2024-06-28.
 
-    uv run python scripts/ui_preview.py [--port 8790] [--no-browser] [--down]
+    uv run python scripts/ui_preview.py [--port 8790] [--no-browser] [--down] [--store PATH]
+
+``--store``: the SQLite file the preview writes its analyses and decisions to. It defaults to
+a file in the system temp folder, never the real ``data/harness.sqlite``, so teacher-client
+runs do not mix into the real decision log.
 
 ``--down``: the probe says ``down`` and every run gets a client that raises
 ``LLMUnavailableError`` (the page shows MODEL_UNAVAILABLE).
@@ -20,7 +24,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 import webbrowser
+from pathlib import Path
 
 from bist_harness import demo
 from bist_harness.data import snapshot
@@ -42,6 +48,7 @@ MODEL_LABEL = "önizleme (öğretmen istemci, model değil)"
 FALLBACK_FAMILY = "price_summary"
 HARDBLOCK = "hardblock"
 _REAL_GATE = ui_view.quality_gate  # the true gate, captured once at import
+DEFAULT_STORE = Path(tempfile.gettempdir()) / "bist-ui-preview.sqlite"
 
 # chip order of labels.CHIPS -> gold family. The 7th chip (central bank speeches) has no
 # gold family; the closest one is company news.
@@ -78,7 +85,12 @@ class _Gone:
 
 
 def _hard_block(analysis, evidence):
-    return GateResult("HARD_BLOCK", ("veri eksik",), ("uyarı",))
+    # the gate's own English sentences, so the page shows their Turkish form
+    return GateResult(
+        "HARD_BLOCK",
+        ("the quality check reported HARD_BLOCK",),
+        ("MISSING_DAYS: 3 trading day(s) of the benchmark calendar are absent.",),
+    )
 
 
 def _last_price_date() -> str | None:
@@ -146,12 +158,24 @@ def make_runner(*, down: bool = False) -> JobRunner:
     return PreviewRunner(run, today=TODAY, data_until=_last_price_date())
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[2])
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--down", action="store_true")
-    args = parser.parse_args(argv)
+    parser.add_argument("--store", default=str(DEFAULT_STORE))
+    return parser
+
+
+def use_store(path: Path) -> None:
+    """Point this preview process (runs, review, replay) at ``path`` instead of the real store."""
+    target = Path(path)
+    session._store_path = lambda: target
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    use_store(Path(args.store))
     runner = make_runner(down=args.down)
     srv = make_server(
         runner=runner,

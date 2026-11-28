@@ -82,3 +82,20 @@ def test_hardblock_view_keeps_its_gate_reasons(preview, tmp_path, no_network):  
     while view.quality_gate is not original and time.monotonic() < deadline:
         time.sleep(0.01)
     assert view.quality_gate is original  # the preview-only patch is undone
+
+
+def test_preview_store_defaults_to_temp_never_the_real_store(preview, monkeypatch):
+    import tempfile
+
+    from bist_harness.harness import session
+
+    args = preview.build_parser().parse_args([])
+    assert Path(args.store) == Path(tempfile.gettempdir()) / "bist-ui-preview.sqlite"
+    real = session._store_path
+    monkeypatch.setattr(session, "_store_path", real)  # restored after the test
+    target = Path(tempfile.gettempdir()) / "x-preview.sqlite"
+    preview.use_store(target)
+    assert session._store_path() == target
+    assert session._store_path() != real()
+    custom = preview.build_parser().parse_args(["--store", str(target)])
+    assert Path(custom.store) == target

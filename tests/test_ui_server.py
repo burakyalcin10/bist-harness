@@ -562,3 +562,49 @@ def test_stream_with_bad_host_is_421(live):
 def test_main_rejects_bad_port():
     assert ui_main.main(["--port", "70000"]) == 2
     assert ui_main.main(["--port", "-1"]) == 2
+
+
+def _view_with_steps(a, *, today, review=None, data_until=None):
+    steps = [
+        {"n": n, "status": "done", "detail": "", "tools": [], "labels": []} for n in range(1, 8)
+    ]
+    steps.append(
+        {"n": 8, "status": "waiting", "detail": "Sizi bekliyor", "tools": [], "labels": []}
+    )
+    return {"analysis_id": a.analysis_id, "reviewable": True, "steps": steps}
+
+
+def test_done_event_carries_the_latest_review(live, monkeypatch):
+    monkeypatch.setattr(jobs.view, "build_view", _view_with_steps)
+    seen = []
+
+    def latest(analysis_id, conn):
+        seen.append(analysis_id)
+        return ("REJECT", "gerekçe") if len(seen) > 1 else None
+
+    monkeypatch.setattr(server.review, "latest_review", latest)
+    lv = live(store=lambda: sqlite3.connect(":memory:"))
+    _, data = lv.json("POST", "/api/ask", {"question": "soru"})
+    _, first = _stream(lv, data["job_id"])
+    assert first[-1]["view"]["steps"][7]["status"] == "waiting"
+    _, again = _stream(lv, data["job_id"])  # e.g. a page refresh after a saved decision
+    step8 = again[-1]["view"]["steps"][7]
+    assert step8["status"] == "reviewed" and step8["detail"] == "Reddedildi"
+    assert seen == ["a1", "a1"]
+    # the buffered event itself is not changed
+    assert lv.runner.events(data["job_id"], 0, timeout=0)[-1]["view"]["steps"][7]["status"] == (
+        "waiting"
+    )
+
+
+def test_done_event_survives_a_busy_store(live, monkeypatch):
+    monkeypatch.setattr(jobs.view, "build_view", _view_with_steps)
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    lv = live(store=locked)
+    _, data = lv.json("POST", "/api/ask", {"question": "soru"})
+    _, events = _stream(lv, data["job_id"])
+    assert events[-1]["type"] == "done"
+    assert events[-1]["view"]["steps"][7]["status"] == "waiting"

@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .. import demo
 from ..harness import replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
-from . import labels
+from . import labels, view
 from .jobs import Busy, JobRunner
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -304,12 +304,35 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 continue
             for event in batch:
+                if event["type"] == "done":
+                    event = self._with_review(event)
                 text = json.dumps(event, ensure_ascii=False, default=str)
                 self.wfile.write(f"event: {event['type']}\ndata: {text}\n\n".encode())
             self.wfile.flush()
             sent += len(batch)
             if batch[-1]["type"] in ("done", "error"):
                 return
+
+    def _with_review(self, event: dict) -> dict:
+        """The ``done`` event with step 8 from the latest saved review (a refresh shows it).
+
+        The buffered event is left as it is; a busy or missing store sends it unchanged.
+        """
+        shown = event.get("view")
+        if not isinstance(shown, dict) or not isinstance(shown.get("analysis_id"), str):
+            return event
+        if not isinstance(shown.get("steps"), list):
+            return event
+        try:
+            conn = self.server.store()
+            try:
+                latest = review.latest_review(shown["analysis_id"], conn)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return event
+        copy = {**shown, "steps": [dict(s) if isinstance(s, dict) else s for s in shown["steps"]]}
+        return {**event, "view": view.apply_review(copy, latest)}
 
     def _load(self, data: dict, conn: sqlite3.Connection) -> session.Analysis | None:
         """The analysis named in ``data`` (404 sent when unknown), else None."""
