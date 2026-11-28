@@ -473,3 +473,14 @@ def test_records_keep_the_key_order_the_harness_sent(tmp_path):
     assert list(arguments) == ["ticker", "end", "start"]
     assert list(back.messages[0]) == ["role", "content"]
     assert list(back.meta) == ["today", "action"]
+
+
+def test_teacher_sector_targets_keep_the_frozen_20_day_horizon():
+    """An explicit six-month period: the live harness now asks 60, the teacher still 20, so
+    a rebuild reproduces the frozen training data."""
+    question, teacher_gold = SECTOR_ONLY
+    teacher, _ = run(question, teacher_gold)
+    text = json.dumps([r.target for r in teacher.turns if r.turn == "tool_call"])
+    assert "rank_sector_relative_strength" in text
+    assert '\\"horizon_days\\": 20' in text or '"horizon_days": 20' in text
+    assert "60" not in text.split("horizon_days")[1][:6]

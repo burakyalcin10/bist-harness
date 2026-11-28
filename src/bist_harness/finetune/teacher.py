@@ -196,7 +196,9 @@ class TeacherClient:
             raise ValueError("not a model turn of the harness: no known prompt or schema")
         if kind == "tool_call":
             state, intent = self._state_intent(system)
-            calls = canonical_calls(state, intent, question=messages[1]["content"])
+            calls = canonical_calls(
+                state, intent, question=messages[1]["content"], period_horizon=False
+            )
             if not calls:  # nothing correct to call: an empty reply and no record
                 return _reply()
         if len(messages) != 2:  # system and question; more means a rejected reply

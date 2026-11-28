@@ -117,12 +117,12 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "The median return of the {sector} sector over the {horizon_days} trading days to {as_of} was {sector_median_return_pct}%.",
     ),
     ("rank_sector_relative_strength", "benchmark_return_pct"): _t(
-        "{benchmark} endeksinin aynı {horizon_days} işlem gününde getirisi %{benchmark_return_pct}.",
-        "The {benchmark} index return over the same {horizon_days} trading days was {benchmark_return_pct}%.",
+        "{benchmark} endeksinin {as_of} tarihine kadarki {horizon_days} işlem günlük getirisi %{benchmark_return_pct}.",
+        "The {benchmark} index return over the {horizon_days} trading days to {as_of} was {benchmark_return_pct}%.",
     ),
     ("rank_sector_relative_strength", "sector_strong"): _t(
-        "{sector} sektörünün medyan getirisi {benchmark} endeksinin getirisinden yüksek mi: {sector_strong}.",
-        "Whether the {sector} sector median return was above the {benchmark} index return: {sector_strong}.",
+        "{sector} sektörünün {as_of} tarihine kadarki {horizon_days} işlem günlük medyan getirisi {benchmark} endeksinin getirisinden yüksek mi: {sector_strong}.",
+        "Whether the {sector} sector median return over the {horizon_days} trading days to {as_of} was above the {benchmark} index return: {sector_strong}.",
     ),
     ("rank_sector_relative_strength", "members.return_pct"): _t(
         "{ticker} hissesinin {as_of} tarihine kadarki {horizon_days} işlem günlük getirisi %{return_pct}.",

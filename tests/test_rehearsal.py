@@ -308,3 +308,26 @@ def test_rehearsal_cli_has_the_flags_default_off(tmp_path, monkeypatch):
     assert seen["constrained_tools"] is False and seen["roles"] is False
     assert rehearsal.main([*base, "--constrained-tools", "--roles"]) == 0
     assert seen["constrained_tools"] is True and seen["roles"] is True
+
+
+def test_classify_shows_an_adjusted_model_argument():
+    base = {
+        "error": None,
+        "outcome": "INVESTIGATE",
+        "latency_s": 1.0,
+        "answer": None,
+        "tool_calls": [],
+    }
+    adjusted = {
+        **base,
+        "trail": [
+            {"state": "X", "status": "RAN", "detail": {}},
+            {
+                "state": "RUN_SECTOR_RELATIVE_ANALYSIS",
+                "status": "RAN",
+                "detail": {"horizon_adjusted": [{"from": 20, "to": 60}]},
+            },
+        ],
+    }
+    assert "argument_adjusted" in rehearsal.classify(adjusted)
+    assert "argument_adjusted" not in rehearsal.classify(base)

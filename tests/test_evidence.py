@@ -220,7 +220,8 @@ def test_a_p_value_of_one_is_not_written_with_four_decimals():
 def test_a_boolean_or_text_field_gives_a_sentence_without_numbers():
     items, _ = items_of("en")
     strong = next(i for i in items if i.field == "sector_strong")
-    assert extract_numbers(strong.sentence) == []
+    # only the window is a number here (it names its days); the verdict carries none
+    assert extract_numbers(strong.sentence) == [20.0]
     state = next(i for i in items if i.field == "rsi_state")
     assert "neutral" in state.sentence.lower()
 
@@ -837,10 +838,9 @@ def test_sector_sentences_name_their_window(language):
     for field in (
         "sector_median_return_pct",
         "benchmark_return_pct",
+        "sector_strong",
         "members.return_pct",
         "members.lag_score_pct",
     ):
         template = TEMPLATES[("rank_sector_relative_strength", field)][language]
-        assert "{horizon_days}" in template, field
-        if field != "benchmark_return_pct":
-            assert "{as_of}" in template, field
+        assert "{horizon_days}" in template and "{as_of}" in template, field

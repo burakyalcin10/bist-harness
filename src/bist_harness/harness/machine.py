@@ -579,7 +579,8 @@ def _grounded_event(question: str) -> dict:
 
 def _trading_days(start: str, end: str) -> int:
     """Trading days in ``[start, end]`` on the calendar the tools read (the index history of
-    the active snapshot); weekdays when no snapshot is readable."""
+    the active snapshot); weekdays when no snapshot is readable (the fallback ignores
+    exchange holidays, so it can overcount by a few days)."""
     try:
         calendar = snapshot.load_history(BENCHMARK_INDEX).index
         return int(((calendar >= start) & (calendar <= end)).sum())
@@ -600,14 +601,18 @@ def sector_horizon(intent: Intent) -> int:
 def with_period_horizon(name: str, arguments: dict, intent: Intent) -> dict:
     """The model's sector call with the horizon of the asked period (a copy): the window
     follows the question's period, not the model's habit of 20. Other calls unchanged."""
-    if name == "rank_sector_relative_strength" and "horizon_days" in arguments:
+    explicit = not (intent.defaulted_period or intent.defaulted_bound)
+    if explicit and name == "rank_sector_relative_strength" and "horizon_days" in arguments:
         return {**arguments, "horizon_days": sector_horizon(intent)}
     return arguments
 
 
-def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[tuple[str, dict]]:
+def canonical_calls(
+    state: str, intent: Intent, *, question: str = "", period_horizon: bool = True
+) -> list[tuple[str, dict]]:
     """The calls a tool state makes for this intent, every one valid under ``check_call``
     (with the same ``question``: the reversal event follows what the question names).
+    ``period_horizon=False`` keeps the fixed 20-day sector window (the fine-tuning teacher).
 
     A state that needs a stock while the intent names none (a sector question) has no
     canonical call: ``[]``.
@@ -624,7 +629,8 @@ def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[t
             ("find_support_resistance", {"ticker": ticker, **period}),
         ]
     if state == "RUN_SECTOR_RELATIVE_ANALYSIS" and group:
-        arguments = {"sector": group, "horizon_days": sector_horizon(intent), "as_of": as_of}
+        horizon = sector_horizon(intent) if period_horizon else SECTOR_HORIZON_DAYS
+        arguments = {"sector": group, "horizon_days": horizon, "as_of": as_of}
         return [("rank_sector_relative_strength", arguments)]
     if state == "RUN_PATTERN_AND_REVERSAL_ANALYSIS" and ticker:
         if intent.scenario == "CALENDAR_PATTERN":

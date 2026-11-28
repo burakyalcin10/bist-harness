@@ -258,3 +258,12 @@ def test_export_carries_the_state_trail_with_details(tmp_path):
         {"state": r.state, "status": r.status, "detail": r.detail} for r in analysis.trail
     ]
     assert any(r["detail"].get("attempts") for r in out["trail"])
+
+
+def test_cli_store_option_reads_another_store(tmp_path, capsys):
+    analysis, conn, _ = _run(tmp_path)
+    conn.close()
+    out = tmp_path / "x.json"
+    argv = ["--store", str(tmp_path / "t.sqlite"), "--analysis", analysis.analysis_id]
+    assert trace_export.main([*argv, "--out", str(out)]) == 0
+    assert "trail" in json.loads(out.read_text(encoding="utf-8"))

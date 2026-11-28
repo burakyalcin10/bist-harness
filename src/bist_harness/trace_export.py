@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m bist_harness.trace_export", description=__doc__
     )
+    parser.add_argument("--store", help="analysis store file (default: the data folder's)")
     parser.add_argument("--analysis", help="analysis id to export")
     parser.add_argument("--out", help="output file (with --analysis)")
     parser.add_argument(
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     bulk = args.all_since and args.out_dir and not args.analysis
     if not (single or bulk):
         parser.error("use --analysis ID --out FILE, or --all-since ISO --out-dir DIR")
-    path = session._store_path()
+    path = Path(args.store) if args.store else session._store_path()
     if not path.is_file():
         print("error: no analysis store found", file=sys.stderr)
         return 1

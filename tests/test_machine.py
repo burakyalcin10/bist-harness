@@ -1486,3 +1486,24 @@ def test_a_model_sector_call_gets_the_horizon_of_the_asked_period():
     assert machine.with_period_horizon("rank_sector_relative_strength", model_call, defaulted) == (
         model_call
     )
+
+
+def test_the_teacher_option_keeps_the_fixed_20_day_horizon():
+    intent_ = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking")
+    ((_, live),) = machine.canonical_calls("RUN_SECTOR_RELATIVE_ANALYSIS", intent_)
+    ((_, fixed),) = machine.canonical_calls(
+        "RUN_SECTOR_RELATIVE_ANALYSIS", intent_, period_horizon=False
+    )
+    assert (live["horizon_days"], fixed["horizon_days"]) == (60, 20)
+
+
+def test_a_defaulted_period_keeps_the_models_own_horizon():
+    intent_ = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking", defaulted_period=True)
+    proposal = {"sector": "Banking", "horizon_days": 10, "as_of": "2025-06-30"}
+    assert machine.with_period_horizon("rank_sector_relative_strength", proposal, intent_) == (
+        proposal
+    )
+    one_bound = dataclasses.replace(intent_, defaulted_period=False, defaulted_bound="start")
+    assert machine.with_period_horizon("rank_sector_relative_strength", proposal, one_bound) == (
+        proposal
+    )
