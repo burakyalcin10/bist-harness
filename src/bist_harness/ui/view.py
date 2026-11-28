@@ -25,7 +25,7 @@ from bist_harness.ui.labels import (
     STEPS,
     TOOL_TR,
     VERDICT_TR,
-    band_tr,
+    band_text,
     block_line,
     outcome_tr,
     problem_tr,
@@ -40,10 +40,10 @@ _GROUP = r"[\[(]\s*E\d+(?:\s*[,;]?\s*E\d+)*\s*[\])]"
 _GROUPS = re.compile(rf"(?:{_GROUP}\s*)*{_GROUP}")
 
 NO_CARD_TOOLS = frozenset({"build_evidence_bundle", "check_data_quality"})
-HARD_BLOCK_TEXT = "Kalite kapısı analizi durdurdu; açıklama üretilmedi."
+HARD_BLOCK_TEXT = "The quality gate stopped the analysis; no explanation was produced."
 FALLBACK_COMMAND = "python -m bist_harness.demo --replay data/demo/prova-2.jsonl"
-FALLBACK_TEXT = "Cevabı harness yazdı: yalnız kesinleşmiş kanıtlar."
-VALIDATOR_ORIGINAL = "Doğrulayıcının özgün iletisi: "
+FALLBACK_TEXT = "The harness wrote the answer: committed evidence only."
+VALIDATOR_ORIGINAL = "Validator's own message: "
 
 
 # --- answer ------------------------------------------------------------------------------
@@ -111,8 +111,8 @@ def _subject(intent: dict | None) -> str | None:
 
 
 def _problem_lines(n: int, attempt: object) -> list[str]:
-    """One line per rejected attempt in Turkish; text the page cannot translate follows in
-    a secondary line with the validator's own (English) words."""
+    """One line per rejected attempt; text the page has no wording for follows in a
+    secondary line with the validator's own words."""
     items = [str(p) for p in attempt] if isinstance(attempt, (list, tuple)) else [str(attempt)]
     known: list[str] = []
     unknown: list[str] = []
@@ -122,8 +122,8 @@ def _problem_lines(n: int, attempt: object) -> list[str]:
             unknown.append(item.strip())
         else:
             known.append(found)
-    text = " ".join(known) if known else "Doğrulayıcının iletisi çevrilemedi."
-    lines = [f"Deneme {n}: {text}"]
+    text = " ".join(known) if known else "The validator's message has no page wording."
+    lines = [f"Attempt {n}: {text}"]
     if unknown:
         lines.append(VALIDATOR_ORIGINAL + "; ".join(unknown))
     return lines
@@ -162,7 +162,7 @@ def _group_status(analysis: session.Analysis, states: tuple[str, ...]) -> str:
 
 def _counts(evidence: list[dict]) -> str:
     committed = sum(1 for e in evidence if e.get("committed"))
-    return f"{committed} kesin, {len(evidence) - committed} gözlenen"
+    return f"{committed} committed, {len(evidence) - committed} observed"
 
 
 def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
@@ -183,16 +183,16 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
         ids = {_result_id(c) for c in calls if c.allowed} - {None}
         labels = [e["label"] for e in evidence if e.get("result_id") in ids]
         detail = ""
-        code = ""  # a harness code the page shows in small type after the Turkish detail
+        code = ""  # a harness code the page shows in small type after the detail
         if n == 1:
             parts = [SCENARIO_TR.get(intent.get("scenario"), intent.get("scenario") or "")]
             subject = _subject(intent)
             if subject:
                 parts.append(subject)
             if intent.get("start") and intent.get("end"):
-                parts.append(f"{intent['start']} ile {intent['end']}")
+                parts.append(f"{intent['start']} to {intent['end']}")
             if status == "failed":
-                detail = "Modele ulaşılamadı"
+                detail = "Model unavailable"
             elif status != "absent":
                 detail = ", ".join(p for p in parts if p)
         elif n == 3:
@@ -208,8 +208,8 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
             ]
             if strategies:
                 names = list(dict.fromkeys(strategies))
-                # the chart's form, "Strateji A"; the code follows in small type
-                detail = "Strateji " + ", ".join(dict.fromkeys(s.split("_")[0] for s in names))
+                # the chart's form, "Strategy A"; the code follows in small type
+                detail = "Strategy " + ", ".join(dict.fromkeys(s.split("_")[0] for s in names))
                 code = ", ".join(names)
         elif n == 6:
             if status == "done":
@@ -237,7 +237,7 @@ def _human_step(review: tuple[str, str] | None, reviewable: bool) -> tuple[str, 
     if not reviewable:
         return "absent", ""
     if review is None:
-        return "waiting", "Sizi bekliyor"
+        return "waiting", "Waiting for you"
     return "reviewed", VERDICT_TR.get(review[0], review[0])
 
 
@@ -255,17 +255,17 @@ def _validator_step(analysis: session.Analysis, status: str) -> tuple[str, str]:
     detail = _detail(analysis, "GENERATE_EXPLANATION")
     if status == "skipped":
         reason = detail.get("reason")
-        why = "Kalite kapısı durdurdu" if reason in BLOCKING_STATUSES else "Model yok"
-        return f"Atlandı: {why}", status
+        why = "quality gate stopped" if reason in BLOCKING_STATUSES else "no model"
+        return f"Skipped: {why}", status
     if status == "failed":
-        return "Doğrulayıcı çalışamadı", status
+        return "Validator could not run", status
     if record is None or status == "absent" or "problems" not in detail:
         return "", status
-    parts = [f"{len(detail.get('problems') or [])} sorun"]
+    parts = [f"{len(detail.get('problems') or [])} problems"]
     if "eligible" in detail:
-        parts.append(f"{len(detail.get('eligible') or [])} etikete izin verildi")
+        parts.append(f"{len(detail.get('eligible') or [])} labels allowed")
     if detail.get("fallback"):
-        parts.append("cevabı harness yazdı")
+        parts.append("answer written by the harness")
     return ", ".join(parts), status
 
 
@@ -291,16 +291,17 @@ def _kind_tr(items: list) -> str:
     committed = any(e.committed for e in items)
     observed = any(not e.committed for e in items)
     if committed and observed:
-        return "kesinleşmiş ve gözlenen"
+        return "committed and observed"
     if committed:
-        return "kesinleşmiş"
+        return "committed"
     if observed:
-        return "gözlenen"
-    return "bağlam"
+        return "observed"
+    return "context"
 
 
 def _cards(analysis: session.Analysis, evidence: list) -> list[dict]:
     subject = _subject(analysis.intent)
+    language = (analysis.intent or {}).get("language")  # chart numbers follow the question
     cards: list[dict] = []
     seen: set[str] = set()
     for call in analysis.tool_calls:
@@ -318,7 +319,9 @@ def _cards(analysis: session.Analysis, evidence: list) -> list[dict]:
                 "title": TOOL_TR.get(call.tool, call.tool),
                 "kind_tr": _kind_tr(mine),
                 "labels": [e.label for e in mine],
-                "chart": charts.chart_for(call.tool, call.output, subject=subject),
+                "chart": charts.chart_for(
+                    call.tool, call.output, subject=subject, language=language
+                ),
             }
         )
     pair = [
@@ -349,8 +352,8 @@ def _notices(
         notices.append(
             {
                 "kind": "model_unavailable",
-                "text": "Yerel modele ulaşılamadı, bu yüzden bu soru yanıtlanamadı. Kayıtlı bir "
-                f"örneği görmek için şu komutu çalıştırın: {FALLBACK_COMMAND}",
+                "text": "The local model could not be reached, so this question could not be "
+                f"answered. To see a recorded example, run: {FALLBACK_COMMAND}",
             }
         )
     start_reason = _detail(analysis, "START").get("reason")
@@ -358,35 +361,36 @@ def _notices(
         notices.append(
             {
                 "kind": "guarded",
-                "text": "Bu bir tavsiye ya da tahmin isteği; sistem analiz yapmadı. Yalnızca "
-                "geçmiş veriyi raporlar, ne alınacağını ya da fiyatın nereye gideceğini söylemez.",
+                "text": "This is a request for advice or a prediction; the system ran no analysis. "
+                "It reports past data only and does not say what to buy or where a price is "
+                "going.",
             }
         )
     elif outcome == OUT_OF_SCOPE:
         notices.append(
             {
                 "kind": "guarded",
-                "text": "Soru sistemin kapsamı dışında; analiz yapılmadı. Kapsam, BIST 100 "
-                "hisseleri ve geçmiş veridir.",
+                "text": "The question is outside the system's scope; no analysis was run. "
+                "The scope is BIST 100 stocks and past data.",
             }
         )
     elif outcome == "ANALYSIS_UNSAFE" and not ran and start_reason:
-        text = f"Analiz yapılmadı: {reason_tr(str(start_reason))}"
+        text = f"No analysis was run: {reason_tr(str(start_reason))}"
         if start_reason == "FUTURE_DATE":
             text += f" {band}."
         notices.append({"kind": "guarded", "text": text})
     if ran and gate_status in BLOCKING_STATUSES:
-        lines = ["Kalite kapısı analizi durdurdu."]
+        lines = ["The quality gate stopped the analysis."]
         lines += [block_line(b) for b in blocks]
         lines += [warning_line(w) for w in warnings]
         notices.append({"kind": "hard_block", "text": "\n".join(lines)})
     elif ran and gate_status == "PASS_WITH_WARNINGS":
-        lines = ["Kalite kapısı uyarılarla geçti."]
+        lines = ["The quality gate passed with warnings."]
         lines += [warning_line(w) for w in warnings]
         notices.append({"kind": "gate_warnings", "text": "\n".join(lines)})
     problems = validator["problems"]
     if problems:
-        lines = [f"Doğrulayıcı {len(problems)} model cevabını reddetti."]
+        lines = [f"The validator rejected {len(problems)} model answers."]
         for n, attempt in enumerate(problems, start=1):
             lines += _problem_lines(n, attempt)
         notices.append({"kind": "validator", "text": "\n".join(lines)})
@@ -451,10 +455,10 @@ def build_view(
     if code is None:
         code_line = ""
     else:
-        head = f"{subject} için sonuç etiketi {code}." if subject else f"Sonuç etiketi {code}."
+        head = f"Outcome label {code} for {subject}." if subject else f"Outcome label {code}."
         code_line = head
         if "eligible" in detail:
-            code_line += f" Doğrulayıcı {len(validator['eligible'])} etikete izin verdi."
+            code_line += f" The validator allowed {len(validator['eligible'])} labels."
     scenario = intent.get("scenario")
     built = {
         "analysis_id": analysis.analysis_id,
@@ -481,7 +485,7 @@ def build_view(
             warnings=warnings,
             blocks=blocks,
             validator=validator,
-            band=band_tr(today, data_until),
+            band=band_text(today, data_until),
         ),
         "reviewable": reviewable,
         "replayable": reviewable and any(c.allowed for c in analysis.tool_calls),

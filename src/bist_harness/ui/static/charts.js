@@ -8,8 +8,9 @@
  *
  * Rules kept here: no inline style attributes (CSP style-src 'self'; colors come from classes in
  * charts.css, geometry from SVG attributes), all text through textContent, one value axis per
- * chart, every bar carries its name and value, numbers formatted like the evidence sentences
- * ("%-12,06" with an ASCII hyphen-minus, spec 10.6).
+ * chart, every bar carries its name and value. Chart text is English; numbers follow the
+ * analysis language (chart.language) like the evidence sentences: "en" gives "-12.06%" and
+ * "1,234.50", "tr" gives "%-12,06" and "1.234,50", always with an ASCII hyphen-minus (spec 10.6).
  */
 (function () {
   "use strict";
@@ -17,40 +18,45 @@
   // The SVG namespace is an identifier, not a request; split so the static no-URL check stays strict.
   const SVG_NS = "http" + "://www.w3.org/2000/svg";
   const MINUS = "-";
-  const NO_DATA = "veri yok";
+  const NO_DATA = "no data";
+  let LANG = "en"; // the analysis language of the chart being drawn (set by draw and table)
 
   // ---- number formatting ---------------------------------------------------------------
 
   const formatters = {};
   function nf(digits) {
-    if (!formatters[digits]) {
-      formatters[digits] = new Intl.NumberFormat("tr-TR", {
+    const key = LANG + digits;
+    if (!formatters[key]) {
+      formatters[key] = new Intl.NumberFormat(LANG === "tr" ? "tr-TR" : "en-US", {
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
         useGrouping: true,
       });
     }
-    return formatters[digits];
+    return formatters[key];
   }
 
   function isNum(v) {
     return typeof v === "number" && Number.isFinite(v);
   }
 
-  /** Turkish number: decimal comma, thousands dot, ASCII minus; "%" goes before the sign. */
+  /** Number in the analysis language, ASCII minus. "tr": decimal comma, thousands dot, "%"
+   *  before the sign ("%-12,06"); "en": decimal point, thousands comma, "%" after ("-12.06%"). */
   function num(value, digits, opts) {
     const o = opts || {};
     const d = digits === undefined ? 2 : digits;
     if (!isNum(value)) return NO_DATA;
     const body = nf(d).format(Math.abs(value));
-    const isZero = Number(body.replace(/\./g, "").replace(",", ".")) === 0;
+    const plain = LANG === "tr" ? body.replace(/\./g, "").replace(",", ".") : body.replace(/,/g, "");
+    const isZero = Number(plain) === 0;
     let sign = "";
     if (value < 0 && !isZero) sign = MINUS;
     else if (o.signed) sign = "+";
-    return (o.percent ? "%" : "") + sign + body;
+    if (LANG === "tr") return (o.percent ? "%" : "") + sign + body;
+    return sign + body + (o.percent ? "%" : "");
   }
 
-  /** Backend text as is; a missing value reads "veri yok". */
+  /** Backend text as is; a missing value reads "no data". */
   function txt(text) {
     return text === null || text === undefined ? NO_DATA : String(text);
   }
@@ -262,7 +268,7 @@
       svg.appendChild(text("bc-t bc-muted", x(t), bottom + 13, "middle", o.unit === "pct" ? num(t, digits, { percent: true }) : num(t, digits)));
     });
     svg.appendChild(svgEl("line", { class: "bc-axis", x1: r1(zero), x2: r1(zero), y1: top, y2: bottom }));
-    svg.appendChild(text("bc-t bc-muted", zero, bottom + 13, "middle", o.unit === "pct" ? "%0" : "0"));
+    svg.appendChild(text("bc-t bc-muted", zero, bottom + 13, "middle", o.unit === "pct" ? num(0, 0, { percent: true }) : "0"));
 
     refs.forEach(function (ref, k) {
       if (!isNum(ref.value)) return;
@@ -359,7 +365,7 @@
 
     refs.forEach(function (ref) {
       if (!isNum(ref.value)) return;
-      svg.appendChild(halo(text("bc-t bc-strong", padL, 9, "start", ref.label + " (kesikli çizgi)")));
+      svg.appendChild(halo(text("bc-t bc-strong", padL, 9, "start", ref.label + " (dashed line)")));
     });
     return svg;
   }
@@ -420,41 +426,41 @@
         const rows = (chart.members || []).map(function (m) {
           return [m.ticker, pct(m.return_pct, true), num(m.lag_score_pct, 2, { percent: true, signed: true })];
         });
-        rows.push(["Sektör medyanı", pct(chart.median_pct, true), ""]);
+        rows.push(["Sector median", pct(chart.median_pct, true), ""]);
         rows.push([chart.benchmark || "XU100", pct(chart.benchmark_pct, true), ""]);
-        return { head: ["Hisse", "Dönem getirisi", "Geri kalma puanı"], rows: rows };
+        return { head: ["Stock", "Period return", "Lag score"], rows: rows };
       }
       case "weekday_bars":
         return {
-          head: ["Gün", "Ortalama günlük getiri", "Gözlem sayısı"],
+          head: ["Day", "Average daily return", "Observations"],
           rows: (chart.days || []).map(function (d) {
             return [d.name_tr, pct(d.average_pct, true), num(d.observations, 0)];
           }),
         };
       case "reversal_split":
         return {
-          head: ["Ölçü", "Değer"],
+          head: ["Measure", "Value"],
           rows: [
-            ["Olay türü (kod)", txt(chart.event_type)],
-            ["Olay sayısı", num(chart.events, 0)],
-            ["Başarılı", num(chart.successful, 0)],
-            ["Başarısız", num(chart.failed, 0)],
+            ["Event type (code)", txt(chart.event_type)],
+            ["Events", num(chart.events, 0)],
+            ["Successful", num(chart.successful, 0)],
+            ["Failed", num(chart.failed, 0)],
             ["Bekleyen", num(chart.pending, 0)],
-            ["Başarı oranı", pct(chart.success_pct)],
+            ["Success rate", pct(chart.success_pct)],
             ["Ortalama ileri getiri", pct(chart.average_pct, true)],
             ["Medyan ileri getiri", pct(chart.median_pct, true)],
           ],
         };
       case "levels":
         return {
-          head: ["Tür", "Fiyat", "Güç", "Dokunuş"],
+          head: ["Type", "Price", "Strength", "Touches"],
           rows: (chart.levels || []).map(function (l) {
             return [l.kind_tr, num(l.price), num(l.strength), num(l.touches, 0)];
           }),
         };
       case "quarter_reaction":
         return {
-          head: ["Dönem", "5 günlük tepki", "1 günlük tepki", "Net kâr yıllık değişim"],
+          head: ["Period", "5-day reaction", "1-day reaction", "Net profit, year on year"],
           rows: (chart.quarters || []).map(function (q) {
             return [q.period, pct(q.reaction_5d_pct, true), pct(q.reaction_1d_pct, true), pct(q.net_profit_yoy_pct, true)];
           }),
@@ -462,59 +468,60 @@
       case "stat_tiles":
       case "macro_tiles":
         return {
-          head: ["Gösterge", "Değer", "Ayrıntı"],
+          head: ["Indicator", "Value", "Detail"],
           rows: (chart.tiles || []).map(function (t) { return [t.label, t.value_text, t.detail || ""]; }),
         };
       case "backtest_bars":
         return {
-          head: ["Seri", "Kümülatif getiri"],
+          head: ["Series", "Cumulative return"],
           rows: (chart.bars || []).map(function (b) { return [b.name, pct(b.pct, true)]; })
             .concat((chart.stats || []).map(function (s) { return [s.label, s.value_text]; })),
         };
       case "return_pair":
         return {
-          head: ["Seri", "Dönem getirisi"],
+          head: ["Series", "Period return"],
           rows: (chart.bars || []).map(function (b) { return [b.name, pct(b.pct, true)]; }),
         };
       case "rsi_gauge":
         return {
-          head: ["Ölçü", "Değer"],
+          head: ["Measure", "Value"],
           rows: [
             ["RSI", num(chart.rsi, 1)],
-            ["Alt çizgi", num(chart.low, 0)],
-            ["Üst çizgi", num(chart.high, 0)],
-            ["Durum", chart.state_tr || NO_DATA],
-          ].concat((chart.notes || []).map(function (n) { return ["Not", n]; })),
+            ["Lower line", num(chart.low, 0)],
+            ["Upper line", num(chart.high, 0)],
+            ["State", chart.state_tr || NO_DATA],
+          ].concat((chart.notes || []).map(function (n) { return ["Note", n]; })),
         };
       case "speech_topics":
         return {
-          head: ["Konu", "Anılma sayısı"],
+          head: ["Topic", "Mentions"],
           rows: (chart.topics || []).map(function (t) { return [t.name_tr, num(t.mentions, 0)]; })
             .concat((chart.claims || []).map(function (c) { return [c.status_tr, c.text]; })),
         };
       case "news_topics":
         return {
-          head: ["Konu", "Olay sayısı"],
+          head: ["Topic", "Disclosures"],
           rows: (chart.topics || []).map(function (t) { return [t.name_tr || t.name, num(t.count, 0)]; }),
         };
       case "quality":
         return {
-          head: ["Önem", "Bulgu"],
+          head: ["Severity", "Finding"],
           rows: (chart.findings || []).map(function (f) { return [severityTr(f.severity), f.message]; }),
         };
       case "table":
-        return { head: ["Alan", "Değer"], rows: chart.rows || [] };
+        return { head: ["Field", "Value"], rows: chart.rows || [] };
       default:
-        return { head: ["Alan", "Değer"], rows: [] };
+        return { head: ["Field", "Value"], rows: [] };
     }
   }
 
   function severityTr(s) {
-    const map = { hard: "Engelleyici", soft: "Uyarı", warn: "Uyarı", warning: "Uyarı", info: "Bilgi" };
+    const map = { hard: "Blocking", soft: "Warning", warn: "Warning", warning: "Warning", info: "Info" };
     return map[s] || (s === null || s === undefined ? NO_DATA : String(s));
   }
 
   function table(chart) {
+    LANG = chart && chart.language === "tr" ? "tr" : "en";
     const data = tableData(chart || {});
     return tableEl(data.head, data.rows);
   }
@@ -530,7 +537,7 @@
     switch (chart.kind) {
       case "sector_bars": add(chart.members, function (m) { return m.ticker + " " + pct(m.return_pct, true); }); break;
       case "weekday_bars": add(chart.days, function (d) { return d.name_tr + " " + pct(d.average_pct, true); }); break;
-      case "reversal_split": parts.push(num(chart.successful, 0) + " başarılı, " + num(chart.failed, 0) + " başarısız, " + num(chart.pending, 0) + " bekleyen olay"); break;
+      case "reversal_split": parts.push(num(chart.successful, 0) + " successful, " + num(chart.failed, 0) + " failed, " + num(chart.pending, 0) + " pending events"); break;
       case "levels": add(chart.levels, function (l) { return l.kind_tr + " " + num(l.price); }); break;
       case "quarter_reaction": add(chart.quarters, function (q) { return q.period + " " + pct(q.reaction_5d_pct, true); }); break;
       case "backtest_bars":
@@ -548,7 +555,7 @@
   function drawSectorBars(ctx) {
     const c = ctx.chart;
     const rows = (c.members || []).map(function (m) {
-      const tipLines = [pct(m.return_pct, true), m.ticker || NO_DATA, "Geri kalma puanı " + pct(m.lag_score_pct, true)];
+      const tipLines = [pct(m.return_pct, true), m.ticker || NO_DATA, "Lag score " + pct(m.lag_score_pct, true)];
       return {
         name: m.ticker || NO_DATA, value: m.return_pct, label: pct(m.return_pct, true),
         tone: m.subject ? "subject" : (isNum(m.return_pct) && m.return_pct < 0 ? "neg" : "pos"),
@@ -556,7 +563,7 @@
       };
     });
     const refs = [
-      { value: c.median_pct, tone: "gold", label: "Sektör medyanı " + pct(c.median_pct, true) },
+      { value: c.median_pct, tone: "gold", label: "Sector median " + pct(c.median_pct, true) },
       { value: c.benchmark_pct, tone: "grey", label: (c.benchmark || "XU100") + " " + pct(c.benchmark_pct, true) },
     ];
     const extra = (c.warnings || []).length ? notes(c.warnings, "bc-warn") : null;
@@ -568,14 +575,14 @@
     const items = (c.days || []).map(function (d) {
       return {
         name: d.name_tr, value: d.average_pct, label: pct(d.average_pct, true),
-        tip: [pct(d.average_pct, true), d.name_tr, num(d.observations, 0) + " gözlem"],
+        tip: [pct(d.average_pct, true), d.name_tr, num(d.observations, 0) + " observations"],
       };
     });
-    const refs = isNum(c.cost_pct) ? [{ value: c.cost_pct, label: "İşlem maliyeti " + pct(c.cost_pct) }] : [];
+    const refs = isNum(c.cost_pct) ? [{ value: c.cost_pct, label: "Trading cost " + pct(c.cost_pct) }] : [];
     const svg = vCols(ctx.host, ctx.tip, items, refs, { compact: ctx.compact, unit: "pct", aria: ctx.aria });
     const lines = [];
-    if (c.best_tr || c.worst_tr) lines.push("En iyi gün " + (c.best_tr || NO_DATA) + ", en kötü gün " + (c.worst_tr || NO_DATA) + ".");
-    lines.push("p değeri " + num(c.p_value, 4) + ", Bonferroni düzeltmeli p değeri " + num(c.p_bonferroni, 4) + ".");
+    if (c.best_tr || c.worst_tr) lines.push("Best day " + (c.best_tr || NO_DATA) + ", worst day " + (c.worst_tr || NO_DATA) + ".");
+    lines.push("p-value " + num(c.p_value, 4) + ", Bonferroni-adjusted p-value " + num(c.p_bonferroni, 4) + ".");
     return { svg: svg, extra: notes(lines) };
   }
 
@@ -591,8 +598,8 @@
     const span = W - 2 * padX;
     const svg = newSvg(W, H, ctx.aria);
     const parts = [
-      { key: "successful", name: "Başarılı", tone: "pos", count: Number(c.successful) || 0 },
-      { key: "failed", name: "Başarısız", tone: "neg", count: Math.max(0, Number(c.failed) || 0) },
+      { key: "successful", name: "Successful", tone: "pos", count: Number(c.successful) || 0 },
+      { key: "failed", name: "Failed", tone: "neg", count: Math.max(0, Number(c.failed) || 0) },
       { key: "pending", name: "Bekleyen", tone: "grey", count: Number(c.pending) || 0 },
     ];
     const gap = 2;
@@ -611,12 +618,12 @@
         svg.appendChild(text("bc-t bc-onfill", x0 + 8, barY + barH / 2, "start", label));
       }
       const hit = hitRect(svg, x0, barY - 6, x1 - x0, barH + 12);
-      attachTip(hit, mark, ctx.host, ctx.tip, [num(p.count, 0) + " olay", p.name, pct(share) + " pay"]);
+      attachTip(hit, mark, ctx.host, ctx.tip, [num(p.count, 0) + " events", p.name, pct(share) + " share"]);
     });
     const thr = isNum(c.threshold_pct) ? c.threshold_pct : 50;
     const tx = padX + (thr / 100) * span;
     svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: r1(tx), x2: r1(tx), y1: barY - 10, y2: barY + barH + 10 }));
-    svg.appendChild(text("bc-t bc-strong", tx > W * 0.6 ? tx - 5 : tx + 5, barY - 16, tx > W * 0.6 ? "end" : "start", pct(thr) + " eşik"));
+    svg.appendChild(text("bc-t bc-strong", tx > W * 0.6 ? tx - 5 : tx + 5, barY - 16, tx > W * 0.6 ? "end" : "start", pct(thr) + " threshold"));
     // legend in block order: the names, with counts, once.
     let lx = padX;
     const ly = barY + barH + 28;
@@ -627,7 +634,7 @@
       lx += 16 + label.length * (compact ? 6.4 : 7.2) + 18;
     });
     const stats = tiles([
-      { label: "Başarı oranı", value_text: pct(c.success_pct) },
+      { label: "Success rate", value_text: pct(c.success_pct) },
       { label: "Ortalama ileri getiri", value_text: pct(c.average_pct, true) },
       { label: "Medyan ileri getiri", value_text: pct(c.median_pct, true) },
     ]);
@@ -678,14 +685,14 @@
       const wd = 1.5 + 3.5 * ((isNum(l.strength) ? l.strength : 0) / maxStrength);
       const mark = svgEl("line", { class: "bc-mark bc-level" + (near ? " bc-level-near" : ""), x1: padL, x2: right, y1: r1(y(l.price)), y2: r1(y(l.price)), "stroke-width": r1(wd), "stroke-linecap": "round" });
       svg.appendChild(mark);
-      const tipLines = [num(l.price), l.kind_tr, "Güç " + num(l.strength) + ", " + num(l.touches, 0) + " dokunuş"];
+      const tipLines = [num(l.price), l.kind_tr, "Strength " + num(l.strength) + ", " + num(l.touches, 0) + " touches"];
       const hit = hitRect(svg, padL, y(l.price) - 12, right - padL, 24);
       attachTip(hit, mark, ctx.host, ctx.tip, tipLines);
       labels.push({ at: y(l.price), pos: y(l.price), text: l.kind_tr + " " + num(l.price), strong: near });
     });
     if (isNum(c.last_close)) {
       svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: right, y1: r1(y(c.last_close)), y2: r1(y(c.last_close)) }));
-      labels.push({ at: y(c.last_close), pos: y(c.last_close), text: "Son kapanış " + num(c.last_close), strong: true });
+      labels.push({ at: y(c.last_close), pos: y(c.last_close), text: "Last close " + num(c.last_close), strong: true });
     }
     // Labels stack on the right with leader lines; nudged apart but still tied to their line.
     const gap = compact ? 12 : 16;
@@ -706,12 +713,12 @@
     const items = (c.quarters || []).map(function (q) {
       return {
         name: q.period || NO_DATA, value: q.reaction_5d_pct, label: pct(q.reaction_5d_pct, true),
-        sub: isNum(q.net_profit_yoy_pct) ? "kâr " + pct(q.net_profit_yoy_pct, true) : "kâr " + NO_DATA,
-        tip: [pct(q.reaction_5d_pct, true), q.period || NO_DATA, "1 günlük tepki " + pct(q.reaction_1d_pct, true), "Net kâr yıllık " + pct(q.net_profit_yoy_pct, true)],
+        sub: isNum(q.net_profit_yoy_pct) ? "profit " + pct(q.net_profit_yoy_pct, true) : "profit " + NO_DATA,
+        tip: [pct(q.reaction_5d_pct, true), q.period || NO_DATA, "1-day reaction " + pct(q.reaction_1d_pct, true), "Net profit, year on year " + pct(q.net_profit_yoy_pct, true)],
       };
     });
     const svg = vCols(ctx.host, ctx.tip, items, [], { compact: ctx.compact, unit: "pct", aria: ctx.aria, subRow: true });
-    const extra = c.trend_tr ? notes(["Temel eğilim: " + c.trend_tr + "."]) : null;
+    const extra = c.trend_tr ? notes(["Fundamental trend: " + c.trend_tr + "."]) : null;
     return { svg: svg, extra: extra };
   }
 
@@ -741,7 +748,7 @@
     if (bars.length < 2) {
       // A one-bar bar chart is a number: show it as a tile.
       const only = bars[0] || {};
-      return { block: tiles([{ label: only.name || "Dönem getirisi", value_text: pct(only.pct, true) }]) };
+      return { block: tiles([{ label: only.name || "Period return", value_text: pct(only.pct, true) }]) };
     }
     return { svg: hBars(ctx.host, ctx.tip, pairRows(bars), [], { compact: ctx.compact, unit: "pct", aria: ctx.aria }) };
   }
@@ -781,22 +788,22 @@
   function drawSpeechTopics(ctx) {
     const c = ctx.chart;
     const rows = (c.topics || []).map(function (t) {
-      return { name: t.name_tr || NO_DATA, value: t.mentions, label: num(t.mentions, 0), tone: "subject", subject: false, tip: [num(t.mentions, 0) + " anılma", t.name_tr || NO_DATA] };
+      return { name: t.name_tr || NO_DATA, value: t.mentions, label: num(t.mentions, 0), tone: "subject", subject: false, tip: [num(t.mentions, 0) + " mentions", t.name_tr || NO_DATA] };
     });
     const extra = html("div", "bc-extra");
     const facts = [];
-    if (c.speaker) facts.push("Konuşmacı: " + c.speaker);
+    if (c.speaker) facts.push("Speaker: " + c.speaker);
     if (c.published) facts.push("Tarih: " + c.published);
-    if (c.stance_tr) facts.push("Tutum: " + c.stance_tr);
-    if (isNum(c.wer)) facts.push("Ses tanıma hata oranı: " + num(c.wer * 100, 1, { percent: true }));
+    if (c.stance_tr) facts.push("Stance: " + c.stance_tr);
+    if (isNum(c.wer)) facts.push("Speech recognition error rate: " + num(c.wer * 100, 1, { percent: true }));
     if (facts.length) extra.appendChild(notes(facts));
     if ((c.warnings || []).length) extra.appendChild(notes(c.warnings, "bc-warn"));
-    if (c.low_quality) extra.appendChild(html("p", "bc-warn", "Ses tanıma kalitesi düşük; metin hatalı olabilir."));
+    if (c.low_quality) extra.appendChild(html("p", "bc-warn", "Speech recognition quality is low; the text may contain errors."));
     if ((c.claims || []).length) {
       const list = html("ul", "bc-claims");
       c.claims.forEach(function (cl) {
         const li = html("li");
-        const tone = cl.status_tr === "Doğrulandı" ? "pos" : cl.status_tr === "Çelişiyor" ? "neg" : "grey";
+        const tone = cl.status_tr === "Verified" ? "pos" : cl.status_tr === "Contradicted" ? "neg" : "grey";
         li.appendChild(html("span", "bc-chip bc-chip-" + tone, cl.status_tr || NO_DATA));
         li.appendChild(html("span", "bc-claim-text", cl.text));
         list.appendChild(li);
@@ -812,10 +819,10 @@
     const c = ctx.chart;
     const rows = (c.topics || []).map(function (t) {
       const name = t.name_tr || t.name || NO_DATA;
-      return { name: name, value: t.count, label: num(t.count, 0), tone: "subject", subject: false, tip: [num(t.count, 0) + " olay", name] };
+      return { name: name, value: t.count, label: num(t.count, 0), tone: "subject", subject: false, tip: [num(t.count, 0) + " disclosures", name] };
     });
     const extra = html("div", "bc-extra");
-    if (!rows.length) extra.appendChild(html("p", "bc-empty", "Bu dönemde KAP olayı yok."));
+    if (!rows.length) extra.appendChild(html("p", "bc-empty", "No KAP disclosures in this period."));
     if ((c.warnings || []).length) extra.appendChild(notes(c.warnings, "bc-warn"));
     const out = { extra: extra };
     if (rows.length) out.svg = hBars(ctx.host, ctx.tip, rows, [], { compact: ctx.compact, unit: "int", aria: ctx.aria });
@@ -831,7 +838,7 @@
       li.appendChild(html("span", "bc-claim-text", f.message === null || f.message === undefined ? NO_DATA : String(f.message)));
       list.appendChild(li);
     });
-    if (!list.children.length) list.appendChild(html("li", "bc-empty", "Bulgu yok."));
+    if (!list.children.length) list.appendChild(html("li", "bc-empty", "No findings."));
     return { block: list };
   }
 
@@ -841,12 +848,13 @@
     const o = opts || {};
     container.replaceChildren();
     const c = chart && typeof chart === "object" ? chart : { kind: "table", rows: [] };
+    LANG = c.language === "tr" ? "tr" : "en";
     container.classList.add("bc");
     container.classList.toggle("bc-compact", !!o.compact);
     try {
       drawKind(container, c, o);
     } catch (e) {
-      // One broken chart must not break the page: fall back to the table, else "veri yok".
+      // One broken chart must not break the page: fall back to the table, else "no data".
       container.replaceChildren();
       try {
         container.appendChild(table(c));
@@ -884,7 +892,7 @@
     if (part.extra) container.insertBefore(part.extra, tip);
     if (part.svg) {
       const details = html("details", "bc-details");
-      details.appendChild(html("summary", null, "Tablo olarak göster"));
+      details.appendChild(html("summary", null, "Show as table"));
       details.appendChild(table(c));
       container.insertBefore(details, tip);
     }

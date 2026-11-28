@@ -114,8 +114,8 @@ def test_page_keeps_tool_errors_and_starts_with_step_one_active():
 def test_down_model_note_does_not_block_asking():
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     note = (
-        "Yerel modele şu an ulaşılamıyor; soru gönderilirse yaklaşık 5 dakika sonra "
-        "'Modele ulaşılamadı' görünebilir."
+        "The local model is unreachable right now; if you send a question, "
+        "'Model unavailable' may appear after about 5 minutes."
     )
     assert note in app
     ask = _function(app, "ask")

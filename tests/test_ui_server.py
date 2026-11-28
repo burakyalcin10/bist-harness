@@ -155,7 +155,7 @@ def test_status_has_no_address(live):
     assert data["model_state"] == "ready"
     assert data["model"] == "m:1"
     assert data["today"] == TODAY
-    assert data["band_tr"] == "Referans tarihi 28 Haziran 2024"
+    assert data["band"] == "Reference date 28 June 2024"
     assert "data_until_tr" not in data
     assert len(data["chips"]) == 7
     assert data["busy"] is False
@@ -375,7 +375,7 @@ def test_replay_exception_is_error_status(live, tmp_path, monkeypatch):
         status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
     assert status == 200 and data["status"] == "ERROR"
     assert "10.1.2.3" not in data["message"]
-    assert data["message"] == "Tekrar oynatma çalıştırılamadı."
+    assert data["message"] == "The replay could not be run."
     assert data["detail"].startswith("RuntimeError: down at ")
     assert "10.1.2.3" not in data["detail"]
 
@@ -412,12 +412,12 @@ def test_replay_mismatch_is_shown_in_turkish(live, tmp_path, monkeypatch):
         lv = live(store=lambda: db.connect(session._store_path()))
         status, data = lv.json("POST", "/api/replay", {"analysis_id": "a1"})
     assert status == 200 and data["status"] == "MISMATCH"
-    assert [d["tool_tr"] for d in data["differences"]] == ["Hisse fiyatı", "new_tool"]
+    assert [d["tool_tr"] for d in data["differences"]] == ["Stock price", "new_tool"]
     assert data["snapshot_problems_tr"] == [
-        "Anlık görüntüde AKBNK dosyasının içeriği değişti.",
-        "Anlık görüntüde kap_layer dosyası mühürlenmemiş.",
-        "Anlık görüntüde XU100 dosyası eksik.",
-        "Anlık görüntü denetimi (İngilizce): odd",
+        "The content of file AKBNK changed in the snapshot.",
+        "File kap_layer is not sealed in the snapshot.",
+        "File XU100 is missing from the snapshot.",
+        "Snapshot check (tool text): odd",
     ]
 
 
@@ -441,7 +441,7 @@ def test_database_busy_is_503(live):
     body = {"analysis_id": "a", "verdict": "ACCEPT", "reason": "x"}
     status, data = lv.json("POST", "/api/review", body)
     assert status == 503
-    assert data["message"] == "Veritabanı meşgul, birazdan yeniden deneyin."
+    assert data["message"] == "The database is busy, try again shortly."
 
 
 def test_end_to_end_offline(live, tmp_path, no_network, snapshot_verifies):  # noqa: F811
@@ -476,7 +476,7 @@ def test_end_to_end_offline(live, tmp_path, no_network, snapshot_verifies):  # n
         body = {"analysis_id": aid, "verdict": "ACCEPT", "reason": "tamam"}
         status, data = lv.json("POST", "/api/review", body)
         assert status == 200
-        assert data["verdict_tr"] == "Kabul edildi"
+        assert data["verdict_tr"] == "Accepted"
         assert list(data["log"]) == list(demo.LOG_FIELDS)
         assert data["log"]["human_review_result"] == "ACCEPT"
         status, data = lv.json("POST", "/api/replay", {"analysis_id": aid})
@@ -621,8 +621,8 @@ def test_main_builds_a_two_source_model_choice(monkeypatch):
     assert ui_main.main(["--no-browser", "--model", "bist-r16-e2"]) == 0
     choice = seen["models"]
     assert choice.current() == ("remote", "bist-r16-e2")
-    assert choice.source_label("remote") == "Uzak makine"
-    assert choice.source_label("local") == "Bu bilgisayar"
+    assert choice.source_label("remote") == "Remote machine"
+    assert choice.source_label("local") == "This computer"
     client = choice.client()
     assert (client.model, client.api) == ("bist-r16-e2", "openai")
 
@@ -637,7 +637,7 @@ def _view_with_steps(a, *, today, review=None, data_until=None):
         {"n": n, "status": "done", "detail": "", "tools": [], "labels": []} for n in range(1, 8)
     ]
     steps.append(
-        {"n": 8, "status": "waiting", "detail": "Sizi bekliyor", "tools": [], "labels": []}
+        {"n": 8, "status": "waiting", "detail": "Waiting for you", "tools": [], "labels": []}
     )
     return {"analysis_id": a.analysis_id, "reviewable": True, "steps": steps}
 
@@ -657,7 +657,7 @@ def test_done_event_carries_the_latest_review(live, monkeypatch):
     assert first[-1]["view"]["steps"][7]["status"] == "waiting"
     _, again = _stream(lv, data["job_id"])  # e.g. a page refresh after a saved decision
     step8 = again[-1]["view"]["steps"][7]
-    assert step8["status"] == "reviewed" and step8["detail"] == "Reddedildi"
+    assert step8["status"] == "reviewed" and step8["detail"] == "Rejected"
     assert seen == ["a1", "a1"]
     # the buffered event itself is not changed
     assert lv.runner.events(data["job_id"], 0, timeout=0)[-1]["view"]["steps"][7]["status"] == (
@@ -696,8 +696,8 @@ def _model_choice(local_down=False):
             return ["m:1", "bist-base-9b:latest"]
 
     sources = [
-        models.Source("remote", "Uzak makine", "https://gateway.test", "openai"),
-        models.Source("local", "Bu bilgisayar", "http://127.0.0.1:11434", "ollama"),
+        models.Source("remote", "Remote machine", "https://gateway.test", "openai"),
+        models.Source("local", "This computer", "http://127.0.0.1:11434", "ollama"),
     ]
     return models.ModelChoice(sources, "remote", "m:1", client_factory=Fake)
 
@@ -720,7 +720,7 @@ def test_select_model_switches_status(live):
     assert data["current"] == {"source": "local", "model": "wsp-defect-w2"}
     _, st = lv.json("GET", "/api/status")
     assert st["model"] == "wsp-defect-w2"
-    assert st["source_label"] == "Bu bilgisayar"
+    assert st["source_label"] == "This computer"
     assert st["model_state"] == "ready"
 
 

@@ -166,7 +166,9 @@ def test_view_hard_block(tmp_path, monkeypatch):
     assert _step(v, 7)["status"] == "skipped"
     hb = _notice(v, "hard_block")
     assert hb and "veri eksik" in hb["text"]
-    assert v["answer"] == [[{"t": "Kalite kapısı analizi durdurdu; açıklama üretilmedi."}]]
+    assert v["answer"] == [
+        [{"t": "The quality gate stopped the analysis; no explanation was produced."}]
+    ]
     assert v["gate"]["status"] == "HARD_BLOCK"
     assert v["gate"]["blocks"] == ["veri eksik"] and v["gate"]["warnings"] == ["uyarı"]
 
@@ -188,13 +190,13 @@ def test_view_validator_problems_and_fallback():
     )
     v = view.build_view(a, today=TODAY)
     assert v["validator"] == {"eligible": ["WATCH", "HOLD"], "problems": ["x"], "fallback": True}
-    assert "1 sorun" in _step(v, 7)["detail"]
+    assert "1 problems" in _step(v, 7)["detail"]
     assert _step(v, 7)["status"] == "done"
     n = _notice(v, "validator")
-    assert n and "1 model cevabını reddetti" in n["text"] and "x" in n["text"]
+    assert n and "rejected 1 model answers" in n["text"] and "x" in n["text"]
     fb = _notice(v, "fallback")
-    assert fb and fb["text"] == "Cevabı harness yazdı: yalnız kesinleşmiş kanıtlar."
-    assert "2 etiket" in v["code_line"] and "AKBNK" in v["code_line"]
+    assert fb and fb["text"] == "The harness wrote the answer: committed evidence only."
+    assert "2 labels" in v["code_line"] and "AKBNK" in v["code_line"]
 
 
 def test_view_guarded_refusal():
@@ -229,13 +231,12 @@ def test_view_future_date_reason():
     v = view.build_view(a, today=TODAY)
     text = _notice(v, "guarded")["text"]
     assert labels.REASON_TR["FUTURE_DATE"] in text
-    assert "Referans tarihi 28 Haziran 2024." in text
-    assert "bitiyor" not in text
+    assert "Reference date 28 June 2024." in text
+    assert "ends" not in text
     assert _notice(v, "hard_block") is None
     v2 = view.build_view(a, today="2024-12-31", data_until="2024-06-28")
     assert (
-        "Referans tarihi 31 Aralık 2024, veri 28 Haziran 2024'e kadar."
-        in _notice(v2, "guarded")["text"]
+        "Reference date 31 December 2024, data to 28 June 2024." in _notice(v2, "guarded")["text"]
     )
 
 
@@ -247,16 +248,16 @@ def test_view_future_date_never_names_a_snapshot_end_after_today():
     )
     v = view.build_view(a, today=TODAY, data_until="2026-11-16")
     text = _notice(v, "guarded")["text"]
-    assert "Referans tarihi 28 Haziran 2024." in text
+    assert "Reference date 28 June 2024." in text
     assert "2026" not in json.dumps(v, ensure_ascii=False)
 
 
 def test_view_step8_from_review():
     a = _analysis([("START", "RAN", {})])
     waiting = _step(view.build_view(a, today=TODAY), 8)
-    assert waiting["status"] == "waiting" and waiting["detail"] == "Sizi bekliyor"
+    assert waiting["status"] == "waiting" and waiting["detail"] == "Waiting for you"
     done = _step(view.build_view(a, today=TODAY, review=("REJECT", "x")), 8)
-    assert done["status"] == "reviewed" and "Reddedildi" in done["detail"]
+    assert done["status"] == "reviewed" and "Rejected" in done["detail"]
 
 
 def test_view_gate_warnings(tmp_path, monkeypatch):
@@ -287,9 +288,9 @@ def test_view_notices_translate_gate_texts(tmp_path, monkeypatch):
         )
         v = view.build_view(analysis, today=q.today)
     text = _notice(v, "gate_warnings")["text"]
-    assert "Uyarı: Az işlem: sonuç güvenilir değil." in text
-    assert "\nAraç uyarısı (İngilizce): Odd tool text" in text
-    assert "Uyarı: Araç uyarısı" not in text
+    assert "Warning: Few trades: the result is not reliable." in text
+    assert "\nTool warning: Odd tool text" in text
+    assert "Warning: Tool warning" not in text
     assert "FEW_TRADES" not in text
 
 
@@ -300,7 +301,7 @@ def test_view_hard_block_reasons_in_turkish(tmp_path, monkeypatch):
             monkeypatch,
         )
         v = view.build_view(analysis, today=q.today)
-    assert "Engel: Veri kalitesi denetimi çalışmadı." in _notice(v, "hard_block")["text"]
+    assert "Block: The data quality check did not run." in _notice(v, "hard_block")["text"]
 
 
 def test_view_gate_status_from_risk_gate_detail():
@@ -314,7 +315,7 @@ def test_view_gate_status_from_risk_gate_detail():
     )
     v = view.build_view(a, today=TODAY)
     assert v["gate"]["status"] == "PASS_WITH_WARNINGS"
-    assert _step(v, 3)["detail"] == "Uyarıyla geçti"
+    assert _step(v, 3)["detail"] == "Passed with warnings"
     assert _step(v, 3)["code"] == "PASS_WITH_WARNINGS"
 
 
@@ -330,9 +331,9 @@ def test_apply_review_updates_step8_only_when_reviewable():
     v = view.build_view(a, today=TODAY)
     assert _step(v, 8)["status"] == "waiting"
     view.apply_review(v, ("MODIFY", "x"))
-    assert _step(v, 8)["status"] == "reviewed" and _step(v, 8)["detail"] == "Değiştirildi"
+    assert _step(v, 8)["status"] == "reviewed" and _step(v, 8)["detail"] == "Modified"
     view.apply_review(v, None)
-    assert _step(v, 8)["status"] == "waiting" and _step(v, 8)["detail"] == "Sizi bekliyor"
+    assert _step(v, 8)["status"] == "waiting" and _step(v, 8)["detail"] == "Waiting for you"
     gone = view.build_view(
         _analysis([("START", "FAILED", {})], outcome="MODEL_UNAVAILABLE"), today=TODAY
     )
@@ -360,17 +361,22 @@ def test_validator_problems_in_turkish_with_original_kept_aside():
             ["number 12.3 is not in the committed evidence or the question", "odd new text"],
         ]
     )
-    assert lines[0] == "Doğrulayıcı 2 model cevabını reddetti."
-    assert lines[1] == "Deneme 1: Tavsiye ya da tahmin dili: 'should'. E9 kanıt listesinde yok."
-    assert lines[2] == "Deneme 2: 12,3 sayısı kesinleşmiş kanıtlarda ya da soruda yok."
+    assert lines[0] == "The validator rejected 2 model answers."
+    assert (
+        lines[1]
+        == "Attempt 1: Advice or prediction language: 'should'. E9 is not in the evidence list."
+    )
+    assert (
+        lines[2] == "Attempt 2: The number 12.3 is not in the committed evidence or the question."
+    )
     assert lines[3] == f"{view.VALIDATOR_ORIGINAL}odd new text"
     assert len(lines) == 4
 
 
 def test_validator_problem_fully_unknown_still_names_the_attempt():
     lines = _validator_view([["odd new text"]])
-    assert lines[1] == "Deneme 1: Doğrulayıcının iletisi çevrilemedi."
-    assert lines[2] == "Doğrulayıcının özgün iletisi: odd new text"
+    assert lines[1] == "Attempt 1: The validator's message has no page wording."
+    assert lines[2] == "Validator's own message: odd new text"
 
 
 def test_step_tools_carry_the_error_code():
@@ -395,6 +401,19 @@ def test_step5_names_the_strategy_by_letter_with_code_aside():
     ]
     a = _analysis([("START", "RAN", {}), ("RUN_BACKTEST", "RAN", {})], calls=calls)
     step = _step(view.build_view(a, today=TODAY), 5)
-    assert step["detail"] == "Strateji A"
+    assert step["detail"] == "Strategy A"
     assert step["code"] == "A_TECHNICAL"
     assert _step(view.build_view(a, today=TODAY), 1)["code"] == ""
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_view_chart_numbers_follow_the_analysis_language(tmp_path, language):
+    with synthetic(tmp_path):
+        q, analysis = _run_family(tmp_path, "sector_laggard")
+        analysis.intent = {**(analysis.intent or {}), "language": language}
+        v = view.build_view(analysis, today=q.today)
+    assert v["main_chart"]["language"] == language
+    assert all(c["chart"]["language"] == language for c in v["cards"] if c["chart"])
+    # the chrome words stay English whatever the language of the question
+    assert v["main_chart"]["title"].startswith(("Last ", "Ending "))
+    assert v["outcome_tr"] == labels.outcome_tr(v["outcome"]) and v["outcome_tr"].isascii()

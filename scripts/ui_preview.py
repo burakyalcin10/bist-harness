@@ -44,7 +44,7 @@ from bist_harness.ui.server import make_server
 
 TODAY = "2024-06-28"
 TODAY_RANGE = ("2024-06-03", "2024-06-28")
-MODEL_LABEL = "önizleme (öğretmen istemci, model değil)"
+MODEL_LABEL = "preview (teacher client, not a model)"
 FALLBACK_FAMILY = "price_summary"
 HARDBLOCK = "hardblock"
 _REAL_GATE = ui_view.quality_gate  # the true gate, captured once at import

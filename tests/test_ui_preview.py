@@ -76,7 +76,7 @@ def test_hardblock_view_keeps_its_gate_reasons(preview, tmp_path, no_network):  
     v = done["view"]
     assert v["gate"]["status"] == "HARD_BLOCK"
     notice = next(n for n in v["notices"] if n["kind"] == "hard_block")
-    assert "Engel: " in notice["text"]
+    assert "Block: " in notice["text"]
     # the worker restores the gate after it emits `done`; wait for that
     deadline = time.monotonic() + 2.0
     while view.quality_gate is not original and time.monotonic() < deadline:

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any
 
-from bist_harness.ui.labels import GATE_TR, number_tr, quality_text, tool_text_tr
+from bist_harness.ui.labels import GATE_TR, NO_DATA, number_text, quality_text, tool_text_tr
 
 KINDS: tuple[str, ...] = (
     "sector_bars",
@@ -30,7 +31,7 @@ KINDS: tuple[str, ...] = (
     "table",
 )
 
-# Scenario -> chart kinds in priority order (spec section 5, "Ana grafik seçimi").
+# Scenario -> chart kinds in priority order (spec section 5, "main chart choice").
 MAIN_PREFERENCE: dict[str, tuple[str, ...]] = {
     "SECTOR_LAGGARD": ("sector_bars",),
     "CALENDAR_PATTERN": ("weekday_bars",),
@@ -49,74 +50,84 @@ TABLE_MAX_ROWS = 24
 TABLE_MAX_TEXT = 80
 
 _WEEKDAY_TR = {
-    "Mon": "Pzt",
-    "Tue": "Sal",
-    "Wed": "Çar",
-    "Thu": "Per",
-    "Fri": "Cum",
-    "Sat": "Cmt",
-    "Sun": "Paz",
+    "Mon": "Mon",
+    "Tue": "Tue",
+    "Wed": "Wed",
+    "Thu": "Thu",
+    "Fri": "Fri",
+    "Sat": "Sat",
+    "Sun": "Sun",
 }
 _WEEKDAY_ORDER = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 _RSI_STATE_TR = {
-    "Local High": "yerel tepede",
-    "Local Low": "yerel dipte",
-    "Overbought": "aşırı alım bölgesinde",
-    "Oversold": "aşırı satım bölgesinde",
-    "Neutral": "nötr",
+    "Local High": "at a local high",
+    "Local Low": "at a local low",
+    "Overbought": "in the overbought zone",
+    "Oversold": "in the oversold zone",
+    "Neutral": "neutral",
 }
-_MACD_STATE_TR = {"Bullish": "yükseliş yönlü", "Bearish": "düşüş yönlü", "Neutral": "nötr"}
-_SMA_STATE_TR = {"Above": "üstünde", "Below": "altında", "At": "üzerinde"}
+_MACD_STATE_TR = {"Bullish": "bullish", "Bearish": "bearish", "Neutral": "neutral"}
+_SMA_STATE_TR = {"Above": "above", "Below": "below", "At": "at"}
 _TREND_TR = {
-    "Improving": "İyileşiyor",
-    "Deteriorating": "Kötüleşiyor",
-    "Mixed": "Karışık",
-    "Stable": "Sabit",
+    "Improving": "Improving",
+    "Deteriorating": "Deteriorating",
+    "Mixed": "Mixed",
+    "Stable": "Stable",
 }
-_STANCE_TR = {"hawkish": "Şahin", "dovish": "Güvercin", "neutral": "Nötr"}
+_STANCE_TR = {"hawkish": "Hawkish", "dovish": "Dovish", "neutral": "Neutral"}
 _VERIFICATION_TR = {
-    "verified": "Doğrulandı",
-    "contradicted": "Çelişiyor",
-    "unverifiable": "Doğrulanamadı",
+    "verified": "Verified",
+    "contradicted": "Contradicted",
+    "unverifiable": "Unverifiable",
 }
 _TOPIC_TR = {
-    "balance_sheet": "Bilanço",
-    "financial_stability": "Finansal istikrar",
-    "employment": "İstihdam",
-    "growth": "Büyüme",
-    "inflation": "Enflasyon",
-    "interest_rates": "Faiz oranları",
+    "balance_sheet": "Balance sheet",
+    "financial_stability": "Financial stability",
+    "employment": "Employment",
+    "growth": "Growth",
+    "inflation": "Inflation",
+    "interest_rates": "Interest rates",
 }
 # KAP disclosure topics (data/kap.py TOPICS, the news tool's topic list)
 _NEWS_TOPIC_TR = {
-    "regulation_legal": "Dava, ceza ve düzenleyici",
-    "management": "Yönetim ve genel kurul",
-    "credit_rating": "Kredi derecelendirme",
-    "structured_products": "Varant ve yapılandırılmış ürünler",
-    "share_transactions": "Pay alım satımı",
-    "buyback": "Pay geri alımı",
-    "dividend": "Kâr payı",
-    "merger_acquisition": "Birleşme ve devralma",
-    "capital_increase": "Sermaye artırımı",
-    "financing": "Borçlanma ve finansman",
-    "contract": "Sözleşme ve ihale",
-    "investment": "Yatırım",
-    "earnings": "Finansal rapor",
-    "other": "Diğer",
+    "regulation_legal": "Lawsuits, fines and regulatory",
+    "management": "Management and general assembly",
+    "credit_rating": "Credit rating",
+    "structured_products": "Warrants and structured products",
+    "share_transactions": "Share transactions",
+    "buyback": "Share buyback",
+    "dividend": "Dividend",
+    "merger_acquisition": "Mergers and acquisitions",
+    "capital_increase": "Capital increase",
+    "financing": "Borrowing and financing",
+    "contract": "Contracts and tenders",
+    "investment": "Investment",
+    "earnings": "Financial report",
+    "other": "Other",
 }
 _EVENT_TYPE_TR = {
-    "BOLLINGER_LOWER_TOUCH": "Bollinger alt bandına değme",
-    "BOLLINGER_MIDDLE_TEST": "Bollinger orta bant testi",
-    "BOLLINGER_UPPER_TOUCH": "Bollinger üst bandına değme",
-    "RSI_LOCAL_TROUGH": "RSI yerel dibi",
-    "RSI_LOCAL_PEAK": "RSI yerel tepesi",
-    "SUPERTREND_FLIP": "Supertrend dönüşü",
-    "KAMA_TURN": "KAMA dönüşü",
-    "ICHIMOKU_BREAKOUT": "Ichimoku kırılımı",
-    "SUPPORT_RESISTANCE_TOUCH": "Destek/direnç teması",
+    "BOLLINGER_LOWER_TOUCH": "Bollinger lower band touch",
+    "BOLLINGER_MIDDLE_TEST": "Bollinger middle band test",
+    "BOLLINGER_UPPER_TOUCH": "Bollinger upper band touch",
+    "RSI_LOCAL_TROUGH": "RSI local trough",
+    "RSI_LOCAL_PEAK": "RSI local peak",
+    "SUPERTREND_FLIP": "Supertrend flip",
+    "KAMA_TURN": "KAMA turn",
+    "ICHIMOKU_BREAKOUT": "Ichimoku breakout",
+    "SUPPORT_RESISTANCE_TOUCH": "Support/resistance touch",
 }
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
+
+
+# The analysis language ("en" or "tr") of the chart being built; it sets only the number format
+# (chart numbers follow the question's language, the chrome text is English).
+_LANGUAGE: ContextVar[str] = ContextVar("chart_language", default="en")
+
+
+def number_tr(value: float | None, digits: int = 2, **kw: Any) -> str:
+    """A number in the analysis language of the chart being built."""
+    return number_text(value, digits, language=_LANGUAGE.get(), **kw)
 
 
 def _pct(value: float | None, *, signed: bool = False) -> str:
@@ -129,12 +140,18 @@ def _num(out: dict, key: str) -> float | None:
 
 
 def _tool_warnings(out: dict) -> list[str]:
-    """Tool warnings in Turkish where the text is known, else marked as the tool's own words."""
+    """Tool warnings as the page words them where the text is known, else marked as the tool's."""
     return [tool_text_tr(w) for w in (out.get("warnings") or []) if w]
 
 
 def _base(kind: str, title: str, caption: str, **fields: Any) -> dict:
-    return {"kind": kind, "title": title, "caption": caption, **fields}
+    return {
+        "kind": kind,
+        "title": title,
+        "caption": caption,
+        "language": _LANGUAGE.get(),
+        **fields,
+    }
 
 
 # --- one builder per tool -------------------------------------------------------------
@@ -156,12 +173,12 @@ def _sector_bars(out: dict, subject: str | None) -> dict | None:
     ]
     rows.sort(key=lambda r: (r["return_pct"] is None, -(r["return_pct"] or 0.0)))
     horizon = out.get("horizon_days")
-    end = out.get("effective_date") or out.get("as_of") or "veri yok"
+    end = out.get("effective_date") or out.get("as_of") or NO_DATA
     sector = out.get("sector")
     return _base(
         "sector_bars",
-        (f"Son {horizon} işlem günü, bitiş {end}" if horizon is not None else f"Bitiş {end}"),
-        f"{sector} grubunda üyelerin dönem getirisi; medyan ve endeks referans çizgisi.",
+        (f"Last {horizon} trading days, ending {end}" if horizon is not None else f"Ending {end}"),
+        f"Period return of the members of the {sector} group; median and index reference lines.",
         members=rows,
         median_pct=out.get("sector_median_return_pct"),
         benchmark_pct=out.get("benchmark_return_pct"),
@@ -197,9 +214,9 @@ def _weekday_bars(out: dict, subject: str | None) -> dict | None:
 
     return _base(
         "weekday_bars",
-        "Haftanın gününe göre ortalama günlük getiri",
-        f"{out.get('ticker') or subject or ''} için {out.get('start')} ile {out.get('end')} "
-        "arası; altın çizgi işlem maliyeti.".strip(),
+        "Average daily return by weekday",
+        f"{out.get('ticker') or subject or ''} from {out.get('start')} to {out.get('end')}; "
+        "the gold line is the trading cost.".strip(),
         days=days,
         cost_pct=out.get("transaction_cost_pct"),
         best_tr=tr(out.get("best_day")),
@@ -223,8 +240,8 @@ def _reversal_split(out: dict, _subject: str | None) -> dict | None:
     pending = out.get("pending_events") or 0
     return _base(
         "reversal_split",
-        f"{_EVENT_TYPE_TR.get(out.get('event_type'), out.get('event_type'))} olayları",
-        f"{events} olayın {successful} tanesi {out.get('forward_days')} işlem günü içinde döndü.",
+        f"{_EVENT_TYPE_TR.get(out.get('event_type'), out.get('event_type'))} events",
+        f"{successful} of {events} events reversed within {out.get('forward_days')} trading days.",
         event_type=out.get("event_type"),
         events=events,
         successful=successful,
@@ -247,7 +264,7 @@ def _levels(out: dict, _subject: str | None) -> dict | None:
     rows = [
         {
             "price": lv.get("level"),
-            "kind_tr": "destek" if lv.get("kind") == "support" else "direnç",
+            "kind_tr": "support" if lv.get("kind") == "support" else "resistance",
             "strength": lv.get("strength"),
             "touches": lv.get("touches"),
         }
@@ -256,8 +273,8 @@ def _levels(out: dict, _subject: str | None) -> dict | None:
     ]
     return _base(
         "levels",
-        "Destek ve direnç seviyeleri",
-        f"Son kapanış {number_tr(out.get('last_close'))}; kalın çizgi daha güçlü seviye.",
+        "Support and resistance levels",
+        f"Last close {number_tr(out.get('last_close'))}; the thicker line is the stronger level.",
         levels=rows,
         last_close=out.get("last_close"),
         nearest_support=out.get("nearest_support"),
@@ -281,8 +298,8 @@ def _quarter_reaction(out: dict, subject: str | None) -> dict | None:
     trend = out.get("fundamental_trend")
     return _base(
         "quarter_reaction",
-        "Bilanço sonrası 5 günlük tepki",
-        f"{out.get('ticker') or subject or ''} için çeyrek bazında; eskiden yeniye.".strip(),
+        "Five-day reaction after earnings",
+        f"{out.get('ticker') or subject or ''} by quarter, oldest to newest.".strip(),
         quarters=rows,
         trend_tr=_TREND_TR.get(trend, trend) if trend else None,
     )
@@ -294,17 +311,19 @@ def _tile(label: str, value: float | None, **kw: Any) -> dict:
 
 def _fundamental_tiles(out: dict, subject: str | None) -> dict | None:
     tiles = [
-        _tile("Net kâr (milyon)", _num(out, "net_profit_mn"), digits=1),
-        _tile("Gelir (milyon)", _num(out, "revenue_mn"), digits=1),
-        _tile("Net kâr yıllık değişim", _num(out, "net_profit_yoy_pct"), percent=True, signed=True),
-        _tile("FAVÖK marjı", _num(out, "ebitda_margin_pct"), percent=True),
-        _tile("Net marj", _num(out, "net_margin_pct"), percent=True),
-        _tile("Özsermaye getirisi", _num(out, "roe_pct"), percent=True),
+        _tile("Net profit (million)", _num(out, "net_profit_mn"), digits=1),
+        _tile("Revenue (million)", _num(out, "revenue_mn"), digits=1),
+        _tile(
+            "Net profit, year on year", _num(out, "net_profit_yoy_pct"), percent=True, signed=True
+        ),
+        _tile("EBITDA margin", _num(out, "ebitda_margin_pct"), percent=True),
+        _tile("Net margin", _num(out, "net_margin_pct"), percent=True),
+        _tile("Return on equity", _num(out, "roe_pct"), percent=True),
     ]
     return _base(
         "stat_tiles",
-        f"Temel göstergeler, {out.get('period') or 'veri yok'}",
-        f"{out.get('ticker') or subject or ''} için son açıklanan dönem.".strip(),
+        f"Fundamental metrics, {out.get('period') or NO_DATA}",
+        f"{out.get('ticker') or subject or ''}, last reported period.".strip(),
         tiles=tiles[:6],
     )
 
@@ -314,13 +333,13 @@ def _backtest_bars(out: dict, subject: str | None) -> dict | None:
         return None
     candidates = (
         (
-            f"Strateji {str(out.get('strategy') or '').split('_')[0]}".strip(),
+            f"Strategy {str(out.get('strategy') or '').split('_')[0]}".strip(),
             "cumulative_return_pct",
             "strategy",
         ),
-        ("Al-tut", "benchmark_buy_and_hold_return_pct", "benchmark"),
+        ("Buy-and-hold", "benchmark_buy_and_hold_return_pct", "benchmark"),
         ("XU100", "benchmark_xu100_return_pct", "benchmark"),
-        ("Sektör", "benchmark_sector_peers_return_pct", "benchmark"),
+        ("Sector", "benchmark_sector_peers_return_pct", "benchmark"),
     )
     bars = [
         {"name": name, "pct": out[key], "role": role}
@@ -328,21 +347,21 @@ def _backtest_bars(out: dict, subject: str | None) -> dict | None:
         if _num(out, key) is not None
     ]
     stats = [
-        {"label": "İşlem", "value_text": number_tr(_num(out, "trades"), 0)},
+        {"label": "Trades", "value_text": number_tr(_num(out, "trades"), 0)},
         {
-            "label": "Kazanma oranı",
+            "label": "Win rate",
             "value_text": number_tr(_num(out, "win_rate_pct"), percent=True),
         },
         {"label": "Sharpe", "value_text": number_tr(_num(out, "sharpe"))},
         {
-            "label": "En büyük düşüş",
+            "label": "Maximum drawdown",
             "value_text": number_tr(_num(out, "max_drawdown_pct"), percent=True),
         },
     ]
     return _base(
         "backtest_bars",
-        "Strateji ve karşılaştırma getirisi",
-        f"{out.get('start')} ile {out.get('end')} arası kümülatif getiri, işlem maliyeti dahil.",
+        "Strategy and benchmark returns",
+        f"Cumulative return from {out.get('start')} to {out.get('end')}, trading costs included.",
         bars=bars,
         stats=stats,
         start=out.get("start"),
@@ -357,8 +376,8 @@ def _return_pair(out: dict, subject: str | None) -> dict | None:
     name = out.get("index") if is_index else out.get("ticker")
     return _base(
         "return_pair",
-        "Dönem getirisi",
-        f"{out.get('start')} ile {out.get('end')} arası.",
+        "Period return",
+        f"From {out.get('start')} to {out.get('end')}.",
         bars=[
             {
                 "name": name,
@@ -384,16 +403,16 @@ def _indicator_tiles(out: dict, subject: str | None) -> dict | None:
         ("RSI", "rsi", 1),
         ("MACD", "macd", 2),
         ("SMA 20", "sma_20", 2),
-        ("Kapanış", "close", 2),
-        ("ATR yüzdesi", "atr_pct", 2),
-        ("Hacim oranı", "volume_ratio", 2),
+        ("Close", "close", 2),
+        ("ATR percent", "atr_pct", 2),
+        ("Volume ratio", "volume_ratio", 2),
     ):
         value = _num(out, key)
         if value is not None:
             tiles.append(_tile(label, value, digits=digits))
     states = (
-        ("MACD durumu", out.get("macd_state"), _MACD_STATE_TR),
-        ("RSI durumu", out.get("rsi_state"), _RSI_STATE_TR),
+        ("MACD state", out.get("macd_state"), _MACD_STATE_TR),
+        ("RSI state", out.get("rsi_state"), _RSI_STATE_TR),
     )
     for label, raw, mapping in states:
         if raw:
@@ -402,8 +421,8 @@ def _indicator_tiles(out: dict, subject: str | None) -> dict | None:
         return None
     return _base(
         "stat_tiles",
-        f"Teknik göstergeler, {out.get('as_of') or 'veri yok'}",
-        f"{out.get('ticker') or subject or ''} için istenen göstergeler.".strip(),
+        f"Technical indicators, {out.get('as_of') or NO_DATA}",
+        f"{out.get('ticker') or subject or ''}, the requested indicators.".strip(),
         tiles=tiles[:6],
     )
 
@@ -418,12 +437,12 @@ def _rsi_gauge(out: dict, subject: str | None) -> dict | None:
         notes.append(f"MACD {_MACD_STATE_TR.get(macd_state, macd_state)}")
     vs_sma = out.get("close_vs_sma_20")
     if vs_sma:
-        notes.append(f"Kapanış 20 günlük ortalamanın {_SMA_STATE_TR.get(vs_sma, vs_sma)}")
+        notes.append(f"Close {_SMA_STATE_TR.get(vs_sma, vs_sma)} the 20-day average")
     state = out.get("rsi_state")
     return _base(
         "rsi_gauge",
-        f"RSI {number_tr(rsi, 1)}, {out.get('as_of') or 'veri yok'}",
-        f"{out.get('ticker') or subject or ''} için 30 ve 70 çizgileri referans.".strip(),
+        f"RSI {number_tr(rsi, 1)}, {out.get('as_of') or NO_DATA}",
+        f"{out.get('ticker') or subject or ''}, the 30 and 70 lines are the reference.".strip(),
         rsi=rsi,
         low=30,
         high=70,
@@ -437,33 +456,33 @@ def _macro_tiles(out: dict, subject: str | None) -> dict | None:
         return {
             "label": label,
             "value_text": _pct(_num(out, f"{prefix}_change_pct"), signed=True),
-            "detail": f"{number_tr(_num(out, f'{prefix}_start'), 4)} başta, "
-            f"{number_tr(_num(out, f'{prefix}_end'), 4)} sonda",
+            "detail": f"{number_tr(_num(out, f'{prefix}_start'), 4)} at the start, "
+            f"{number_tr(_num(out, f'{prefix}_end'), 4)} at the end",
         }
 
     start, end = _num(out, "policy_rate_start"), _num(out, "policy_rate_end")
     change = _num(out, "policy_rate_change_pp")
     if start is None and end is None and change is None:
-        policy = {"label": "Politika faizi", "value_text": number_tr(None), "detail": ""}
+        policy = {"label": "Policy rate", "value_text": number_tr(None), "detail": ""}
     else:
-        detail = f"Başta {_pct(start)}"
+        detail = f"Start {_pct(start)}"
         if change is not None:
-            detail += f"; {number_tr(change, signed=True)} puan"
-        policy = {"label": "Politika faizi", "value_text": _pct(end), "detail": detail}
+            detail += f"; {number_tr(change, signed=True)} points"
+        policy = {"label": "Policy rate", "value_text": _pct(end), "detail": detail}
     tiles = [
-        fx("USD/TRY değişimi", "usdtry"),
-        fx("EUR/TRY değişimi", "eurtry"),
+        fx("USD/TRY change", "usdtry"),
+        fx("EUR/TRY change", "eurtry"),
         policy,
         {
-            "label": "TÜFE yıllık",
+            "label": "CPI, annual",
             "value_text": _pct(_num(out, "cpi_annual_pct")),
-            "detail": out.get("cpi_period") or "veri yok",
+            "detail": out.get("cpi_period") or NO_DATA,
         },
     ]
     return _base(
         "macro_tiles",
-        "Makro bağlam",
-        "Dönem başı ve sonu; eksik değerler 'veri yok' yazılır.",
+        "Macro context",
+        "Start and end of the period; missing values read 'no data'.",
         tiles=tiles,
     )
 
@@ -492,8 +511,8 @@ def _speech_topics(out: dict, subject: str | None) -> dict | None:
     stance = out.get("stance")
     return _base(
         "speech_topics",
-        _scrub_urls(str(out.get("title") or "Konuşma")),
-        "Konu başına anılma sayısı; iddialar doğrulama durumuyla.",
+        _scrub_urls(str(out.get("title") or "Speech")),
+        "Mentions per topic; claims with their verification status.",
         topics=rows,
         stance_tr=_STANCE_TR.get(stance, stance) if stance else None,
         wer=out.get("asr_wer"),
@@ -516,11 +535,11 @@ def _news_topics(out: dict, subject: str | None) -> dict | None:
     topics.sort(key=lambda t: -(t["count"] or 0))
     total = out.get("total") or 0
     warnings = _tool_warnings(out)
-    title = "KAP olayları" if total else "Bu dönemde KAP olayı yok"
+    title = "KAP disclosures" if total else "No KAP disclosures in this period"
     return _base(
         "news_topics",
         title,
-        f"Toplam {total} olay, konuya göre.",
+        f"{total} disclosures in total, by topic.",
         topics=topics,
         total=total,
         warnings=warnings,
@@ -542,8 +561,8 @@ def _quality(out: dict, subject: str | None) -> dict | None:
     ]
     return _base(
         "quality",
-        f"Veri kalitesi: {GATE_TR.get(status, status)}",
-        f"{len(findings)} bulgu.",
+        f"Data quality: {GATE_TR.get(status, status)}",
+        f"{len(findings)} findings.",
         status=status,
         findings=findings,
     )
@@ -580,11 +599,11 @@ def _flatten(prefix: str, value: Any, rows: list[list[str]]) -> None:
             _flatten(f"{prefix}.{key}" if prefix else str(key), inner, rows)
         return
     if isinstance(value, list):
-        rows.append([prefix, f"{len(value)} öğe"])
+        rows.append([prefix, f"{len(value)} items"])
     elif value is None:
         rows.append([prefix, number_tr(None)])
     elif isinstance(value, bool):
-        rows.append([prefix, "evet" if value else "hayır"])
+        rows.append([prefix, "yes" if value else "no"])
     elif isinstance(value, int | float):
         rows.append([prefix, number_tr(value, 0 if isinstance(value, int) else 2)])
     elif isinstance(value, str):
@@ -598,7 +617,7 @@ def _table(tool: str, out: dict) -> dict:
     return _base(
         "table",
         tool,
-        "Araç çıktısının sayı ve kısa metin alanları.",
+        "Number and short-text fields of the tool output.",
         rows=rows[:TABLE_MAX_ROWS],
     )
 
@@ -606,14 +625,24 @@ def _table(tool: str, out: dict) -> dict:
 # --- public entry points --------------------------------------------------------------
 
 
-def chart_for(tool: str, output: dict | None, *, subject: str | None = None) -> dict | None:
-    """Chart data for one tool output; ``None`` for errors, no output and the evidence bundle."""
+def chart_for(
+    tool: str, output: dict | None, *, subject: str | None = None, language: str = "en"
+) -> dict | None:
+    """Chart data for one tool output; ``None`` for errors, no output and the evidence bundle.
+
+    ``language`` is the analysis language: it sets the number format of the chart's tiles,
+    axes and tables ("en": -12.06%, "tr": %-12,06); all chrome text stays English.
+    """
     if not isinstance(output, dict) or "error" in output or tool == "build_evidence_bundle":
         return None
-    builder = _BUILDERS.get(tool)
-    if builder is None:
-        return _table(tool, output)
-    return builder(output, subject) or _table(tool, output)
+    token = _LANGUAGE.set("tr" if language == "tr" else "en")
+    try:
+        builder = _BUILDERS.get(tool)
+        if builder is None:
+            return _table(tool, output)
+        return builder(output, subject) or _table(tool, output)
+    finally:
+        _LANGUAGE.reset(token)
 
 
 def main_chart(scenario: str | None, cards: list[dict]) -> dict | None:

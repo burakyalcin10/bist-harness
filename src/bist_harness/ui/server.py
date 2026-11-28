@@ -31,8 +31,8 @@ MAX_QUESTION = 500
 PROBE_TTL = 20.0
 KEEPALIVE_S = 15.0
 MODEL_STATES = ("ready", "missing", "down", "unknown")
-DB_BUSY = "Veritabanı meşgul, birazdan yeniden deneyin."
-REPLAY_FAILED = "Tekrar oynatma çalıştırılamadı."
+DB_BUSY = "The database is busy, try again shortly."
+REPLAY_FAILED = "The replay could not be run."
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -49,7 +49,7 @@ _DISCONNECTS = (ConnectionAbortedError, BrokenPipeError, ConnectionResetError)
 
 
 def _replay_payload(result: replay.ReplayResult) -> dict:
-    """The replay result with the Turkish names the page shows (raw fields kept)."""
+    """The replay result with the names the page shows (raw fields kept)."""
     payload = dataclasses.asdict(result)
     for diff in payload["differences"]:
         diff["tool_tr"] = labels.TOOL_TR.get(diff["tool"], diff["tool"])
@@ -291,7 +291,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "model": srv.model_label,
                 "model_state": srv.model_state(),
                 "today": srv.today,
-                "band_tr": labels.band_tr(srv.today, srv.runner.data_until),
+                "band": labels.band_text(srv.today, srv.runner.data_until),
                 "source_label": srv.source_label(),
                 "constrained_tools": srv.constrained_tools,
                 "busy": srv.runner.busy,

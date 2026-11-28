@@ -47,18 +47,20 @@ def test_sector_bars_from_recorded_run():
     returns = [m["return_pct"] for m in chart["members"]]
     assert returns == sorted(returns, reverse=True)
     assert [m["ticker"] for m in chart["members"] if m["subject"]] == ["PGSUS"]
-    assert chart["title"] == f"Son {out['horizon_days']} işlem günü, bitiş {out['effective_date']}"
+    assert (
+        chart["title"] == f"Last {out['horizon_days']} trading days, ending {out['effective_date']}"
+    )
     assert chart["benchmark"] == "XU100"
     assert chart["median_pct"] == out["sector_median_return_pct"]
     assert chart["benchmark_pct"] == out["benchmark_return_pct"]
 
 
-def test_weekday_bars_turkish_days_in_order():
+def test_weekday_bars_english_days_in_order():
     out = dict(_out("test_weekday_pattern"))
     out["weekdays"] = list(reversed(out["weekdays"]))
     chart = charts.chart_for("test_weekday_pattern", out)
-    assert [d["name_tr"] for d in chart["days"]] == ["Pzt", "Sal", "Çar", "Per", "Cum"]
-    assert chart["best_tr"] == "Per" and chart["worst_tr"] == "Sal"
+    assert [d["name_tr"] for d in chart["days"]] == ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    assert chart["best_tr"] == "Thu" and chart["worst_tr"] == "Tue"
     assert chart["cost_pct"] == out["transaction_cost_pct"]
     assert chart["p_value"] == out["p_value"]
     assert chart["p_bonferroni"] == out["p_value_bonferroni"]
@@ -71,7 +73,7 @@ def test_reversal_split_threshold_50():
     assert chart["threshold_pct"] == 50.0
     assert chart["events"] == out["event_count"]
     assert chart["failed"] == out["event_count"] - out["successful_events"] - chart["pending"]
-    assert chart["warning"] == "Örneklem sınırlı; sonuç dikkatle okunmalı."
+    assert chart["warning"] == "The sample is limited; read the result with care."
     assert out["sample_warning"] == "Limited sample size"
     pending = dict(out, pending_events=2, event_count=10, successful_events=3)
     split = charts.chart_for("detect_reversal_events", pending)
@@ -83,7 +85,7 @@ def test_reversal_split_threshold_50():
 def test_levels_kinds_translated():
     out = _out("find_support_resistance")
     chart = charts.chart_for("find_support_resistance", out)
-    assert {lv["kind_tr"] for lv in chart["levels"]} <= {"destek", "direnç"}
+    assert {lv["kind_tr"] for lv in chart["levels"]} <= {"support", "resistance"}
     assert len(chart["levels"]) == len(out["levels"])
     assert chart["last_close"] == out["last_close"]
     assert chart["nearest_support"] == out["nearest_support"]
@@ -95,7 +97,7 @@ def test_quarter_reaction_old_to_new():
     chart = charts.chart_for("calculate_fundamental_change", out)
     periods = [q["period"] for q in chart["quarters"]]
     assert periods == sorted(periods)
-    assert chart["trend_tr"] == "Karışık"
+    assert chart["trend_tr"] == "Mixed"
     null_out = json.loads(json.dumps(out))
     null_out["quarters"][0]["reaction_5d_pct"] = None
     kept = charts.chart_for("calculate_fundamental_change", null_out)
@@ -113,21 +115,21 @@ def test_stat_tiles_fundamentals_capped():
 def test_backtest_bars_skip_missing_benchmarks():
     out = _out("run_backtest", "A-01")
     chart = charts.chart_for("run_backtest", out)
-    assert chart["bars"][0]["name"] == f"Strateji {out['strategy'].split('_')[0]}"
+    assert chart["bars"][0]["name"] == f"Strategy {out['strategy'].split('_')[0]}"
     assert chart["bars"][0]["role"] == "strategy"
     assert [b["name"] for b in chart["bars"]] == [
-        "Strateji B",
-        "Al-tut",
+        "Strategy B",
+        "Buy-and-hold",
         "XU100",
-        "Sektör",
+        "Sector",
     ]
     trimmed = dict(out, benchmark_xu100_return_pct=None)
     del trimmed["benchmark_sector_peers_return_pct"]
     names = [b["name"] for b in charts.chart_for("run_backtest", trimmed)["bars"]]
-    assert names == ["Strateji B", "Al-tut"]
+    assert names == ["Strategy B", "Buy-and-hold"]
     labels = [s["label"] for s in chart["stats"]]
-    assert labels == ["İşlem", "Kazanma oranı", "Sharpe", "En büyük düşüş"]
-    assert chart["stats"][1]["value_text"] == "%0,00"
+    assert labels == ["Trades", "Win rate", "Sharpe", "Maximum drawdown"]
+    assert chart["stats"][1]["value_text"] == "0.00%"
 
 
 def test_return_pair_merge():
@@ -146,7 +148,7 @@ def test_rsi_gauge():
     assert chart["kind"] == "rsi_gauge"
     assert (chart["low"], chart["high"]) == (30, 70)
     assert chart["rsi"] == out["rsi"]
-    assert chart["state_tr"] == "yerel tepede"
+    assert chart["state_tr"] == "at a local high"
     assert len(chart["notes"]) == 2
 
 
@@ -176,15 +178,15 @@ def test_macro_tiles_from_shape():
     chart = charts.chart_for("get_macro_context", out)
     assert chart["kind"] == "macro_tiles"
     by_label = {t["label"]: t for t in chart["tiles"]}
-    assert by_label["USD/TRY değişimi"]["value_text"] == "%+10,85"
-    assert by_label["Politika faizi"]["value_text"] == "%50,00"
-    assert by_label["Politika faizi"]["detail"] == "Başta %42,50; +7,50 puan"
-    assert by_label["TÜFE yıllık"]["detail"] == "2024-05"
+    assert by_label["USD/TRY change"]["value_text"] == "+10.85%"
+    assert by_label["Policy rate"]["value_text"] == "50.00%"
+    assert by_label["Policy rate"]["detail"] == "Start 42.50%; +7.50 points"
+    assert by_label["CPI, annual"]["detail"] == "2024-05"
     assert "→" not in json.dumps(chart, ensure_ascii=False)
     empty = charts.chart_for("get_macro_context", {"cpi_annual_pct": None})
-    assert {t["label"]: t["value_text"] for t in empty["tiles"]}["TÜFE yıllık"] == "veri yok"
-    rate = {t["label"]: t for t in empty["tiles"]}["Politika faizi"]
-    assert (rate["value_text"], rate["detail"]) == ("veri yok", "")
+    assert {t["label"]: t["value_text"] for t in empty["tiles"]}["CPI, annual"] == "no data"
+    rate = {t["label"]: t for t in empty["tiles"]}["Policy rate"]
+    assert (rate["value_text"], rate["detail"]) == ("no data", "")
 
 
 def test_speech_topics_claims_capped_and_no_urls():
@@ -207,8 +209,8 @@ def test_speech_topics_claims_capped_and_no_urls():
     chart = charts.chart_for("get_speech_features", out)
     assert chart["kind"] == "speech_topics"
     assert len(chart["claims"]) == 6
-    assert chart["topics"] == [{"name_tr": "Enflasyon", "mentions": 9}]
-    assert chart["stance_tr"] == "Nötr"
+    assert chart["topics"] == [{"name_tr": "Inflation", "mentions": 9}]
+    assert chart["stance_tr"] == "Neutral"
     assert chart["published"] == "2024-05-14"
     assert "http" not in json.dumps(chart)
 
@@ -223,8 +225,8 @@ def test_news_topics_empty_period_warning():
     }
     chart = charts.chart_for("get_news_events", out)
     assert chart["kind"] == "news_topics"
-    assert chart["title"] == "Bu dönemde KAP olayı yok"
-    assert chart["warnings"] == ["Araç uyarısı (İngilizce): No events"] and chart["topics"] == []
+    assert chart["title"] == "No KAP disclosures in this period"
+    assert chart["warnings"] == ["Tool warning: No events"] and chart["topics"] == []
     busy = charts.chart_for(
         "get_news_events", {"total": 5, "by_topic": {"a": 1, "b": 4}, "warnings": []}
     )
@@ -265,7 +267,7 @@ def test_unknown_tool_table_fallback():
     small = charts.chart_for(
         "some_new_tool", {"nested": {"a": {"b": 1234.5}}, "items": [1, 2, 3], "gap": None}
     )
-    assert small["rows"] == [["nested.a.b", "1.234,50"], ["items", "3 öğe"], ["gap", "veri yok"]]
+    assert small["rows"] == [["nested.a.b", "1,234.50"], ["items", "3 items"], ["gap", "no data"]]
 
 
 def test_main_chart_preference_and_fallback():
@@ -287,25 +289,25 @@ def test_sector_bars_title_without_horizon():
     out = dict(_out("rank_sector_relative_strength", "A-01"))
     del out["horizon_days"]
     title = charts.chart_for("rank_sector_relative_strength", out)["title"]
-    assert "None" not in title and title.startswith("Bitiş")
+    assert "None" not in title and title.startswith("Ending")
 
 
 @pytest.mark.parametrize("topic", sorted(TOPICS))
-def test_every_real_speech_topic_has_turkish_label(topic):
+def test_every_real_speech_topic_has_english_label(topic):
     out = {"topics": [{"topic": topic, "mentions": 1}], "claims": []}
     name = charts.chart_for("get_speech_features", out)["topics"][0]["name_tr"]
     assert name != topic and "_" not in name
 
 
 @pytest.mark.parametrize("topic", sorted(KAP_TOPICS))
-def test_every_real_news_topic_has_turkish_label(topic):
+def test_every_real_news_topic_has_english_label(topic):
     out = {"total": 3, "by_topic": {topic: 3}, "warnings": []}
     row = charts.chart_for("get_news_events", out)["topics"][0]
     assert row["name"] == topic and row["count"] == 3
     assert row["name_tr"] != topic and "_" not in row["name_tr"]
 
 
-def test_news_coverage_warning_is_turkish():
+def test_news_coverage_warning_is_english():
     out = {
         "total": 0,
         "by_topic": {},
@@ -315,32 +317,32 @@ def test_news_coverage_warning_is_turkish():
         ],
     }
     (warning,) = charts.chart_for("get_news_events", out)["warnings"]
-    assert warning.startswith("KAP olay verisi 2025-01-02 tarihinde başlıyor")
-    assert "COVERAGE" not in warning and "Araç uyarısı" not in warning
+    assert warning.startswith("KAP disclosure data starts on 2025-01-02")
+    assert "COVERAGE" not in warning and "Tool warning" not in warning
 
 
 def test_policy_tile_without_change_has_no_points_phrase():
     out = {"policy_rate_start": None, "policy_rate_end": 50.0, "policy_rate_change_pp": None}
     tiles = {t["label"]: t for t in charts.chart_for("get_macro_context", out)["tiles"]}
-    policy = tiles["Politika faizi"]
-    assert policy["value_text"] == "%50,00"
-    assert "puan" not in policy["detail"]
-    assert policy["detail"] == "Başta veri yok"
+    policy = tiles["Policy rate"]
+    assert policy["value_text"] == "50.00%"
+    assert "points" not in policy["detail"]
+    assert policy["detail"] == "Start no data"
 
 
 @pytest.mark.parametrize("stance", ["hawkish", "dovish", "neutral"])
-def test_every_real_stance_has_turkish_label(stance):
+def test_every_real_stance_has_english_label(stance):
     chart = charts.chart_for("get_speech_features", {"topics": [], "stance": stance})
     assert chart["stance_tr"] != stance
 
 
 @pytest.mark.parametrize("status", [VERIFIED, CONTRADICTED, UNVERIFIABLE])
-def test_every_real_verification_has_turkish_label(status):
+def test_every_real_verification_has_english_label(status):
     out = {"topics": [], "claims": [{"sentence": "x", "verification": status}]}
     assert charts.chart_for("get_speech_features", out)["claims"][0]["status_tr"] != status
 
 
-def test_reversal_split_turkish_title_and_warning():
+def test_reversal_split_english_title_and_warning():
     from bist_harness.tools.events import LIMITED_SAMPLE, VERY_SMALL_SAMPLE
     from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES
 
@@ -348,22 +350,22 @@ def test_reversal_split_turkish_title_and_warning():
     chart = charts.chart_for(
         "detect_reversal_events", dict(out, event_type="BOLLINGER_LOWER_TOUCH")
     )
-    assert chart["title"] == "Bollinger alt bandına değme olayları"
+    assert chart["title"] == "Bollinger lower band touch events"
     assert chart["event_type"] == "BOLLINGER_LOWER_TOUCH"
     for event_type in REVERSAL_EVENT_TYPES:
         title = charts.chart_for("detect_reversal_events", dict(out, event_type=event_type))[
             "title"
         ]
-        assert title.endswith(" olayları") and event_type not in title
+        assert title.endswith(" events") and event_type not in title
     warn = charts.chart_for("detect_reversal_events", dict(out, sample_warning=LIMITED_SAMPLE))
-    assert warn["warning"] == "Örneklem sınırlı; sonuç dikkatle okunmalı."
+    assert warn["warning"] == "The sample is limited; read the result with care."
     tiny = charts.chart_for("detect_reversal_events", dict(out, sample_warning=VERY_SMALL_SAMPLE))
-    assert tiny["warning"] == "Örneklem çok küçük; sonuç güvenilir değil."
+    assert tiny["warning"] == "The sample is very small; the result is not reliable."
     other = charts.chart_for("detect_reversal_events", dict(out, sample_warning="Odd text"))
-    assert other["warning"] == "Araç uyarısı (İngilizce): Odd text"
+    assert other["warning"] == "Tool warning: Odd text"
 
 
-def test_quality_findings_turkish_by_code():
+def test_quality_findings_english_by_code():
     def finding(code, count=None, message="Only English."):
         return {"code": code, "severity": "soft", "message": message, "count": count}
 
@@ -387,18 +389,18 @@ def test_quality_findings_turkish_by_code():
     }
     messages = [f["message"] for f in charts.chart_for("check_data_quality", out)["findings"]]
     assert messages == [
-        "Seride hiç satır yok.",
-        "Geçmiş kısa: 12 satır.",
-        "3 tarih tekrarlanıyor.",
-        "Tarihler sıralı değil.",
-        "4 işlem günü eksik.",
-        "2 günde fiyat sıfır ya da negatif.",
-        "1 günde açılış/yüksek/düşük/kapanış tutarsız.",
-        "5 günde olağan dışı fiyat sıçraması.",
-        "Veri güncel değil.",
-        "6 günde işlem hacmi sıfır.",
-        "7 satır referans tarihinden sonra.",
-        "İşlem günü eksik.",
+        "The series has no rows.",
+        "The history is short: 12 row(s).",
+        "3 date(s) repeated.",
+        "The dates are not in order.",
+        "4 trading day(s) missing.",
+        "The price is zero or negative on 2 day(s).",
+        "Open/high/low/close are inconsistent on 1 day(s).",
+        "Unusual price jumps on 5 day(s).",
+        "The data is not up to date.",
+        "Trading volume is zero on 6 day(s).",
+        "7 row(s) lie after the reference date.",
+        "Trading days are missing.",
         "Original text.",
     ]
 
@@ -407,8 +409,37 @@ def test_tool_warnings_prefixed_in_speech_and_sector():
     speech = charts.chart_for(
         "get_speech_features", {"title": "T", "topics": [], "warnings": ["ASR is poor"]}
     )
-    assert speech["warnings"] == ["Araç uyarısı (İngilizce): ASR is poor"]
+    assert speech["warnings"] == ["Tool warning: ASR is poor"]
     sector = charts.chart_for(
         "rank_sector_relative_strength", {"members": [], "warnings": ["Few members"]}
     )
-    assert sector["warnings"] == ["Araç uyarısı (İngilizce): Few members"]
+    assert sector["warnings"] == ["Tool warning: Few members"]
+
+
+def test_numbers_follow_the_analysis_language():
+    out = {
+        "policy_rate_start": 42.5,
+        "policy_rate_end": 50.0,
+        "policy_rate_change_pp": 7.5,
+        "usdtry_change_pct": -10.85,
+        "usdtry_start": 29.5,
+        "usdtry_end": 32.7,
+    }
+    en = {t["label"]: t for t in charts.chart_for("get_macro_context", out)["tiles"]}
+    tr = {t["label"]: t for t in charts.chart_for("get_macro_context", out, language="tr")["tiles"]}
+    # the labels are chrome (English in both); only the number format differs
+    assert en["USD/TRY change"]["value_text"] == "-10.85%"
+    assert tr["USD/TRY change"]["value_text"] == "%-10,85"
+    assert en["Policy rate"]["detail"] == "Start 42.50%; +7.50 points"
+    assert tr["Policy rate"]["detail"] == "Start %42,50; +7,50 points"
+    assert en["USD/TRY change"]["detail"] == "29.5000 at the start, 32.7000 at the end"
+    assert tr["USD/TRY change"]["detail"] == "29,5000 at the start, 32,7000 at the end"
+    assert charts.chart_for("get_macro_context", out)["language"] == "en"
+    assert charts.chart_for("get_macro_context", out, language="tr")["language"] == "tr"
+    # the table fallback follows the language too, and a later call is not affected
+    rows = {"nested": {"a": {"b": 1234.5}}, "gap": None}
+    assert charts.chart_for("some_new_tool", rows, language="tr")["rows"][0] == [
+        "nested.a.b",
+        "1.234,50",
+    ]
+    assert charts.chart_for("some_new_tool", rows)["rows"][0] == ["nested.a.b", "1,234.50"]

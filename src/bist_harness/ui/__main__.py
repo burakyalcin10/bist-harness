@@ -81,8 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     choice = ModelChoice(
         [
-            Source("remote", "Uzak makine", settings.llm_base_url, settings.llm_api),
-            Source("local", "Bu bilgisayar", LOCAL_OLLAMA_URL, "ollama"),
+            Source("remote", "Remote machine", settings.llm_base_url, settings.llm_api),
+            Source("local", "This computer", LOCAL_OLLAMA_URL, "ollama"),
         ],
         "remote",
         client.model,
@@ -121,8 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: port {args.port} is not available", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    print(f"BIST Harness arayüzü: {url}  (Ctrl+C ile kapat)")
-    print(f"Referans tarihi: {args.today}")
+    print(f"BIST Harness UI: {url}  (Ctrl+C to stop)")
+    print(f"Reference date: {args.today}")
     if not args.no_browser:
         webbrowser.open(url)
     try:

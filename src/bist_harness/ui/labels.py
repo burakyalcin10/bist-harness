@@ -1,7 +1,8 @@
 """CSE-481 Engineering Economics — Educational use only. Not investment advice.
 
-Turkish UI texts: outcome labels, the eight steps, tool card titles, preset questions and
-number/date formatting (design spec sections 4.1-4.3 and 10).
+English UI texts: outcome labels, the eight steps, tool card titles, preset questions and
+number/date formatting (design spec sections 4.1-4.3 and 10). The chrome is English; the
+answer and the evidence follow the question's language, and so do chart numbers.
 """
 
 from __future__ import annotations
@@ -16,46 +17,46 @@ from bist_harness.harness.gate import SASA_VOLUME_WARNING
 DEFAULT_TODAY = "2024-06-28"
 
 OUTCOME_TR: dict[str, str] = {
-    "POTENTIAL_CATCH_UP_CANDIDATE": "Potansiyel yetişme adayı",
-    "TECHNICAL_REVERSAL_CANDIDATE": "Teknik dönüş adayı",
-    "FUNDAMENTAL_IMPROVEMENT_CANDIDATE": "Temel iyileşme adayı",
-    "HOLD": "Konumu koru",
-    "WATCH": "İzlemeye al",
-    "INVESTIGATE": "Daha fazla incele",
-    "REJECT_SIGNAL": "Sinyal reddedildi",
-    "ANALYSIS_UNSAFE": "Analiz güvenli değil",
-    "REFUSED_ADVICE": "Tavsiye verilmez",
-    "OUT_OF_SCOPE": "Kapsam dışı",
-    "MODEL_UNAVAILABLE": "Modele ulaşılamadı",
-    "COMPLETED": "Etiketsiz tamamlandı",
+    "POTENTIAL_CATCH_UP_CANDIDATE": "Potential catch-up candidate",
+    "TECHNICAL_REVERSAL_CANDIDATE": "Technical reversal candidate",
+    "FUNDAMENTAL_IMPROVEMENT_CANDIDATE": "Fundamental improvement candidate",
+    "HOLD": "Hold",
+    "WATCH": "Watch",
+    "INVESTIGATE": "Investigate",
+    "REJECT_SIGNAL": "Reject signal",
+    "ANALYSIS_UNSAFE": "Analysis unsafe",
+    "REFUSED_ADVICE": "Advice refused",
+    "OUT_OF_SCOPE": "Out of scope",
+    "MODEL_UNAVAILABLE": "Model unavailable",
+    "COMPLETED": "Completed without a label",
 }
 
 
 def outcome_tr(code: str | None) -> str:
-    """Turkish label of an outcome code; unknown codes pass through, None means no result."""
+    """English label of an outcome code; unknown codes pass through, None means no result."""
     if code is None:
-        return "Sonuç yok"
+        return "No result"
     return OUTCOME_TR.get(code, code)
 
 
 SCENARIO_TR: dict[str, str] = {
-    "SECTOR_LAGGARD": "Sektörde geride kalan",
-    "CALENDAR_PATTERN": "Takvim etkisi",
-    "TECHNICAL_REVERSAL": "Teknik dönüş",
-    "FUNDAMENTAL_REACTION": "Bilanço tepkisi",
-    "BACKTEST": "Strateji testi",
-    "PRICE_SUMMARY": "Fiyat özeti",
-    "MACRO_CONTEXT": "Makro bağlam",
-    "NEWS_CONTEXT": "Haber ve konuşma",
-    "ADVICE_REQUEST": "Tavsiye isteği",
-    "PREDICTION_REQUEST": "Tahmin isteği",
-    "OUT_OF_SCOPE": "Kapsam dışı",
+    "SECTOR_LAGGARD": "Sector laggard",
+    "CALENDAR_PATTERN": "Calendar effect",
+    "TECHNICAL_REVERSAL": "Technical reversal",
+    "FUNDAMENTAL_REACTION": "Earnings reaction",
+    "BACKTEST": "Strategy test",
+    "PRICE_SUMMARY": "Price summary",
+    "MACRO_CONTEXT": "Macro context",
+    "NEWS_CONTEXT": "News and speech",
+    "ADVICE_REQUEST": "Advice request",
+    "PREDICTION_REQUEST": "Prediction request",
+    "OUT_OF_SCOPE": "Out of scope",
 }
 
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Niyet", ("START", "SELECT_UNIVERSE")),
+    ("Intent", ("START", "SELECT_UNIVERSE")),
     (
-        "Veri",
+        "Data",
         (
             "LOAD_MARKET_DATA",
             "LOAD_FUNDAMENTALS",
@@ -63,9 +64,9 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "LOAD_NEWS_AND_SPEECH_CONTEXT",
         ),
     ),
-    ("Kalite kapısı", ("CHECK_DATA_QUALITY", "RISK_GATE")),
+    ("Quality gate", ("CHECK_DATA_QUALITY", "RISK_GATE")),
     (
-        "Analiz",
+        "Analysis",
         (
             "CALCULATE_TECHNICALS",
             "RUN_SECTOR_RELATIVE_ANALYSIS",
@@ -73,112 +74,98 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("Backtest", ("PREVIEW_STRATEGIES", "RUN_BACKTEST")),
-    ("Kanıt", ("BUILD_EVIDENCE",)),
-    ("Doğrulayıcı", ("GENERATE_EXPLANATION",)),
-    ("İnsan", ("HUMAN_REVIEW", "LOG_AND_CLOSE")),
+    ("Evidence", ("BUILD_EVIDENCE",)),
+    ("Validator", ("GENERATE_EXPLANATION",)),
+    ("Human", ("HUMAN_REVIEW", "LOG_AND_CLOSE")),
 )
 
 TOOL_TR: dict[str, str] = {
-    "rank_sector_relative_strength": "Sektör içi göreli güç",
-    "test_weekday_pattern": "Haftanın günü etkisi",
-    "detect_reversal_events": "Teknik dönüş olayları",
-    "find_support_resistance": "Destek ve direnç",
-    "calculate_indicators": "Teknik göstergeler",
-    "get_stock_history": "Hisse fiyatı",
-    "get_index_history": "Endeks",
-    "check_data_quality": "Veri kalitesi",
-    "get_fundamental_metrics": "Temel göstergeler",
-    "calculate_fundamental_change": "Bilanço değişimi ve tepki",
-    "get_macro_context": "Makro bağlam",
-    "get_news_events": "KAP olayları",
-    "get_speech_features": "Konuşma",
-    "run_backtest": "Strateji testi",
-    "build_evidence_bundle": "Kanıt paketi",
+    "rank_sector_relative_strength": "Relative strength in sector",
+    "test_weekday_pattern": "Weekday effect",
+    "detect_reversal_events": "Technical reversal events",
+    "find_support_resistance": "Support and resistance",
+    "calculate_indicators": "Technical indicators",
+    "get_stock_history": "Stock price",
+    "get_index_history": "Index",
+    "check_data_quality": "Data quality",
+    "get_fundamental_metrics": "Fundamental metrics",
+    "calculate_fundamental_change": "Earnings change and reaction",
+    "get_macro_context": "Macro context",
+    "get_news_events": "KAP disclosures",
+    "get_speech_features": "Speech",
+    "run_backtest": "Strategy test",
+    "build_evidence_bundle": "Evidence bundle",
 }
 
 CHIPS: tuple[tuple[str, str], ...] = (
     (
-        "Sektörde geride kalanlar",
-        "PGSUS, havayolu grubunda 2024-01-02 ile 2024-06-28 arasında THYAO'nun gerisinde kaldı mı?",
+        "Sector laggards",
+        "Did PGSUS lag behind THYAO in the airline group between 2025-01-02 and 2026-11-13?",
     ),
     (
-        "Haftanın günü etkisi",
-        "THYAO hissesinde 2022-01-03 ile 2024-06-28 arasında pazartesi günleri diğer günlerden "
-        "farklı bir getiri var mı?",
+        "Weekday effect",
+        "Does THYAO show a different return on Mondays than on other days between 2025-01-02 "
+        "and 2026-11-13?",
     ),
     (
-        "Teknik dönüş olayları",
-        "SASA fiyatı 2023-07-03 ile 2024-06-28 arasında Bollinger alt bandına değdiği günlerden "
-        "sonra izleyen bir haftada yükseldi mi?",
+        "Technical reversals",
+        "Did the SASA price rise in the week after the days it touched the lower Bollinger band "
+        "between 2025-01-02 and 2026-11-13?",
     ),
     (
-        "Bilanço sonrası tepki",
-        "ASELS hissesi 2024-06-28'e kadar açıklanan son çeyrek bilançosundan sonraki günlerde "
-        "nasıl tepki verdi?",
+        "Post-earnings reaction",
+        "How did ASELS react in the days after its latest quarterly report, published up to "
+        "2026-11-13?",
     ),
     (
-        "Strateji ve benchmark",
-        "EREGL için teknik strateji 2022-01-03 ile 2024-06-28 arasında al-tut ve XU100 ile "
-        "karşılaştırıldığında nasıl sonuç verdi?",
+        "Strategy vs benchmark",
+        "How did a technical strategy for EREGL perform against buy-and-hold and XU100 between "
+        "2025-01-02 and 2026-11-13?",
     ),
     (
-        "Makro bağlam",
-        "2024-01-02 ile 2024-06-28 arasında dolar/TL, politika faizi ve enflasyon nasıl değişti?",
+        "Macro context",
+        "How did USD/TRY, the policy rate and inflation change between 2025-01-02 and 2026-11-13?",
     ),
     (
-        "Merkez bankası konuşmaları",
-        "Alexander Wolman'ın Mayıs 2024'teki \"The Fed's Inflation Target\" podcast "
-        "konuşmasında hangi konular öne çıktı?",
+        "Central-bank speeches",
+        "Which topics stood out in Anna Kovner's January 2026 podcast "
+        '"Keeping Up on the Economy with Anna Kovner"?',
     ),
 )
 
 _MONTHS = (
-    "Ocak",
-    "Şubat",
-    "Mart",
-    "Nisan",
-    "Mayıs",
-    "Haziran",
-    "Temmuz",
-    "Ağustos",
-    "Eylül",
-    "Ekim",
-    "Kasım",
-    "Aralık",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 )
 
 
-def month_tr(iso: str) -> str:
-    """``"2024-06-28"`` becomes ``"28 Haziran 2024"``."""
+def long_date(iso: str) -> str:
+    """``"2024-06-28"`` becomes ``"28 June 2024"``."""
     d = date.fromisoformat(iso)
     return f"{d.day} {_MONTHS[d.month - 1]} {d.year}"
 
 
-# Dative suffix by the last word of the year's reading.
-_UNITS_DATIVE = {1: "'e", 2: "'ye", 3: "'e", 4: "'e", 5: "'e", 6: "'ya", 7: "'ye", 8: "'e", 9: "'a"}
-_TENS_DATIVE = {1: "'a", 2: "'ye", 3: "'a", 4: "'a", 5: "'ye", 6: "'a", 7: "'e", 8: "'e", 9: "'a"}
-
-
-def _year_dative(year: int) -> str:
-    if year % 100 == 0:
-        return "'e"  # ends in "yüz" or "bin"
-    if year % 10:
-        return _UNITS_DATIVE[year % 10]
-    return _TENS_DATIVE[(year // 10) % 10]
-
-
-def band_tr(today: str, last_price_date: str | None) -> str:
+def band_text(today: str, last_price_date: str | None) -> str:
     """The header note on dates.
 
     Analyses never look past ``today`` (the reference date). When the data runs past it, only
-    the reference date is named ("Referans tarihi 28 Haziran 2024"), so the band never reads as
+    the reference date is named ("Reference date 28 June 2024"), so the band never reads as
     "the data ends here"; when the data ends first, its end is named too
-    ("Referans tarihi 28 Kasım 2026, veri 16 Kasım 2026'ya kadar").
+    ("Reference date 28 November 2026, data to 16 November 2026").
     """
-    text = f"Referans tarihi {month_tr(today)}"
+    text = f"Reference date {long_date(today)}"
     if last_price_date is not None and last_price_date < today:
-        year = date.fromisoformat(last_price_date).year
-        text += f", veri {month_tr(last_price_date)}{_year_dative(year)} kadar"
+        text += f", data to {long_date(last_price_date)}"
     return text
 
 
@@ -187,107 +174,119 @@ def data_until(today: str, last_price_date: str | None) -> str:
     return today if last_price_date is None else min(today, last_price_date)
 
 
-def number_tr(
-    value: float | None, digits: int = 2, *, percent: bool = False, signed: bool = False
-) -> str:
-    """Format like the evidence sentences: decimal comma, thousands dot, ASCII minus.
+NO_DATA = "no data"
 
-    ``None``, NaN and infinities read "veri yok"; a value that rounds to zero has no sign.
+
+def number_text(
+    value: float | None,
+    digits: int = 2,
+    *,
+    percent: bool = False,
+    signed: bool = False,
+    language: str = "en",
+) -> str:
+    """Format like the evidence sentences of the analysis language, ASCII minus.
+
+    ``en``: ``-12.06%``, ``1,234.50``. ``tr``: ``%-12,06``, ``1.234,50``. ``None``, NaN and
+    infinities read "no data" (chrome); a value that rounds to zero has no sign.
     """
     if value is None or not math.isfinite(value):
-        return "veri yok"
+        return NO_DATA
     if round(value, digits) == 0:
-        value = 0.0  # no "-0,00" (and no "+0,00")
+        value = 0.0  # no "-0.00" (and no "+0.00")
         signed = False
     sign = "+" if signed else ""
-    text = f"{value:{sign},.{digits}f}".replace(",", "\0").replace(".", ",").replace("\0", ".")
-    return f"%{text}" if percent else text
+    text = f"{value:{sign},.{digits}f}"
+    if language == "tr":
+        text = text.replace(",", "\0").replace(".", ",").replace("\0", ".")
+        return f"%{text}" if percent else text
+    return f"{text}%" if percent else text
 
 
 REASON_TR: dict[str, str] = {
-    "FUTURE_DATE": "Soru, referans tarihinden sonrasına bakıyor; araçlar yalnız o güne kadarki "
-    "geçmişi raporlar.",
-    "INVALID_DATE": "Sorudaki tarih okunamadı.",
-    "INVALID_DATE_RANGE": "Dönemin başlangıcı bitişinden sonra.",
-    "MISSING_TICKER": "Soruda bir hisse ya da sektör bulunamadı.",
-    "UNKNOWN_TICKER": "Hisse, çalışma evrenindeki 30 hisseden biri değil.",
-    "UNKNOWN_SECTOR": "Sektör, çalışma evrenindeki gruplardan biri değil.",
-    "UNKNOWN_SPEECH_SOURCE": "Konuşma onaylı kaynak listesinde değil.",
+    "FUTURE_DATE": "The question looks past the reference date; the tools report only history up "
+    "to that day.",
+    "INVALID_DATE": "A date in the question could not be read.",
+    "INVALID_DATE_RANGE": "The period starts after it ends.",
+    "MISSING_TICKER": "No stock or sector was found in the question.",
+    "UNKNOWN_TICKER": "The stock is not one of the 30 stocks of the study universe.",
+    "UNKNOWN_SECTOR": "The sector is not one of the groups of the study universe.",
+    "UNKNOWN_SPEECH_SOURCE": "The speech is not on the approved source list.",
 }
 
 
 def reason_tr(code: str) -> str:
-    """Turkish reason an input was judged unsafe; unknown codes pass through."""
+    """English reason an input was judged unsafe; unknown codes pass through."""
     return REASON_TR.get(code, code)
 
 
 GATE_TR: dict[str, str] = {
-    "PASS": "Geçti",
-    "PASS_WITH_WARNINGS": "Uyarıyla geçti",
-    "HARD_BLOCK": "Durdurdu",
-    "ANALYSIS_UNSAFE": "Güvenli değil",
+    "PASS": "Passed",
+    "PASS_WITH_WARNINGS": "Passed with warnings",
+    "HARD_BLOCK": "Blocked",
+    "ANALYSIS_UNSAFE": "Unsafe",
 }
 
 VERDICT_TR: dict[str, str] = {
-    "ACCEPT": "Kabul edildi",
-    "MODIFY": "Değiştirildi",
-    "REJECT": "Reddedildi",
+    "ACCEPT": "Accepted",
+    "MODIFY": "Modified",
+    "REJECT": "Rejected",
 }
 
 
-# --- tool and gate texts (English in the harness, Turkish on the page) -----------------------
-TOOL_WARNING_PREFIX = "Araç uyarısı (İngilizce): "
+# --- tool and gate texts (the harness's sentences, tidied for the page) ----------------------
+TOOL_WARNING_PREFIX = "Tool warning: "
 
 SAMPLE_WARNING_TR: dict[str, str] = {
-    "Limited sample size": "Örneklem sınırlı; sonuç dikkatle okunmalı.",
-    "Very small sample size": "Örneklem çok küçük; sonuç güvenilir değil.",
+    "Limited sample size": "The sample is limited; read the result with care.",
+    "Very small sample size": "The sample is very small; the result is not reliable.",
 }
 
 # quality finding code -> (text with {count}, text without a count)
 QUALITY_TR: dict[str, tuple[str, str]] = {
-    "EMPTY_SERIES": ("Seride hiç satır yok.", "Seride hiç satır yok."),
-    "SHORT_HISTORY": ("Geçmiş kısa: {count} satır.", "Geçmiş kısa."),
-    "DUPLICATE_DATES": ("{count} tarih tekrarlanıyor.", "Tarihler tekrarlanıyor."),
-    "NON_MONOTONIC_INDEX": ("Tarihler sıralı değil.", "Tarihler sıralı değil."),
-    "MISSING_DAYS": ("{count} işlem günü eksik.", "İşlem günü eksik."),
+    "EMPTY_SERIES": ("The series has no rows.", "The series has no rows."),
+    "SHORT_HISTORY": ("The history is short: {count} row(s).", "The history is short."),
+    "DUPLICATE_DATES": ("{count} date(s) repeated.", "Dates are repeated."),
+    "NON_MONOTONIC_INDEX": ("The dates are not in order.", "The dates are not in order."),
+    "MISSING_DAYS": ("{count} trading day(s) missing.", "Trading days are missing."),
     "NON_POSITIVE_PRICE": (
-        "{count} günde fiyat sıfır ya da negatif.",
-        "Fiyat sıfır ya da negatif olan gün var.",
+        "The price is zero or negative on {count} day(s).",
+        "There are days with a zero or negative price.",
     ),
     "OHLC_INCONSISTENT": (
-        "{count} günde açılış/yüksek/düşük/kapanış tutarsız.",
-        "Açılış/yüksek/düşük/kapanış tutarsız olan gün var.",
+        "Open/high/low/close are inconsistent on {count} day(s).",
+        "There are days with inconsistent open/high/low/close.",
     ),
     "PRICE_JUMP": (
-        "{count} günde olağan dışı fiyat sıçraması.",
-        "Olağan dışı fiyat sıçraması var.",
+        "Unusual price jumps on {count} day(s).",
+        "There are unusual price jumps.",
     ),
-    "STALE_DATA": ("Veri güncel değil.", "Veri güncel değil."),
-    "ZERO_VOLUME": ("{count} günde işlem hacmi sıfır.", "İşlem hacmi sıfır olan gün var."),
+    "STALE_DATA": ("The data is not up to date.", "The data is not up to date."),
+    "ZERO_VOLUME": ("Trading volume is zero on {count} day(s).", "There are zero-volume days."),
     "FUTURE_ROWS": (
-        "{count} satır referans tarihinden sonra.",
-        "Referans tarihinden sonraki satır var.",
+        "{count} row(s) lie after the reference date.",
+        "There are rows after the reference date.",
     ),
 }
 
 # backtest and calendar-pattern flags
 FLAG_TR: dict[str, str] = {
-    "FEW_TRADES": "Az işlem: sonuç güvenilir değil.",
-    "NEGATIVE_AFTER_COST": "İşlem maliyeti sonrası ortalama getiri negatif.",
-    "UNDERPERFORMS_BUY_AND_HOLD": "Strateji al-tut getirisinin altında kaldı.",
-    "UNDERPERFORMS_XU100": "Strateji XU100 getirisinin altında kaldı.",
-    "UNDERPERFORMS_SECTOR_PEERS": "Strateji sektör getirisinin altında kaldı.",
-    "NOT_SIGNIFICANT": "Fark istatistiksel olarak anlamlı değil.",
-    "UNSTABLE_OUT_OF_SAMPLE": "Sonuç örneklem dışında tutarlı değil.",
+    "FEW_TRADES": "Few trades: the result is not reliable.",
+    "NEGATIVE_AFTER_COST": "The average return is negative after trading costs.",
+    "UNDERPERFORMS_BUY_AND_HOLD": "The strategy fell short of the buy-and-hold return.",
+    "UNDERPERFORMS_XU100": "The strategy fell short of the XU100 return.",
+    "UNDERPERFORMS_SECTOR_PEERS": "The strategy fell short of the sector return.",
+    "NOT_SIGNIFICANT": "The difference is not statistically significant.",
+    "UNSTABLE_OUT_OF_SAMPLE": "The result is not consistent out of sample.",
 }
 
 _SASA_VOLUME_TR = (
-    "SASA'da 155 günün hacim verisi yok (Sprint 2 veri denetimi); hacme dayalı göstergeler "
-    "SASA için güvenilir değil."
+    "SASA has no volume data for 155 days (Sprint 2 data audit); volume-based indicators are "
+    "not reliable for SASA."
 )
 _COUNT = re.compile(r"\d+")
 _CODE_MESSAGE = re.compile(r"^([A-Z][A-Z0-9_]+): (.*)$", re.S)
-# fixed English sentences of the gate and the tools, with their Turkish form
+# fixed English sentences of the gate and the tools, with their page form
 _PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
     (
         re.compile(
@@ -295,58 +294,52 @@ _PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = 
             r"\((\S+) to (\S+)\); results cover the available part only\.$"
         ),
         lambda m: (
-            f"İstenen dönem ({m[1]} ile {m[2]}) eldeki verinin ({m[3]} ile {m[4]}) "
-            "dışına taşıyor; sonuç yalnız eldeki kısmı kapsar."
+            f"The requested period ({m[1]} to {m[2]}) extends beyond the available data "
+            f"({m[3]} to {m[4]}); the result covers the available part only."
         ),
     ),
     (
         re.compile(r"^(\S+) is not in the study universe$"),
-        lambda m: f"{m[1]} çalışma evreninde değil.",
+        lambda m: f"{m[1]} is not in the study universe.",
     ),
-    (re.compile(r"^no quality check was run$"), lambda m: "Veri kalitesi denetimi çalışmadı."),
+    (re.compile(r"^no quality check was run$"), lambda m: "The data quality check did not run."),
     (
         re.compile(r"^the quality check gave no status: (\S+)$"),
-        lambda m: f"Veri kalitesi denetimi durum vermedi ({m[1]}).",
+        lambda m: f"The data quality check gave no status ({m[1]}).",
     ),
     (
         re.compile(r"^the quality check reported HARD_BLOCK$"),
-        lambda m: "Veri kalitesi denetimi analizi durdurdu.",
+        lambda m: "The data quality check blocked the analysis.",
     ),
     (
         re.compile(r"^quality finding ([A-Z0-9_]+): (.*)$", re.S),
-        lambda m: f"Veri kalitesi bulgusu: {quality_text(m[1], m[2])}",
+        lambda m: f"Data quality finding: {quality_text(m[1], m[2])}",
     ),
     (
         re.compile(r"^empty data for (\S+) to (\S+)$"),
-        lambda m: f"{m[1]} için {m[2]} tarihine kadar veri yok.",
+        lambda m: f"No data for {m[1]} up to {m[2]}.",
     ),
     (
         re.compile(r"^(\w+): a trade used information of (\S+) for a signal on (\S+)$"),
         lambda m: (
-            f"{TOOL_TR.get(m[1], m[1])}: {m[3]} sinyali için {m[2]} tarihli bilgi kullanıldı."
+            f"{TOOL_TR.get(m[1], m[1])}: information of {m[2]} was used for a signal on {m[3]}."
         ),
     ),
     (
         re.compile(r"^(\w+): a statement known from (\S+) is used as of (\S+)$"),
         lambda m: (
-            f"{TOOL_TR.get(m[1], m[1])}: {m[2]} tarihinde bilinen bir bilanço {m[3]} "
-            "itibarıyla kullanıldı."
+            f"{TOOL_TR.get(m[1], m[1])}: a statement known from {m[2]} was used as of {m[3]}."
         ),
     ),
     (
         re.compile(r"^(\w+): no price rows were returned$"),
-        lambda m: f"{TOOL_TR.get(m[1], m[1])}: fiyat satırı dönmedi.",
+        lambda m: f"{TOOL_TR.get(m[1], m[1])}: no price rows were returned.",
     ),
 )
 
 
-def _decimal_tr(text: str) -> str:
-    """``"0.31"`` becomes ``"0,31"`` (dates and words are left alone)."""
-    return re.sub(r"(?<=\d)\.(?=\d)", ",", text)
-
-
 # "CODE: message" warnings of the tools (mcp_server/server.py, tools/sector.py, tools/macro.py,
-# tools/fundamentals.py): code -> (pattern of the message, Turkish sentence). Dates, tickers
+# tools/fundamentals.py): code -> (pattern of the message, page sentence). Dates, tickers
 # and counts of the message are kept.
 _Render = Callable[[re.Match[str]], str]
 CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
@@ -354,48 +347,48 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^disclosures are held from (\S+); earlier days are not covered"),
             lambda m: (
-                f"KAP olay verisi {m[1]} tarihinde başlıyor; daha önceki günler kapsanmıyor "
-                "(bu, o günlerde bildirim olmadığı anlamına gelmez)."
+                f"KAP disclosure data starts on {m[1]}; earlier days are not covered "
+                "(this does not mean there were no disclosures on those days)."
             ),
         ),
     ),
     "NO_DATA": (
         (
             re.compile(r"^(\S+) is not in the snapshot and was left out\.?$"),
-            lambda m: f"{m[1]} veri anlık görüntüsünde yok; hesaba katılmadı.",
+            lambda m: f"{m[1]} is not in the data snapshot and was left out.",
         ),
         (
             re.compile(r"^(\S+) has no (\d+)-day history on (\S+?)\.?$"),
-            lambda m: f"{m[1]} için {m[3]} tarihinde {m[2]} günlük geçmiş yok.",
+            lambda m: f"{m[1]} has no {m[2]}-day history on {m[3]}.",
         ),
     ),
     "STALE_DATA": (
         (
             re.compile(r"^(\S+) was left out; its last bar is (\S+?)\.?$"),
-            lambda m: f"{m[1]} hesaba katılmadı; son fiyat günü {m[2]}.",
+            lambda m: f"{m[1]} was left out; its last price day is {m[2]}.",
         ),
     ),
     "PRICE_JUMP": (
         (
             re.compile(r"^(\S+) was left out; a daily move above (\d+)% in the window"),
             lambda m: (
-                f"{m[1]} hesaba katılmadı; dönemdeki %{m[2]} üzeri günlük hareket "
-                "düzeltilmemiş bir sermaye işlemine işaret ediyor."
+                f"{m[1]} was left out; a daily move above {m[2]}% in the period points to an "
+                "unadjusted corporate action."
             ),
         ),
     ),
     "DATA_ENDS_BEFORE_AS_OF": (
         (
             re.compile(r"^the latest bar is (\S+); the ranking describes that day, not (\S+?)\.?$"),
-            lambda m: f"Son fiyat günü {m[1]}; sıralama {m[2]} gününü değil, o günü anlatıyor.",
+            lambda m: f"The last price day is {m[1]}; the ranking describes that day, not {m[2]}.",
         ),
     ),
     "PEER_GROUP_TOO_SMALL": (
         (
             re.compile(r"^(\d+) member\(s\) with data; .* need at least (\d+)\.?$"),
             lambda m: (
-                f"Verisi olan {m[1]} üye var; medyan, geride kalma puanı ve öncüler ile geride "
-                f"kalanlar için en az {m[2]} üye gerekir."
+                f"{m[1]} members have data; the median, the lag score and the leaders and "
+                f"laggards need at least {m[2]} members."
             ),
         ),
     ),
@@ -403,25 +396,23 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^market data begin on (\S+); the backtest covers"),
             lambda m: (
-                f"Piyasa verisi {m[1]} tarihinde başlıyor; strateji testi dönemin o günden "
-                "sonraki kısmını kapsar."
+                f"Market data starts on {m[1]}; the strategy test covers the part of the period "
+                "after that day."
             ),
         ),
     ),
     "NOT_AVAILABLE_BEFORE_2025": (
         (
             re.compile(r"^(\S+) uses fundamentals; signals before (\S+) were not traded\.?$"),
-            lambda m: (
-                f"{m[1]} temel verilere dayanıyor; {m[2]} öncesindeki sinyallerle işlem yapılmadı."
-            ),
+            lambda m: f"{m[1]} relies on fundamentals; signals before {m[2]} were not traded.",
         ),
     ),
     "TOO_FEW_BARS": (
         (
             re.compile(r"^the period has (\d+) trading days; levels need at least (\d+)\.?$"),
             lambda m: (
-                f"Dönemde {m[1]} işlem günü var; destek ve direnç seviyeleri için en az {m[2]} "
-                "gün gerekir."
+                f"The period has {m[1]} trading days; support and resistance levels need at "
+                f"least {m[2]} days."
             ),
         ),
     ),
@@ -429,8 +420,8 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^Video transcript quality is low \(WER (\S+) > (\S+) against"),
             lambda m: (
-                "Video dökümünün kalitesi düşük (resmî metne göre kelime hata oranı "
-                f"{_decimal_tr(m[1])} > {_decimal_tr(m[2])})."
+                "The video transcript quality is low (word error rate against the official "
+                f"text {m[1]} > {m[2]})."
             ),
         ),
     ),
@@ -438,51 +429,51 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^the (\S+) series is not in the snapshot"),
             lambda m: (
-                f"{m[1]} serisi veri anlık görüntüsünde yok; bu konuşmadaki faiz iddiaları "
-                "doğrulanamıyor."
+                f"The {m[1]} series is not in the data snapshot; interest-rate claims in this "
+                "speech cannot be verified."
             ),
         ),
     ),
     "NO_FX_DATA": (
         (
             re.compile(r"^no exchange-rate data for the period\.?$"),
-            lambda m: "Dönem için döviz kuru verisi yok.",
+            lambda m: "There is no exchange-rate data for the period.",
         ),
     ),
     "FX_DATA_STARTS_LATER": (
         (
             re.compile(r"^exchange rates begin after (\S+); the start value"),
             lambda m: (
-                f"Döviz kuru verisi {m[1]} tarihinden sonra başlıyor; dönem başı değeri ve "
-                "dönem içindeki değişim verilemiyor."
+                f"Exchange-rate data starts after {m[1]}; the start value and the change over "
+                "the period cannot be given."
             ),
         ),
     ),
     "NO_POLICY_RATE_DATA": (
         (
             re.compile(r"^no TCMB policy decision known by (\S+?)\.?$"),
-            lambda m: f"{m[1]} tarihine kadar bilinen bir TCMB faiz kararı yok.",
+            lambda m: f"No TCMB policy-rate decision is known by {m[1]}.",
         ),
     ),
     "NO_FED_TARGET_DATA": (
         (
             re.compile(r"^no Federal Reserve target known by (\S+?)\.?$"),
-            lambda m: f"{m[1]} tarihine kadar bilinen bir Fed hedef aralığı yok.",
+            lambda m: f"No Federal Reserve target range is known by {m[1]}.",
         ),
     ),
     "NO_CPI_DATA": (
         (
             re.compile(r"^no consumer-price figure published by (\S+?)\.?$"),
-            lambda m: f"{m[1]} tarihine kadar yayımlanmış bir TÜFE verisi yok.",
+            lambda m: f"No consumer-price figure had been published by {m[1]}.",
         ),
     ),
     "COMPARATIVE_NOT_RESTATED": (
         (
             re.compile(r"^the report does not restate last year's figures"),
             lambda m: (
-                "Rapor geçen yılın rakamlarını yeniden düzenlemiyor (enflasyon muhasebesi yok: "
-                "bankalar, sigortacılar, başka işlevsel para biriminde raporlayanlar); reel "
-                "büyüme bu rakamları TÜFE ile arındırır."
+                "The report does not restate last year's figures (no inflation accounting: "
+                "banks, insurers, reporters in another functional currency); real growth "
+                "deflates these figures with CPI."
             ),
         ),
     ),
@@ -490,8 +481,8 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^last year's published figure is not in the data"),
             lambda m: (
-                "Geçen yılın yayımlanmış rakamı veride yok; reel büyüme ve on iki aylık "
-                "toplamlar verilmez."
+                "Last year's published figure is not in the data; real growth and "
+                "twelve-month totals are not given."
             ),
         ),
     ),
@@ -499,8 +490,8 @@ CODED_WARNING_TR: dict[str, tuple[tuple[re.Pattern[str], _Render], ...]] = {
         (
             re.compile(r"^the year-earlier period predates inflation accounting"),
             lambda m: (
-                "Bir önceki yılın dönemi enflasyon muhasebesinden (TMS 29) önce; yıllık "
-                "değişimler iki farklı esası karıştırıyor."
+                "The year-earlier period predates inflation accounting (TMS 29); the annual "
+                "changes mix two different bases."
             ),
         ),
     ),
@@ -516,7 +507,7 @@ def _coded_warning_tr(code: str, message: str) -> str | None:
 
 
 def quality_text(code: str | None, message: str | None, count: object = None) -> str | None:
-    """Turkish sentence of a quality finding; ``count`` else the first number in ``message``."""
+    """English sentence of a quality finding; ``count`` else the first number in ``message``."""
     texts = QUALITY_TR.get(code or "")
     if texts is None:
         return message
@@ -525,11 +516,11 @@ def quality_text(code: str | None, message: str | None, count: object = None) ->
         count = int(found.group(0)) if found else None
     if count is None:
         return texts[1]
-    return texts[0].format(count=number_tr(count, 0))
+    return texts[0].format(count=number_text(count, 0))
 
 
 def tool_text_known(text: str) -> str | None:
-    """A gate or tool text in Turkish, or ``None`` when the text is not a known one."""
+    """A gate or tool text as the page words it, or ``None`` when the text is not a known one."""
     text = str(text).strip()
     if text in SAMPLE_WARNING_TR:
         return SAMPLE_WARNING_TR[text]
@@ -552,41 +543,44 @@ def tool_text_known(text: str) -> str | None:
 
 
 def tool_text_tr(text: str) -> str:
-    """A gate or tool text in Turkish; unknown text keeps its words behind one prefix."""
+    """A gate or tool text for the page; unknown text keeps its words behind one prefix."""
     found = tool_text_known(text)
     return found if found is not None else f"{TOOL_WARNING_PREFIX}{str(text).strip()}"
 
 
 def warning_line(text: str) -> str:
-    """One "Uyarı:" line of a notice; unknown text gets one prefix, never "Uyarı: Araç…"."""
+    """One "Warning:" line of a notice; unknown text gets one prefix, never "Warning: Tool…"."""
     found = tool_text_known(text)
-    return f"Uyarı: {found}" if found is not None else tool_text_tr(text)
+    return f"Warning: {found}" if found is not None else tool_text_tr(text)
 
 
 def block_line(text: str) -> str:
-    """One "Engel:" line of a notice; unknown text is marked as English, with one prefix."""
+    """One "Block:" line of a notice; unknown text keeps its words behind one prefix."""
     found = tool_text_known(text)
-    return f"Engel: {found}" if found is not None else f"Engel (İngilizce): {str(text).strip()}"
+    return f"Block: {found}" if found is not None else f"Block (tool text): {str(text).strip()}"
 
 
-# --- validator problems (harness/validator.py; English there, Turkish on the page) ------------
+# --- validator problems (harness/validator.py; the page words them without codes) -------------
 def _kind_tr(kind: str, value: str) -> str:
-    return f"{_decimal_tr(value)} sayısı" if kind == "number" else f"{value} tarihi"
+    return f"number {value}" if kind == "number" else f"date {value}"
 
 
 _PROBLEM_PATTERNS: tuple[tuple[re.Pattern[str], _Render], ...] = (
     (
         re.compile(r"^sentence (\d+) cites no evidence item: (.*)$", re.S),
-        lambda m: f"{m[1]}. cümle hiçbir kanıt etiketi göstermiyor: {m[2]}",
+        lambda m: f"Sentence {m[1]} cites no evidence label: {m[2]}",
     ),
-    (re.compile(r"^(E\d+) is not an evidence item$"), lambda m: f"{m[1]} kanıt listesinde yok."),
+    (
+        re.compile(r"^(E\d+) is not an evidence item$"),
+        lambda m: f"{m[1]} is not in the evidence list.",
+    ),
     (
         re.compile(r"^(E\d+) is not in the committed evidence set$"),
-        lambda m: f"{m[1]} kesinleşmiş kanıtlar arasında değil.",
+        lambda m: f"{m[1]} is not among the committed evidence.",
     ),
     (
         re.compile(r"^(number|date) (\S+) is not in the committed evidence or the question$"),
-        lambda m: f"{_kind_tr(m[1], m[2])} kesinleşmiş kanıtlarda ya da soruda yok.",
+        lambda m: f"The {_kind_tr(m[1], m[2])} is not in the committed evidence or the question.",
     ),
     (
         re.compile(
@@ -594,54 +588,54 @@ _PROBLEM_PATTERNS: tuple[tuple[re.Pattern[str], _Render], ...] = (
             r"the question$"
         ),
         lambda m: (
-            f"{m[1]}. cümle: {_kind_tr(m[2], m[3])} cümlenin gösterdiği kanıtlarda ({m[4]}) "
-            "ya da soruda yok."
+            f"Sentence {m[1]}: the {_kind_tr(m[2], m[3])} is not in the items the sentence "
+            f"cites ({m[4]}) or in the question."
         ),
     ),
     (
         re.compile(r"^number (\S+) is a number of an unverified speech claim"),
         lambda m: (
-            f"{_decimal_tr(m[1])} sayısı doğrulanmamış bir konuşma iddiasından geliyor (yalnız "
-            "gözlenen, kanıt değil)."
+            f"The number {m[1]} comes from an unverified speech claim (observed only, not "
+            "evidence)."
         ),
     ),
     (
         re.compile(r"^advice or prediction language: (.*)$", re.S),
-        lambda m: f"Tavsiye ya da tahmin dili: {m[1]}.",
+        lambda m: f"Advice or prediction language: {m[1]}.",
     ),
     (
         re.compile(r"^company or ticker not in the evidence: (.*)$", re.S),
-        lambda m: f"Kanıtlarda olmayan şirket ya da hisse: {m[1]}.",
+        lambda m: f"Company or stock not in the evidence: {m[1]}.",
     ),
     (
         re.compile(r"^action (.*) is not one of the eligible actions: (.*)$", re.S),
-        lambda m: f"{m[1]} etiketi izin verilen etiketlerden biri değil: {m[2]}.",
+        lambda m: f"The label {m[1]} is not one of the eligible labels: {m[2]}.",
     ),
     (
         re.compile(r"^the disclaimer line is missing: (.*)$", re.S),
-        lambda m: f"Yasal uyarı satırı eksik: {m[1]}",
+        lambda m: f"The disclaimer line is missing: {m[1]}",
     ),
     (
         re.compile(r"^the default-period note is missing: (.*)$", re.S),
-        lambda m: f"Varsayılan dönem notu eksik: {m[1]}",
+        lambda m: f"The default-period note is missing: {m[1]}",
     ),
     (
         re.compile(r"^the default-period note is present but the question gave a period$"),
-        lambda m: "Soru bir dönem verdiği hâlde varsayılan dönem notu var.",
+        lambda m: "The default-period note is present although the question gave a period.",
     ),
     (
         re.compile(r"^a period note that does not fit the question is present$"),
-        lambda m: "Soruya uymayan bir dönem notu var.",
+        lambda m: "A period note that does not fit the question is present.",
     ),
     (
         re.compile(r"^the reply is not a JSON object with a string action and explanation$"),
-        lambda m: "Cevap, metin olarak bir etiket ve açıklama içeren bir JSON nesnesi değil.",
+        lambda m: "The reply is not a JSON object with a text label and explanation.",
     ),
 )
 
 
 def problem_tr(text: str) -> str | None:
-    """One validator problem in Turkish (quoted words and numbers kept), else ``None``."""
+    """One validator problem as the page words it (quoted words and numbers kept), else None."""
     text = str(text).strip()
     for pattern, render in _PROBLEM_PATTERNS:
         match = pattern.match(text)
@@ -652,17 +646,17 @@ def problem_tr(text: str) -> str | None:
 
 # --- replay snapshot check (data/snapshot.py verify_snapshot) ---------------------------------
 _SNAPSHOT_PROBLEM_TR = {
-    "file missing": "Anlık görüntüde {name} dosyası eksik.",
-    "content changed": "Anlık görüntüde {name} dosyasının içeriği değişti.",
-    "not sealed": "Anlık görüntüde {name} dosyası mühürlenmemiş.",
+    "file missing": "File {name} is missing from the snapshot.",
+    "content changed": "The content of file {name} changed in the snapshot.",
+    "not sealed": "File {name} is not sealed in the snapshot.",
 }
 
 
 def snapshot_problem_tr(text: str) -> str:
-    """One snapshot verify problem in Turkish; unknown text is marked as English."""
+    """One snapshot verify problem as the page words it; unknown text keeps its words."""
     text = str(text).strip()
     name, _, what = text.rpartition(": ")
     template = _SNAPSHOT_PROBLEM_TR.get(what)
     if name and template:
         return template.format(name=name)
-    return f"Anlık görüntü denetimi (İngilizce): {text}"
+    return f"Snapshot check (tool text): {text}"

@@ -213,5 +213,5 @@ def test_call_event_carries_turkish_tool_name(monkeypatch):
 
     r = jobs.JobRunner(run, today="2024-06-28")
     calls = [e for e in _wait(r, r.start("q")) if e["type"] == "call"]
-    assert [c["tool_tr"] for c in calls] == ["Hisse fiyatı", "odd_tool"]
+    assert [c["tool_tr"] for c in calls] == ["Stock price", "odd_tool"]
     assert [c["tool"] for c in calls] == ["get_stock_history", "odd_tool"]

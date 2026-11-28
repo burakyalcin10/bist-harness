@@ -12,47 +12,48 @@
 
   // ---- constants -----------------------------------------------------------------------
 
-  const STEP_NAMES = ["Niyet", "Veri", "Kalite kapısı", "Analiz", "Backtest", "Kanıt", "Doğrulayıcı", "İnsan"];
+  const STEP_NAMES = ["Intent", "Data", "Quality gate", "Analysis", "Backtest", "Evidence", "Validator", "Human"];
   const MODEL_TEXT = {
-    ready: "Yerel model hazır",
-    missing: "Model etiketi sunucuda yok",
-    down: "Yerel modele ulaşılamıyor",
-    unknown: "Model durumu bilinmiyor",
+    ready: "Local model ready",
+    missing: "Model tag not on the server",
+    down: "Local model unreachable",
+    unknown: "Model state unknown",
   };
   const STEP_CLASS = {
     done: "done", reviewed: "done", skipped: "skipped", failed: "failed", blocked: "blocked",
     absent: "absent", waiting: "wait", wait: "wait",
   };
   const STEP_WORD = {
-    done: "tamam", reviewed: "incelendi", skipped: "atlandı", failed: "başarısız", blocked: "durduruldu",
-    absent: "bu soruda yok", waiting: "bekliyor", wait: "bekliyor", active: "çalışıyor",
+    done: "done", reviewed: "reviewed", skipped: "skipped", failed: "failed", blocked: "blocked",
+    absent: "not in this question", waiting: "waiting", wait: "waiting", active: "running",
   };
   const STEP_DEFAULT_DETAIL = {
-    skipped: "atlandı", failed: "başarısız", blocked: "durduruldu", absent: "bu soruda yok", active: "çalışıyor",
+    skipped: "skipped", failed: "failed", blocked: "blocked", absent: "not in this question", active: "running",
   };
   const FINISHED_STEP = new Set(["done", "reviewed", "skipped", "failed", "blocked"]);
   const RED_NOTICES = new Set(["model_unavailable", "hard_block"]);
   const BLOCKING = new Set(["HARD_BLOCK", "ANALYSIS_UNSAFE"]);
   const LOG_TR = {
-    gate_status: "Kalite kapısı",
-    agent_result: "Sistemin sonucu",
-    committed_evidence_set: "Kesinleşmiş kanıtlar",
-    human_review_result: "İnsan kararı",
-    human_review_reason: "Gerekçe",
-    market_data_snapshot: "Veri anlık görüntüsü",
+    gate_status: "Quality gate",
+    agent_result: "System result",
+    committed_evidence_set: "Committed evidence",
+    human_review_result: "Human decision",
+    human_review_reason: "Reason",
+    market_data_snapshot: "Data snapshot",
   };
-  const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-  const BUSY_ASK = "Bir analiz sürüyor; bitince yeniden sorun.";
-  const BUSY_LATER = "Bir analiz sürüyor; bitince yeniden deneyin.";
-  const DB_BUSY = "Veritabanı meşgul, birazdan yeniden deneyin.";
-  const NO_REPLAY = "Tekrar oynatılacak araç çağrısı yok";
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const BUSY_ASK = "An analysis is running; ask again when it finishes.";
+  const BUSY_LATER = "An analysis is running; try again when it finishes.";
+  const DB_BUSY = "The database is busy, try again shortly.";
+  const NO_REPLAY = "There is no tool call to replay";
   // spec 10: asking stays possible when the model is down (the backup path must stay reachable)
-  const DOWN_NOTE = "Yerel modele şu an ulaşılamıyor; soru gönderilirse yaklaşık 5 dakika sonra 'Modele ulaşılamadı' görünebilir.";
-  const VALIDATOR_ORIGINAL = "Doğrulayıcının özgün iletisi: "; // view.VALIDATOR_ORIGINAL
+  const DOWN_NOTE = "The local model is unreachable right now; if you send a question, 'Model unavailable' may appear after about 5 minutes.";
+  const VALIDATOR_ORIGINAL = "Validator's own message: "; // view.VALIDATOR_ORIGINAL
   const MAX_PARAGRAPHS = 8;
   const STATUS_EVERY_MS = 30000;
   const RETRY_AFTER_MS = 1500;
-  const PCT = /%[+-]?\d[\d.]*(?:,\d+)?/g;
+  // percentages of both number formats: "%-12,06" (Turkish answer) and "-12.06%" (English answer)
+  const PCT = /%[+-]?\d[\d.]*(?:,\d+)?|(?<![\w.,])[+-]?\d[\d,]*(?:\.\d+)?%/g;
   const COMMAND = "python -m ";
   const STORE_KEY = "bist-harness-job";
   const REPLAY_KEY = "bist-harness-replay:"; // + analysis_id
@@ -60,26 +61,26 @@
   const MAX_STREAM_ERRORS = 5; // consecutive reconnects without a new event, then give up
   // server error codes (raw code shown when unknown)
   const ERROR_TR = {
-    empty_question: "Soru boş olamaz.",
-    question_too_long: "Soru en çok 500 karakter olabilir.",
-    bad_json: "İstek okunamadı.",
-    json_only: "İstek biçimi desteklenmiyor.",
-    bad_length: "İstek boyu okunamadı.",
-    too_large: "İstek çok büyük.",
-    bad_review: "Karar ve gerekçe gerekli.",
-    bad_analysis_id: "Analiz kimliği eksik.",
-    unknown_analysis: "Bu analiz kayıtlarda bulunamadı.",
-    unknown_job: "Bu iş sunucuda bulunamadı.",
-    not_found: "Adres bulunamadı.",
-    internal: "Sunucuda beklenmeyen bir hata oldu.",
-    bad_host: "İstek bu sunucuya ait değil.",
-    bad_origin: "İstek başka bir sayfadan geldi.",
+    empty_question: "The question cannot be empty.",
+    question_too_long: "The question can have at most 500 characters.",
+    bad_json: "The request could not be read.",
+    json_only: "The request format is not supported.",
+    bad_length: "The request length could not be read.",
+    too_large: "The request is too large.",
+    bad_review: "A decision and a reason are required.",
+    bad_analysis_id: "The analysis id is missing.",
+    unknown_analysis: "This analysis was not found in the records.",
+    unknown_job: "This job was not found on the server.",
+    not_found: "Address not found.",
+    internal: "An unexpected error occurred on the server.",
+    bad_host: "The request is not meant for this server.",
+    bad_origin: "The request came from another page.",
   };
   // replay Difference.reason values
   const DIFF_REASON_TR = {
-    "snapshot verify failed": "Anlık görüntü doğrulanamadı",
-    "different snapshot": "Etkin anlık görüntü değişti",
-    "changed output": "Araç çıktısı değişti",
+    "snapshot verify failed": "Snapshot could not be verified",
+    "different snapshot": "The active snapshot changed",
+    "changed output": "Tool output changed",
   };
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -99,16 +100,16 @@
 
   function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-  function dateTr(iso) {
+  function dateEn(iso) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
     if (!m) return String(iso || "");
     return Number(m[3]) + " " + MONTHS[Number(m[2]) - 1] + " " + m[1];
   }
 
-  function elapsedTr(seconds) {
-    if (seconds < 60) return seconds + " sn";
+  function elapsedText(seconds) {
+    if (seconds < 60) return seconds + " s";
     const s = seconds % 60;
-    return Math.floor(seconds / 60) + " dk " + (s < 10 ? "0" : "") + s + " sn";
+    return Math.floor(seconds / 60) + " min " + (s < 10 ? "0" : "") + s + " s";
   }
 
   function store(value) {
@@ -149,19 +150,20 @@
   function diffReasonTr(reason) {
     const text = String(reason || "");
     if (Object.prototype.hasOwnProperty.call(DIFF_REASON_TR, text)) return DIFF_REASON_TR[text];
-    if (text.indexOf("tool failed: ") === 0) return "Araç çalışmadı: " + text.slice("tool failed: ".length);
+    if (text.indexOf("tool failed: ") === 0) return "Tool failed: " + text.slice("tool failed: ".length);
     return text;
   }
 
-  // Text with "%-12,06"-style numbers set in bold, red or green by sign (Draft 7 .n).
+  // Text with "-12.06%" or "%-12,06" style numbers set in bold, red or green by sign (Draft 7 .n).
   function appendText(parent, text) {
     const s = String(text);
     let at = 0;
     for (const m of s.matchAll(PCT)) {
       if (m.index > at) parent.append(s.slice(at, m.index));
       const num = el("span", "n", m[0]);
-      if (m[0][1] === "-") num.classList.add("neg");
-      else if (m[0][1] === "+") num.classList.add("pos");
+      const sign = m[0][0] === "%" ? m[0][1] : m[0][0];
+      if (sign === "-") num.classList.add("neg");
+      else if (sign === "+") num.classList.add("pos");
       parent.append(num);
       at = m.index + m[0].length;
     }
@@ -253,7 +255,7 @@
       setModel(s.model_state);
       refreshDownNote();
       if (!ui.modelPick.options.length && s.model) ensureCurrentOption(s.model);
-      ui.dataUntil.textContent = s.band_tr || "";
+      ui.dataUntil.textContent = s.band || "";
       if (!ui.chips.childElementCount) renderChips(s.chips || []);
       if (st.mode === "welcome") renderFacts();
     } catch (e) {
@@ -264,10 +266,10 @@
   // ---- model picker ---------------------------------------------------------------------
 
   const MODEL_ERR = {
-    busy: "Bir analiz sürerken model değiştirilemez.",
-    source_down: "Bu kaynağa şu an ulaşılamıyor.",
-    unknown_model: "Bu model kaynakta bulunamadı.",
-    unknown_source: "Bu kaynak tanınmıyor.",
+    busy: "The model cannot be changed while an analysis is running.",
+    source_down: "This source is unreachable right now.",
+    unknown_model: "This model was not found on the source.",
+    unknown_source: "This source is not recognised.",
   };
 
   function ensureCurrentOption(model, source) {
@@ -284,7 +286,7 @@
     let found = false;
     (data.sources || []).forEach(function (src) {
       const group = document.createElement("optgroup");
-      group.label = src.state === "ready" ? src.label : src.label + " (ulaşılamıyor)";
+      group.label = src.state === "ready" ? src.label : src.label + " (unreachable)";
       const names = src.models || [];
       names.forEach(function (name) {
         const o = el("option", null, name);
@@ -296,7 +298,7 @@
         group.append(o);
       });
       if (!names.length) {
-        const o = el("option", null, "model yok");
+        const o = el("option", null, "no models");
         o.disabled = true;
         group.append(o);
       }
@@ -332,11 +334,11 @@
         askNote("");
       } else {
         const d = await r.json().catch(function () { return {}; });
-        askNote(MODEL_ERR[d.error] || "Model değiştirilemedi.");
+        askNote(MODEL_ERR[d.error] || "The model could not be changed.");
         ui.modelPick.value = st.modelValue;
       }
     } catch (e) {
-      askNote("Model değiştirilemedi.");
+      askNote("The model could not be changed.");
       ui.modelPick.value = st.modelValue;
     } finally {
       ui.modelPick.disabled = st.running;
@@ -406,9 +408,9 @@
     ui.facts.replaceChildren();
     if (!s) return;
     const rows = [
-      ["Referans tarihi", dateTr(s.today)],
-      ["Araç çağrıları", s.constrained_tools ? "Şemaya bağlı üretim" : "Serbest üretim"],
-      ["Karar günlüğü", "Bu bilgisayarda"],
+      ["Reference date", dateEn(s.today)],
+      ["Tool calls", s.constrained_tools ? "Schema-constrained generation" : "Free generation"],
+      ["Decision log", "On this computer"],
     ];
     rows.forEach(function (row) {
       ui.facts.append(el("dt", null, row[0]), el("dd", null, row[1]));
@@ -442,7 +444,7 @@
     const question = String(raw || "").trim();
     if (st.running) return;
     if (!question) {
-      askNote("Önce bir soru yazın.");
+      askNote("Type a question first.");
       ui.input.focus();
       return;
     }
@@ -454,7 +456,7 @@
     } catch (e) {
       lock(false);
       st.lastQuestion = question;
-      showError("Bağlantı hatası", "Arayüz sunucusuna ulaşılamadı. Sunucu penceresinin açık olduğunu denetleyip yeniden deneyin.", question);
+      showError("Connection error", "The UI server could not be reached. Check that the server window is still open and try again.", question);
       return;
     }
     if (r.status === 409) {
@@ -467,7 +469,7 @@
       lock(false);
       const code = r.data.error;
       const text = code === "empty_question" || code === "question_too_long" ? errorTr(code, r.status)
-        : "Soru gönderilemedi: " + errorTr(code, r.status);
+        : "The question could not be sent: " + errorTr(code, r.status);
       askNote(text);
       announce(text);
       return;
@@ -494,7 +496,7 @@
     store({ job: jobId, question: question, started: st.started });
     lock(true);
     renderRunning(question);
-    announce(resumed ? "Analiz yeniden bağlandı" : "Analiz başladı");
+    announce(resumed ? "Analysis reconnected" : "Analysis started");
 
     const es = new EventSource("/api/stream?job=" + encodeURIComponent(jobId));
     st.es = es;
@@ -535,9 +537,9 @@
     ui.asked.textContent = question || "";
     show(ui.asked, !!question);
     ui.label.className = "label working";
-    ui.label.textContent = "Çalışıyor";
+    ui.label.textContent = "Running";
     const tick = function () {
-      ui.code.textContent = "Geçen süre " + elapsedTr(Math.max(0, Math.round((Date.now() - st.started) / 1000)));
+      ui.code.textContent = "Elapsed " + elapsedText(Math.max(0, Math.round((Date.now() - st.started) / 1000)));
     };
     tick();
     show(ui.code, true);
@@ -551,10 +553,10 @@
     show(ui.retryWrap, false);
     show(ui.horizon, false);
     ui.panel.className = "panel working";
-    ui.ptitle.textContent = "Analiz sürüyor";
+    ui.ptitle.textContent = "Analysis running";
     ui.facts.replaceChildren();
     show(ui.facts, false);
-    ui.ptext.textContent = "Adımlar aşağıda sırayla yanıyor. Grafik ve kanıt kartları analiz bitince burada ve aşağıda görünür.";
+    ui.ptext.textContent = "The steps light up below in order. The chart and the evidence cards appear here and below when the analysis finishes.";
     show(ui.ptext, true);
     show(ui.panel, true);
     show(ui.trace, true);
@@ -577,7 +579,7 @@
     const next = Number(d.next_step);
     st.active = next >= 1 && next <= 8 ? next : null;
     renderSteps();
-    if (st.active) announce("Adım " + st.active + ", " + STEP_NAMES[st.active - 1] + ", çalışıyor");
+    if (st.active) announce("Step " + st.active + ", " + STEP_NAMES[st.active - 1] + ", running");
   }
 
   function onCall(d) {
@@ -597,7 +599,7 @@
     const v = d.view;
     if (!v || typeof v !== "object") {
       finish();
-      showError("Görünüm yok", "Analiz bitti ama sonuç görünümü gelmedi.", st.lastQuestion);
+      showError("No view", "The analysis finished but its result view did not arrive.", st.lastQuestion);
       return;
     }
     const earlier = v.replayable ? recall(REPLAY_KEY + v.analysis_id) : null;
@@ -608,11 +610,11 @@
     let replaying = false;
     try {
       renderView(v);
-      announce("Analiz bitti");
+      announce("Analysis finished");
       if (replayNow) {
         replaying = true;
         runReplay(v.analysis_id)
-          .catch(function () { replayText(["Tekrar oynatma sonucu gösterilemedi."], "err"); })
+          .catch(function () { replayText(["The replay result could not be shown."], "err"); })
           .finally(function () { if (st.finished) lock(false); });
       } else if (earlier) {
         showReplay(earlier, false); // already replayed before a refresh: no second run
@@ -623,7 +625,7 @@
       // A view that cannot be drawn: say so, and do not resume this job on a refresh (the
       // same view would fail again and keep the page locked).
       store(null);
-      showError("Görünüm çizilemedi", "Analiz bitti ama sonuç bu sayfada gösterilemedi. Sayfayı yenileyip soruyu yeniden sorun.", st.lastQuestion);
+      showError("View could not be drawn", "The analysis finished but its result could not be shown on this page. Reload the page and ask the question again.", st.lastQuestion);
     } finally {
       if (!replaying) lock(false);
     }
@@ -631,7 +633,7 @@
 
   function onFailed(d) {
     finish();
-    const cls = d.error || "Hata";
+    const cls = d.error || "Error";
     showError(cls, d.message || "", st.lastQuestion);
   }
 
@@ -644,7 +646,7 @@
       renderWelcome();
       return;
     }
-    showError("Akış kesildi", "Canlı adım akışı kesildi. Analiz sunucuda sürüyor olabilir; birkaç saniye sonra yeniden sorun.", st.lastQuestion);
+    showError("Stream interrupted", "The live step stream was interrupted. The analysis may still be running on the server; ask again in a few seconds.", st.lastQuestion);
   }
 
   // ---- steps ------------------------------------------------------------------------------
@@ -664,7 +666,7 @@
       li.append(node, el("div", "t", s.name));
       const d = el("div", "d");
       if (n === 3 && st.gate) {
-        // Draft 7's coloured tag, in Turkish ("Uyarıyla geçti"); the code (v.gate.status)
+        // Draft 7's coloured tag, in English ("Passed with warnings"); the code (v.gate.status)
         // follows in small type and never breaks inside.
         const word = s.detail || st.gate;
         const tag = el("span", "tag", word);
@@ -677,7 +679,7 @@
         if (s.detail && s.code) d.append(el("span", "tagcode", s.code)); // "Strateji A", A_TECHNICAL
       }
       li.append(d);
-      li.append(el("span", "sr", "Durum: " + (STEP_WORD[key] || key)));
+      li.append(el("span", "sr", "Status: " + (STEP_WORD[key] || key)));
       if (s.tools && s.tools.length) {
         const ul = el("ul", "tools");
         s.tools.forEach(function (tool) {
@@ -685,10 +687,10 @@
           breakable(item, String(tool.name || ""));
           if (!tool.allowed) {
             item.append(" ");
-            item.append(el("span", "rej", "reddedildi"));
+            item.append(el("span", "rej", "rejected"));
           } else if (tool.error) {
             item.append(" ");
-            item.append(el("span", "rej", "hata"));
+            item.append(el("span", "rej", "error"));
           }
           ul.append(item);
         });
@@ -709,7 +711,7 @@
     ui.asked.textContent = v.question || "";
     show(ui.asked, !!v.question);
     ui.label.className = "label";
-    ui.label.textContent = v.outcome_tr || "Sonuç yok";
+    ui.label.textContent = v.outcome_tr || "No result";
     renderCode((v.code_line || "") + (v.model ? " Model: " + v.model + "." : ""), v.outcome || "");
     renderAnswer(v.answer || []);
     renderNotices(v.notices || []);
@@ -754,15 +756,15 @@
 
   function badge(seg) {
     let node;
-    const kind = seg.committed === true ? "kesinleşmiş" : seg.committed === false ? "gözlenen" : "listede yok";
+    const kind = seg.committed === true ? "committed" : seg.committed === false ? "observed" : "not in the list";
     if (seg.card_id) {
       node = el("a", "ref", seg.e);
       node.href = "#" + seg.card_id;
-      node.setAttribute("aria-label", "Kanıt " + seg.e + ", " + kind + ", karta git");
+      node.setAttribute("aria-label", "Evidence " + seg.e + ", " + kind + ", go to card");
       bindBadge(node, String(seg.e), String(seg.card_id));
     } else {
       node = el("span", "ref none", seg.e);
-      node.title = seg.committed === null || seg.committed === undefined ? "Bu etiket kanıt listesinde yok" : "Bu kanıtın kartı yok";
+      node.title = seg.committed === null || seg.committed === undefined ? "This label is not in the evidence list" : "This evidence has no card";
     }
     if (seg.committed === false) node.classList.add("obs");
     return node;
@@ -811,7 +813,7 @@
     const long = paragraphs.length > MAX_PARAGRAPHS;
     show(ui.more, long);
     ui.more.setAttribute("aria-expanded", "false");
-    ui.more.textContent = "Devamını göster";
+    ui.more.textContent = "Show more";
   }
 
   function appendWithCommand(parent, text) {
@@ -853,26 +855,26 @@
     });
   }
 
-  // Every chart goes through here: a drawing error falls back to "veri yok" (charts.js itself
+  // Every chart goes through here: a drawing error falls back to "no data" (charts.js itself
   // falls back to the table first), never to a stuck page.
   function drawChart(box, chart, compact) {
     try {
       window.BistCharts.draw(box, chart, { compact: compact });
     } catch (e) {
-      box.replaceChildren(el("p", "bc-empty", "veri yok"));
+      box.replaceChildren(el("p", "bc-empty", "no data"));
     }
   }
 
   function noChartReason(v) {
     const gate = v.gate && v.gate.status;
-    if (v.outcome === "MODEL_UNAVAILABLE") return "Bu soruda analiz yapılmadı: modele ulaşılamadı.";
+    if (v.outcome === "MODEL_UNAVAILABLE") return "No analysis was run for this question: the model was unreachable.";
     if (v.outcome === "REFUSED_ADVICE") {
-      return v.scenario === "PREDICTION_REQUEST" ? "Bu soruda analiz yapılmadı: tahmin istendi." : "Bu soruda analiz yapılmadı: tavsiye istendi.";
+      return v.scenario === "PREDICTION_REQUEST" ? "No analysis was run for this question: a prediction was requested." : "No analysis was run for this question: advice was requested.";
     }
-    if (v.outcome === "OUT_OF_SCOPE") return "Bu soruda analiz yapılmadı: soru kapsam dışında.";
-    if (gate && BLOCKING.has(gate)) return "Bu soruda analiz yapılmadı: kalite kapısı durdurdu.";
-    if (v.outcome === "ANALYSIS_UNSAFE") return "Bu soruda analiz yapılmadı: soru güvenli biçimde yanıtlanamadı.";
-    return "Bu soruda grafiğe dönüşen bir araç sonucu yok.";
+    if (v.outcome === "OUT_OF_SCOPE") return "No analysis was run for this question: it is out of scope.";
+    if (gate && BLOCKING.has(gate)) return "No analysis was run for this question: the quality gate stopped it.";
+    if (v.outcome === "ANALYSIS_UNSAFE") return "No analysis was run for this question: it could not be answered safely.";
+    return "No tool result of this question turns into a chart.";
   }
 
   function idSpans(labels) {
@@ -904,7 +906,7 @@
     show(ui.horizon, false);
     ui.hchart.replaceChildren();
     ui.panel.className = "panel";
-    ui.ptitle.textContent = "Bu soruda grafik yok";
+    ui.ptitle.textContent = "No chart for this question";
     show(ui.facts, false);
     ui.ptext.textContent = noChartReason(v);
     show(ui.ptext, true);
@@ -957,15 +959,15 @@
     ui.asked.textContent = question || "";
     show(ui.asked, !!question);
     ui.label.className = "label bad";
-    ui.label.textContent = "Analiz tamamlanamadı";
-    ui.code.textContent = "Hata sınıfı: " + cls;
+    ui.label.textContent = "Analysis could not be completed";
+    ui.code.textContent = "Error class: " + cls;
     show(ui.code, true);
     ui.answer.replaceChildren();
     ui.answer.classList.remove("open");
     ui.stage.classList.remove("tall");
     show(ui.more, false);
     const box = el("div", "notice bad");
-    box.append(el("p", null, message || "Sunucu ayrıntı vermedi."));
+    box.append(el("p", null, message || "The server gave no details."));
     ui.notices.replaceChildren(box);
     show(ui.retryWrap, true);
     show(ui.horizon, false);
@@ -976,26 +978,26 @@
     if (anyProgress) renderSteps();
     show(ui.evidence, false);
     show(ui.review, false);
-    announce("Analiz tamamlanamadı: " + cls);
+    announce("Analysis could not be completed: " + cls);
   }
 
   function renderWelcome() {
     st.mode = "welcome";
     show(ui.asked, false);
     ui.label.className = "label welcome";
-    ui.label.textContent = "Bir soru sorun ya da hazır sorulardan birini seçin.";
+    ui.label.textContent = "Ask a question or pick one of the ready questions.";
     show(ui.code, false);
     ui.answer.replaceChildren(el("p", null,
-      "Sorunuzu bu bilgisayardaki yerel model okur ve hangi analizin gerektiğine karar verir. " +
-      "Harness veriyi yükler, kalite kapısından geçirir, araçları çalıştırır ve her sayıyı bir kanıta bağlar. " +
-      "Doğrulayıcının onayladığı cevabı siz incelersiniz; son karar sizindir."));
+      "A local model reads your question and decides which analysis it needs. " +
+      "The harness loads the data, passes it through the quality gate, runs the tools and ties every number to a piece of evidence. " +
+      "You review the answer the validator approved; the final decision is yours."));
     ui.stage.classList.remove("tall");
     show(ui.more, false);
     ui.notices.replaceChildren();
     show(ui.retryWrap, false);
     show(ui.horizon, false);
     ui.panel.className = "panel";
-    ui.ptitle.textContent = "Bu oturum";
+    ui.ptitle.textContent = "This session";
     show(ui.facts, true);
     renderFacts();
     show(ui.ptext, false);
@@ -1003,7 +1005,7 @@
     show(ui.trace, false);
     show(ui.evidence, false);
     show(ui.review, false);
-    announce("Soru bekleniyor");
+    announce("Waiting for a question");
   }
 
   // ---- review -------------------------------------------------------------------------------
@@ -1029,8 +1031,8 @@
   function resetReview(v) {
     show(ui.review, !!v.reviewable);
     ui.review.classList.remove("saved");
-    ui.reviewTitle.textContent = "Son karar sizin";
-    ui.reviewSub.textContent = "Kabul, değişiklik ya da ret karar günlüğüne yazılır.";
+    ui.reviewTitle.textContent = "The final decision is yours";
+    ui.reviewSub.textContent = "Accept, change or reject is written to the decision log.";
     pressVerdict(null);
     show(ui.verdicts, true);
     show(ui.change, false);
@@ -1039,7 +1041,7 @@
     ui.reason.value = "";
     clearReasonError();
     ui.save.disabled = false;
-    ui.save.textContent = "Kaydet";
+    ui.save.textContent = "Save";
     ui.replay.className = "replay";
     ui.replay.replaceChildren();
     ui.diffs.replaceChildren();
@@ -1061,7 +1063,7 @@
 
   function openForm(verdict) {
     pressVerdict(verdict);
-    ui.reasonLabel.textContent = "Gerekçe (zorunlu)";
+    ui.reasonLabel.textContent = "Reason (required)";
     show(ui.reasonForm, true);
     clearReasonError();
     ui.reason.focus();
@@ -1079,13 +1081,13 @@
     const reason = ui.reason.value.trim();
     if (!reason) {
       ui.reason.setAttribute("aria-invalid", "true");
-      reviewError("Gerekçe yazın; karar günlüğü gerekçesiz karar kaydetmez.");
+      reviewError("Write a reason; the decision log does not record a decision without one.");
       ui.reason.focus();
       return;
     }
     clearReasonError();
     ui.save.disabled = true;
-    ui.save.textContent = "Kaydediliyor…";
+    ui.save.textContent = "Saving…";
     const id = st.view.analysis_id;
     const verdict = st.verdict; // the choice at the moment of saving
     savingReview(true);
@@ -1101,30 +1103,30 @@
     }
     if (!st.view || st.view.analysis_id !== id) {
       // A new question started meanwhile; say what happened to the earlier decision.
-      const note = r && r.status === 200 ? "Önceki analizin kararı kaydedildi." : "Önceki analizin kararı kaydedilemedi.";
+      const note = r && r.status === 200 ? "The decision on the previous analysis was saved." : "The decision on the previous analysis could not be saved.";
       askNote(note);
       announce(note);
       return;
     }
-    if (!r) return reviewError("Arayüz sunucusuna ulaşılamadı; karar kaydedilmedi.");
+    if (!r) return reviewError("The UI server could not be reached; the decision was not saved.");
     if (r.status === 409) return reviewError(BUSY_LATER);
     if (r.status === 503) return reviewError(r.data.message || DB_BUSY);
-    if (r.status === 404) return reviewError("Bu analiz kayıtlarda bulunamadı; karar kaydedilmedi.");
-    if (r.status !== 200) return reviewError("Karar kaydedilemedi: " + errorTr(r.data.error, r.status));
+    if (r.status === 404) return reviewError("This analysis was not found in the records; the decision was not saved.");
+    if (r.status !== 200) return reviewError("The decision could not be saved: " + errorTr(r.data.error, r.status));
     st.saved = { verdict: verdict, reason: reason, data: r.data };
     renderSaved(r.data, false);
   }
 
   function savingReview(on) {
     ui.save.disabled = on;
-    ui.save.textContent = on ? "Kaydediliyor…" : "Kaydet";
+    ui.save.textContent = on ? "Saving…" : "Save";
     ui.cancel.disabled = on;
     verdictButtons().forEach(function (b) { b.disabled = on; });
   }
 
   function logValue(value) {
-    if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : "yok";
-    if (value === null || value === undefined || value === "") return "yok";
+    if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : "none";
+    if (value === null || value === undefined || value === "") return "none";
     return String(value);
   }
 
@@ -1132,8 +1134,8 @@
   function renderSaved(data, quiet) {
     const verdictTr = data.verdict_tr || "";
     ui.review.classList.add("saved");
-    ui.reviewTitle.textContent = "Kararınız kaydedildi";
-    ui.reviewSub.replaceChildren("Verilen karar: ", el("b", null, verdictTr), ". Karar günlüğü son kaydı esas alır.");
+    ui.reviewTitle.textContent = "Your decision was saved";
+    ui.reviewSub.replaceChildren("Decision given: ", el("b", null, verdictTr), ". The decision log uses the latest entry.");
     show(ui.verdicts, false);
     show(ui.reasonForm, false);
     show(ui.change, true);
@@ -1150,14 +1152,14 @@
       renderSteps();
     }
     if (quiet) return;
-    announce("Karar kaydedildi: " + verdictTr);
+    announce("Decision saved: " + verdictTr);
     ui.change.focus();
   }
 
   function changeDecision() {
     ui.review.classList.remove("saved");
-    ui.reviewTitle.textContent = "Son karar sizin";
-    ui.reviewSub.textContent = "Yeni karar karar günlüğüne eklenir; günlük son kaydı esas alır.";
+    ui.reviewTitle.textContent = "The final decision is yours";
+    ui.reviewSub.textContent = "A new decision is added to the decision log; the log uses the latest entry.";
     show(ui.reviewDone, false);
     show(ui.change, false);
     show(ui.verdicts, true);
@@ -1193,7 +1195,7 @@
   }
 
   async function runReplay(id) {
-    replayText(["Tekrar oynatılıyor…"]);
+    replayText(["Replaying…"]);
     let r;
     try {
       r = await postRetrying("/api/replay", { analysis_id: id });
@@ -1201,10 +1203,10 @@
       r = null;
     }
     if (!st.view || st.view.analysis_id !== id) return;
-    if (!r) return replayText(["Tekrar oynatma isteği gönderilemedi."], "err");
+    if (!r) return replayText(["The replay request could not be sent."], "err");
     if (r.status === 409) return replayText([BUSY_LATER], "err");
     if (r.status === 503) return replayText([r.data.message || DB_BUSY], "err");
-    if (r.status !== 200) return replayText(["Tekrar oynatma yapılamadı: " + errorTr(r.data.error, r.status)], "err");
+    if (r.status !== 200) return replayText(["The replay could not be run: " + errorTr(r.data.error, r.status)], "err");
     // a refresh shows this result instead of replaying again (an ERROR may be retried)
     if (r.data.status !== "ERROR") remember(REPLAY_KEY + id, r.data);
     showReplay(r.data, true);
@@ -1213,17 +1215,17 @@
   function showReplay(d, speak) {
     const n = Number(d.replayed) || 0;
     if (d.status === "MATCH") {
-      replayText(["Tekrar oynatma ", el("b", null, "eşleşti"), " (" + n + " çağrı)"]);
-      if (speak) announce("Tekrar oynatma eşleşti, " + n + " çağrı");
+      replayText(["Replay ", el("b", null, "matched"), " (" + n + " calls)"]);
+      if (speak) announce("Replay matched, " + n + " calls");
     } else if (d.status === "MISMATCH") {
-      replayText(["Tekrar oynatma ", el("b", "bad", "eşleşmedi"), " (" + n + " çağrı)"]);
+      replayText(["Replay ", el("b", "bad", "did not match"), " (" + n + " calls)"]);
       renderDiffs(d.differences || [], d.snapshot_problems_tr || d.snapshot_problems || []);
-      if (speak) announce("Tekrar oynatma eşleşmedi");
+      if (speak) announce("Replay did not match");
     } else if (d.status === "SKIPPED") {
       replayText([NO_REPLAY]);
     } else {
       // ERROR: the Turkish sentence, the cleaned technical text in small type after it
-      const parts = [d.message || "Tekrar oynatma çalıştırılamadı."];
+      const parts = [d.message || "The replay could not be run."];
       if (d.detail) parts.push(el("span", "tech", d.detail));
       replayText(parts, "err");
     }
@@ -1233,8 +1235,8 @@
     ui.diffs.replaceChildren();
     differences.forEach(function (x) {
       ui.diffs.append(el("li", null,
-        "Çağrı " + x.seq + ", " + (x.tool_tr || x.tool) + ": kayıtlı kimlik " + (x.recorded || "yok") +
-        ", yeni kimlik " + (x.new || "yok") + ". Neden: " + diffReasonTr(x.reason)));
+        "Call " + x.seq + ", " + (x.tool_tr || x.tool) + ": recorded id " + (x.recorded || "none") +
+        ", new id " + (x.new || "none") + ". Reason: " + diffReasonTr(x.reason)));
     });
     // the server sends each snapshot problem as a whole Turkish sentence (or one marked English)
     problems.forEach(function (p) { ui.diffs.append(el("li", null, String(p))); });
@@ -1255,7 +1257,7 @@
     const open = !ui.answer.classList.contains("open");
     ui.answer.classList.toggle("open", open);
     ui.more.setAttribute("aria-expanded", open ? "true" : "false");
-    ui.more.textContent = open ? "Daha az göster" : "Devamını göster";
+    ui.more.textContent = open ? "Show less" : "Show more";
   });
   verdictButtons().forEach(function (b) {
     b.addEventListener("click", function () { openForm(b.dataset.verdict); });
