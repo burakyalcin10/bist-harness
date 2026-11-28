@@ -423,11 +423,20 @@ def test_the_same_analysis_gives_the_same_committed_set_twice():
     assert first and first == second
 
 
-def test_only_the_analysed_stock_gets_a_lag_score_sentence():
-    items, _ = items_of("en")
+def test_a_stock_question_gets_lag_score_sentences_of_study_stocks_only():
+    analysis = make_analysis(language="en")
+    analysis.intent["ticker"] = "AKBNK"
+    items = build_evidence(analysis, language="en")
     assert [i.field for i in items if i.field.endswith("lag_score_pct")] == [
         "members[AKBNK].lag_score_pct"
     ]
+
+
+def test_a_sector_question_gets_lag_score_sentences_of_every_member():
+    items, outputs = items_of("en")
+    members = outputs["rank_sector_relative_strength"]["members"]
+    fields = [i.field for i in items if i.field.endswith("lag_score_pct")]
+    assert fields == [f"members[{m['ticker']}].lag_score_pct" for m in members]
 
 
 # --- the MCP tool ------------------------------------------------------------------------
@@ -722,3 +731,15 @@ def test_an_unverified_rate_is_blocked_in_every_written_form():
         bad = _speech_problems(f"The speaker gave {form} [{{transcript_facts__topics}}].")
         number = "7" if form.startswith("7") else "2"
         assert any("unverified speech claim" in p and number in p for p in bad), (form, bad)
+
+
+def test_reference_peers_of_a_sector_ranking_get_evidence_sentences():
+    output = golden("rank_sector_relative_strength")
+    tickers = {m["ticker"] for m in output["members"]}
+    assert any(m["role"] == "reference" for m in output["members"])
+    analysis = make_analysis(
+        ("rank_sector_relative_strength",), outputs={"rank_sector_relative_strength": output}
+    )
+    items = build_evidence(analysis, language="en")
+    named = {t for t in tickers if any(f"{t} " in e.sentence for e in items)}
+    assert named == tickers  # every member, reference peers too, is named in a sentence

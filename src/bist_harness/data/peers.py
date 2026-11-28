@@ -20,6 +20,36 @@ from bist_harness.universe import load_universe, normalize_ticker
 PEER_GROUPS_PATH = REPO_ROOT / "data" / "reference" / "peer_groups.csv"
 MIN_PEERS = 3  # members including the target
 
+# Word starts (folded: lower case, no Turkish diacritics) by which a sector is named in
+# Turkish or English ("bankalar", "Bankacılık", "çelik"). One table for the whole project:
+# ``sector_group`` resolves a name through it, and the intent grounding finds the words in a
+# question with it. A name matches a stem when it starts with it and carries at most
+# ``_MAX_SUFFIX`` more letters ("bankaları"), so "bankruptcy" does not count.
+SECTOR_WORDS: dict[str, tuple[str, ...]] = {
+    "Banking": ("bank", "lender"),
+    "Defense / Vehicles": ("savunma", "defense", "defence"),
+    "Energy / Petrochemicals": ("enerji", "energy", "petrokimya", "petrochem", "rafineri", "refin"),
+    "Holding": ("holding",),
+    "Food & Beverage": ("gida", "icecek", "food", "beverage", "drink"),
+    "Retail": ("perakende", "retail"),
+    "Airlines / Transport": ("havayol", "havacilik", "ulasim", "airline", "aviation", "transport"),
+    "Steel": ("celik", "steel"),
+    "Telecom": ("telekom", "telecom"),
+    "Chemicals / Fertilizer": ("kimya", "gubre", "chemical", "fertili"),
+    "Mining": ("maden", "mining", "gold"),
+    "Automotive": ("otomotiv", "otomobil", "automotive", "automaker", "carmaker"),
+    "Construction": ("insaat", "construction"),
+    "Healthcare / Pharma": ("saglik", "ilac", "hastane", "health", "pharma", "hospital"),
+    "Real Estate": ("gayrimenkul", "emlak", "real estate", "reit", "property"),
+    "Insurance": ("sigorta", "insur"),
+    "Electric Utilities": ("elektrik", "electric", "utilit"),
+    "Cement": ("cimento", "cement"),
+    "Brokerage": ("araci kurum", "brokerage", "broker"),
+    "Durables": ("dayanikli", "beyaz esya", "durable", "appliance"),
+}
+_MAX_SUFFIX = 6
+_FOLD = str.maketrans("ıİşŞğĞüÜöÖçÇ", "iissgguuoocc")
+
 
 @dataclass(frozen=True)
 class PeerGroup:
@@ -93,6 +123,27 @@ def sector_group(name: str) -> str | None:
     for ticker, sector in zip(universe["ticker"], universe["sector"], strict=True):
         if wanted in _parts(sector):
             found.add(peer_group_of(ticker).name)
+    if len(found) == 1:
+        return found.pop()
+    return _group_by_words(name) if not found else None
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.translate(_FOLD).lower().split())
+
+
+def _group_by_words(name: str) -> str | None:
+    """The one group whose Turkish/English words (``SECTOR_WORDS``) the name is: it starts
+    with a stem and carries at most ``_MAX_SUFFIX`` more letters; ``None`` otherwise."""
+    word = _fold(name)
+    if not word:
+        return None
+    found = {
+        group
+        for group, stems in SECTOR_WORDS.items()
+        if group in _groups()
+        and any(word.startswith(s) and len(word) - len(s) <= _MAX_SUFFIX for s in stems)
+    }
     return found.pop() if len(found) == 1 else None
 
 

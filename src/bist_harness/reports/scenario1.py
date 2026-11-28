@@ -341,14 +341,16 @@ def _window_section(report: Report, inputs: Inputs, window: tuple, data_end: str
         ranked = rank_sector_relative_strength(
             members, group, horizon_days=horizon, as_of=end, benchmark=inputs.benchmark
         )
+        # The study reports its own stocks only; the tool also ranks reference peers.
+        study = {m["ticker"] for m in ranked["members"] if m["role"] == "universe"}
         sector_rows.append(
             {
                 "Sector": group.name,
                 "Sector median %": ranked["sector_median_return_pct"],
                 "XU100 %": ranked["benchmark_return_pct"],
                 "Sector strong": ranked["sector_strong"],
-                "Leaders": ", ".join(ranked["leaders"]) or "-",
-                "Laggards": ", ".join(ranked["laggards"]) or "-",
+                "Leaders": ", ".join(t for t in ranked["leaders"] if t in study) or "-",
+                "Laggards": ", ".join(t for t in ranked["laggards"] if t in study) or "-",
             }
         )
         for row in ranked["members"]:

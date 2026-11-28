@@ -256,7 +256,10 @@ def test_unusable_intent_is_analysis_unsafe_and_recorded(question, over, reason,
     assert tools.calls == [] and len(client.requests) == 1
     assert analysis.outcome == "ANALYSIS_UNSAFE"
     assert record_of(analysis, "START").detail["reason"] == reason
-    assert analysis.answer == machine.UNSAFE_ANSWERS["tr"].format(reason=reason)
+    if reason == "UNKNOWN_TICKER":
+        assert analysis.answer == machine.UNKNOWN_TICKER_ANSWERS["tr"].format(ticker="XYZAB")
+    else:
+        assert analysis.answer == machine.UNSAFE_ANSWERS["tr"].format(reason=reason)
     assert visited(analysis) == list(GUARDED_ROUTE)
     loaded = session.load(analysis.analysis_id, conn)
     assert loaded.outcome == "ANALYSIS_UNSAFE"
@@ -1419,3 +1422,20 @@ def test_a_future_date_written_only_in_the_question_is_unsafe_even_with_no_model
     assert tools.calls == []
     assert analysis.outcome == "ANALYSIS_UNSAFE"
     assert record_of(analysis, "START").detail["reason"] == "FUTURE_DATE"
+
+
+@pytest.mark.parametrize(
+    ("question", "language", "needle"),
+    [
+        ("Garanti ne durumda?", "tr", "30 hisselik çalışma evreninin dışında"),
+        ("How is Garanti doing?", "en", "outside the 30-stock study universe"),
+    ],
+)
+def test_a_stock_outside_the_universe_is_told_why(question, language, needle, conn):
+    client = ScriptedClient(intent(language=language, ticker="GARAN"))
+    tools = FakeTools()
+    analysis = machine.run_analysis(question, client, call_tool=tools, today=TODAY, conn=conn)
+    assert tools.calls == [] and analysis.outcome == "ANALYSIS_UNSAFE"
+    assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_TICKER"
+    assert needle in analysis.answer and "GARAN" in analysis.answer
+    assert "UNKNOWN_TICKER" in analysis.answer

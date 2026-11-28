@@ -2,7 +2,8 @@
 
 A stock's lag score is its return over the horizon minus the median return of its peer
 group. The group holds the universe stocks of the sector plus reference stocks from
-outside the universe; only universe stocks are reported as leaders or laggards.
+outside the universe. Leaders and laggards rank every member that has data; a member's
+``role`` ("universe" or "reference") says whether it is a study stock or only a peer.
 
 Nothing after ``as_of`` is used: every series is cut at ``as_of`` first, and the return
 runs from the close ``horizon_days`` trading days earlier to the last close on or
@@ -137,7 +138,6 @@ def rank_sector_relative_strength(
         }
         for rank, ticker in enumerate(ordered, start=1)
     ]
-    own = [row for row in members if row["role"] == "universe"]
     return {
         "sector": group.name,
         "horizon_days": horizon_days,
@@ -149,9 +149,9 @@ def rank_sector_relative_strength(
         else round(benchmark_return * 100, 2),
         "sector_strong": sector_strong,
         "members": members[:MAX_ROWS],
-        "leaders": [row["ticker"] for row in own if large_enough and row["lag_score_pct"] > 0],
+        "leaders": [row["ticker"] for row in members if large_enough and row["lag_score_pct"] > 0],
         "laggards": [
-            row["ticker"] for row in reversed(own) if large_enough and row["lag_score_pct"] < 0
+            row["ticker"] for row in reversed(members) if large_enough and row["lag_score_pct"] < 0
         ],
         "warnings": warnings,
     }

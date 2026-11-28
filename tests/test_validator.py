@@ -883,6 +883,8 @@ def _fixed_answers():
         found += [(lang, text) for lang, text in table.items()]
     for lang, text in machine.UNSAFE_ANSWERS.items():
         found += [(lang, text.format(reason=reason)) for reason in reasons]
+    for lang, text in machine.UNKNOWN_TICKER_ANSWERS.items():
+        found.append((lang, text.format(ticker="GARAN")))
     return found
 
 

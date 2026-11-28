@@ -6,7 +6,9 @@
   "data_source": "Yahoo Finance via yfinance, auto_adjust=True",
   "effective_date": "2025-06-30",
   "horizon_days": 20,
-  "laggards": [],
+  "laggards": [
+    "GARAN"
+  ],
   "layers_id": "lay00000",
   "leaders": [
     "AKBNK"
@@ -34,7 +36,7 @@
       "ticker": "GARAN"
     }
   ],
-  "result_id": "0204c1c8721c",
+  "result_id": "572157ba5669",
   "sector": "Banking",
   "sector_median_return_pct": 13.94,
   "sector_strong": true,

@@ -117,6 +117,21 @@ UNSAFE_ANSWERS = {
     "tr": "Analiz güvenli biçimde yapılamaz ({reason}); sonuç ANALYSIS_UNSAFE.",
     "en": "The analysis cannot be run safely ({reason}); the result is ANALYSIS_UNSAFE.",
 }
+# A stock outside the 30-stock study universe (UNKNOWN_TICKER). Reference peers of a
+# sector ranking (Garanti, İş Bankası, ...) are in the price data but are never analysed
+# one by one; the answer says so, instead of a bare reason code.
+UNKNOWN_TICKER_ANSWERS = {
+    "tr": (
+        "{ticker} 30 hisselik çalışma evreninin dışında; tek hisse analizi yalnız bu "
+        "evrendeki hisseler için yapılır. Bu hisse sektör sıralamalarında yalnızca "
+        "karşılaştırma için yer alabilir. Sonuç ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
+    ),
+    "en": (
+        "{ticker} is outside the 30-stock study universe; single-stock analysis covers "
+        "only the stocks of that universe. It can appear in sector rankings as a "
+        "comparison peer only. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
+    ),
+}
 
 
 # --- hooks -----------------------------------------------------------------------------
@@ -306,7 +321,11 @@ def run_analysis(
     problem = check_intent(intent, today=today, question=question)
     if problem is not None:
         run.mark("START", "RAN", scenario=intent.scenario, reason=problem)
-        run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, UNSAFE_ANSWERS[language].format(reason=problem))
+        if problem == "UNKNOWN_TICKER":
+            answer_text = UNKNOWN_TICKER_ANSWERS[language].format(ticker=intent.ticker)
+        else:
+            answer_text = UNSAFE_ANSWERS[language].format(reason=problem)
+        run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)
         return analysis
 
     route = ROUTES[intent.scenario]

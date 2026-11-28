@@ -73,3 +73,29 @@ def test_all_symbols_is_unique_and_holds_universe_and_reference():
     assert len(symbols) == len(set(symbols))
     assert {"ASELS", "GARAN", "VESBE"} <= set(symbols)
     assert len(symbols) == 30 + sum(len(g.reference) for g in peers.load_peer_groups().values())
+
+
+@pytest.mark.parametrize(
+    ("word", "group"),
+    [
+        ("Bankacılık", "Banking"),
+        ("bankalar", "Banking"),
+        ("Bankaları", "Banking"),
+        ("bankacilik", "Banking"),
+        ("BANKALAR", "Banking"),
+        ("çelik", "Steel"),
+        ("Çelik", "Steel"),
+        ("steel", "Steel"),
+        ("havayolları", "Airlines / Transport"),
+        ("banks", "Banking"),
+        ("Banking", "Banking"),
+        ("Airlines", "Airlines / Transport"),
+    ],
+)
+def test_sector_group_resolves_turkish_and_english_words(word, group):
+    assert peers.sector_group(word) == group
+
+
+@pytest.mark.parametrize("word", ["Astrology", "", "sa", "enerji ve çelik"])
+def test_sector_group_still_rejects_unknown_words(word):
+    assert peers.sector_group(word) is None

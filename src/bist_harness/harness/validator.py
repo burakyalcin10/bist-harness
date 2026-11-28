@@ -316,6 +316,18 @@ COMPANY_NAMES: dict[str, tuple[str, ...]] = {
     "AYGAZ": ("Aygaz",),
     "DOHOL": ("Doğan Holding",),
 }
+# Short names people use in questions. They ground a ticker in the question (whole words
+# only, ``intent._names_company``) and are kept apart from ``COMPANY_NAMES``: the validator
+# finds names inside words and the question generator draws from that table, and a
+# three-letter name such as "THY" would match inside other words there. Conservative on
+# purpose: a wrong match is worse than none.
+COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
+    "THYAO": ("THY",),
+    "GARAN": ("Garanti",),
+    "HALKB": ("Halk Bankası",),
+    "VAKBN": ("Vakıf Bankası",),
+    "PGSUS": ("Pegasus Hava Yolları", "Pegasus Airlines"),
+}
 _TICKER_TOKEN = re.compile(r"(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])[A-ZÇĞİÖŞÜ]{4,6}(?![A-Za-z0-9çğıöşü])")
 _TICKER_FOLD = str.maketrans("ÇĞİÖŞÜ", "CGIOSU")
 

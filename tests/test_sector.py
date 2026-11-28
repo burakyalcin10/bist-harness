@@ -48,7 +48,16 @@ def test_bank_example_median_lag_score_and_laggard():
     }
     assert rows["HALKB"]["rank"] == 1 and rows["HALKB"]["role"] == "reference"
     assert [row["rank"] for row in out["members"]] == [1, 2, 3, 4, 5, 6]
-    assert out["laggards"] == ["AKBNK"] and out["leaders"] == []
+    # leaders and laggards rank all six banks; the reference ones are told apart by role
+    assert out["laggards"] == ["AKBNK", "GARAN", "ISCTR"]
+    assert out["leaders"] == ["HALKB", "YKBNK", "VAKBN"]
+    assert {r["ticker"] for r in out["members"] if r["role"] == "reference"} == {
+        "GARAN",
+        "ISCTR",
+        "YKBNK",
+        "HALKB",
+        "VAKBN",
+    }
     assert out["warnings"] == []
 
 
@@ -58,12 +67,14 @@ def test_sector_strength_is_judged_against_the_benchmark():
     assert without["sector_strong"] is None and without["benchmark_return_pct"] is None
 
 
-def test_reference_stocks_are_never_listed_as_leaders_or_laggards():
+def test_reference_stocks_are_ranked_as_leaders_and_laggards_with_their_role():
     retail = load_peer_groups()["Retail"]
     returns = {"BIMAS": 10, "MGROS": -4, "MAVI": 1, "SOKM": 30, "VAKKO": -20}
     out = _rank({t: series(r) for t, r in returns.items()}, retail)
     assert out["sector_median_return_pct"] == 1.0
-    assert out["leaders"] == ["BIMAS"] and out["laggards"] == ["MGROS"]
+    assert out["leaders"] == ["SOKM", "BIMAS"] and out["laggards"] == ["VAKKO", "MGROS"]
+    roles = {r["ticker"]: r["role"] for r in out["members"]}
+    assert roles["SOKM"] == roles["VAKKO"] == "reference" and roles["BIMAS"] == "universe"
 
 
 def test_prices_after_the_analysis_date_do_not_change_the_result():

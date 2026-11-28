@@ -340,30 +340,9 @@ _ANY_TOKEN = re.compile(
 # stock only when written upper-case.
 _WORD_CODES = frozenset({"ALKIM", "DEVA", "GEDIK", "INFO", "MAVI", "ULKER"})
 
-# Word starts (folded) by which a question names a peer group, Turkish and English. The
-# group's own name parts count as well (see ``_sector_grounding``).
-SECTOR_WORDS: dict[str, tuple[str, ...]] = {
-    "Banking": ("bank", "lender"),
-    "Defense / Vehicles": ("savunma", "defense", "defence"),
-    "Energy / Petrochemicals": ("enerji", "energy", "petrokimya", "petrochem", "rafineri", "refin"),
-    "Holding": ("holding",),
-    "Food & Beverage": ("gida", "icecek", "food", "beverage", "drink"),
-    "Retail": ("perakende", "retail"),
-    "Airlines / Transport": ("havayol", "havacilik", "ulasim", "airline", "aviation", "transport"),
-    "Steel": ("celik", "steel"),
-    "Telecom": ("telekom", "telecom"),
-    "Chemicals / Fertilizer": ("kimya", "gubre", "chemical", "fertili"),
-    "Mining": ("maden", "mining", "gold"),
-    "Automotive": ("otomotiv", "otomobil", "automotive", "automaker", "carmaker"),
-    "Construction": ("insaat", "construction"),
-    "Healthcare / Pharma": ("saglik", "ilac", "hastane", "health", "pharma", "hospital"),
-    "Real Estate": ("gayrimenkul", "emlak", "real estate", "reit", "property"),
-    "Insurance": ("sigorta", "insur"),
-    "Electric Utilities": ("elektrik", "electric", "utilit"),
-    "Cement": ("cimento", "cement"),
-    "Brokerage": ("araci kurum", "brokerage", "broker"),
-    "Durables": ("dayanikli", "beyaz esya", "durable", "appliance"),
-}
+# Word starts (folded) by which a question names a peer group: ``peers.SECTOR_WORDS``, the
+# one table the resolver ``peers.sector_group`` uses too.
+SECTOR_WORDS = peers.SECTOR_WORDS
 
 # Month names, folded: Turkish, English and English short forms (fixed, not the locale's).
 _MONTH_NAMES = (
@@ -515,9 +494,12 @@ def written_range_reversed(question: str) -> bool:
 
 def _company_names() -> dict[str, tuple[str, ...]]:
     # Imported here: the validator imports this module.
-    from bist_harness.harness.validator import COMPANY_NAMES
+    from bist_harness.harness.validator import COMPANY_ALIASES, COMPANY_NAMES
 
-    return COMPANY_NAMES
+    return {
+        t: COMPANY_NAMES.get(t, ()) + COMPANY_ALIASES.get(t, ())
+        for t in COMPANY_NAMES.keys() | COMPANY_ALIASES.keys()
+    }
 
 
 def _names_company(folded: str, ticker: str) -> bool:

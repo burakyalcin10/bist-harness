@@ -392,8 +392,8 @@ _YES_NO = {"tr": ("evet", "hayır"), "en": ("yes", "no")}
 
 
 def _rank_rows(output: dict) -> list[tuple[str, dict]]:
-    """Only the stock(s) of the analysis (role ``universe``), not the reference peers."""
-    return [(m["ticker"], m) for m in output.get("members") or [] if m.get("role") == "universe"]
+    """Every member of the ranking: the study stocks and the reference peers (``role``)."""
+    return [(m["ticker"], m) for m in output.get("members") or []]
 
 
 def _latest_quarter(output: dict) -> list[tuple[str, dict]]:
@@ -554,6 +554,12 @@ def _usable_calls(analysis) -> list:
         seen.add(result_id)
         calls.append(call)
     return calls
+
+
+def _study_stocks_only(call):
+    """The call with only the study stocks (role ``universe``) among the ranking members."""
+    members = [m for m in call.output.get("members") or [] if m.get("role") == "universe"]
+    return dataclasses.replace(call, output={**call.output, "members": members})
 
 
 def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
@@ -786,7 +792,10 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     # The speech facts come before the rest (a stable order), so the shown answer and the
     # explanation turn read them ahead of the KAP line.
     calls = sorted(_usable_calls(analysis), key=lambda c: c.tool != "get_speech_features")
+    named_stock = (analysis.intent or {}).get("ticker") is not None
     for call in calls:
+        if named_stock and call.tool == "rank_sector_relative_strength":
+            call = _study_stocks_only(call)  # a stock question: its peers' rows add nothing
         for field, value, sentence in _items_of_call(call, language):
             items.append(
                 Evidence(

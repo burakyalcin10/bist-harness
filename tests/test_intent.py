@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from bist_harness.data import peers as peers_module
 from bist_harness.harness.intent import (
     INTENT_SCHEMA,
     SCENARIOS,
@@ -846,3 +847,51 @@ def test_as_of_since_and_period_end_dates_are_not_a_reversed_range(question, sta
 def test_a_reversed_written_range_is_still_refused(question):
     intent = make(scenario="TREND", ticker="ASELS", start="2024-11-05", end="2025-06-12")
     assert check_intent(intent, today="2026-11-20", question=question) == "INVALID_DATE_RANGE"
+
+
+# --- Task 1 (live-test readiness): short names, sector words --------------------------
+@pytest.mark.parametrize(
+    ("question", "model_ticker", "expected"),
+    [
+        ("THY ne durumda?", "THYAO", "THYAO"),
+        ("THY'nin son 3 ayı nasıl geçti?", "THYAO", "THYAO"),
+        ("thy ne durumda", "THYAO", "THYAO"),
+        ("How did THY do last quarter?", "THYAO", "THYAO"),
+        ("Pegasus ne durumda?", "PGSUS", "PGSUS"),
+        ("Pegasus'un son durumu nedir?", "THYAO", "PGSUS"),  # replaces a wrong model ticker
+        ("Garanti Bankası son çeyrekte nasıl gitti?", "AKBNK", "GARAN"),
+        ("Garanti ne durumda?", "GARAN", "GARAN"),
+    ],
+)
+def test_short_names_ground_the_ticker(question, model_ticker, expected):
+    intent, _ = ask(question, ticker=model_ticker)
+    assert intent.ticker == expected
+
+
+def test_a_three_letter_alias_counts_only_as_a_whole_word():
+    intent, _ = ask("Bu hisse hakkında THYME ne düşünüyor?", ticker="THYAO")
+    assert intent.ticker is None
+    intent, _ = ask("Mathyas bir isim", ticker="THYAO")
+    assert intent.ticker is None
+
+
+def test_garanti_grounds_garan_and_then_is_outside_the_universe():
+    intent, problem = ask("Garanti ne durumda?", ticker="GARAN")
+    assert intent.ticker == "GARAN" and problem == "UNKNOWN_TICKER"
+
+
+@pytest.mark.parametrize(
+    ("question", "sector", "group"),
+    [
+        ("Bankacılık sektörü nasıl?", "Bankacılık", "Banking"),
+        ("bankalar ne durumda", "bankalar", "Banking"),
+        ("Bankaları kıyasla", "Bankaları", "Banking"),
+        ("çelik sektörü geride mi?", "çelik", "Steel"),
+        ("How are the banks doing?", "banks", "Banking"),
+    ],
+)
+def test_turkish_and_english_sector_words_ground_and_resolve(question, sector, group):
+    intent, problem = ask(question, scenario="SECTOR_LAGGARD", sector=sector)
+    assert intent.sector == sector
+    assert problem is None
+    assert peers_module.sector_group(sector) == group
