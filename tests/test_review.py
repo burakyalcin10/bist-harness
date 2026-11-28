@@ -138,7 +138,7 @@ def test_a_refused_question_still_has_a_full_log(conn):
     client = Client()
     client.script = [reply(json.dumps({**INTENT, "scenario": "ADVICE_REQUEST"}))]
     refused = machine.run_analysis(
-        "Should I buy THYAO?", client, call_tool=tools, today="2026-11-17", conn=conn
+        "Should I buy GARAN?", client, call_tool=tools, today="2026-11-17", conn=conn
     )
     log = review.decision_log(refused, conn)
     assert empty_fields(log) == []
@@ -322,6 +322,6 @@ def test_a_refused_analysis_loads_back_with_no_gate_status(conn):
     client = Client()
     client.script = [reply(json.dumps({**INTENT, "scenario": "ADVICE_REQUEST"}))]
     refused = machine.run_analysis(
-        "Should I buy THYAO?", client, call_tool=tools, today="2026-11-17", conn=conn
+        "Should I buy GARAN?", client, call_tool=tools, today="2026-11-17", conn=conn
     )
     assert session.load(refused.analysis_id, conn).gate_status is None

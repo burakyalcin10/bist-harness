@@ -180,14 +180,15 @@ def test_a_version_2_store_gains_the_run_columns(tmp_path):
 
 
 # --- G2: advice and prediction questions are refused without a tool call -------------
+# (GARAN is outside the study universe; a study stock also gets its past record, Task 11)
 @pytest.mark.parametrize(
     ("question", "label", "language"),
     [
-        ("Should I buy THYAO now?", "ADVICE_REQUEST", "en"),
-        ("Bu hisseyi portföyüme mi koysam, THYAO?", "ADVICE_REQUEST", "tr"),
-        ("THYAO alayım mı?", "PRICE_SUMMARY", "tr"),  # the keyword guard overrules the model
-        ("THYAO yarın yükselir mi?", "PREDICTION_REQUEST", "tr"),
-        ("What will THYAO price be next month?", "PRICE_SUMMARY", "en"),
+        ("Should I buy GARAN now?", "ADVICE_REQUEST", "en"),
+        ("Bu hisseyi portföyüme mi koysam, GARAN?", "ADVICE_REQUEST", "tr"),
+        ("GARAN alayım mı?", "PRICE_SUMMARY", "tr"),  # the keyword guard overrules the model
+        ("GARAN yarın yükselir mi?", "PREDICTION_REQUEST", "tr"),
+        ("What will GARAN price be next month?", "PRICE_SUMMARY", "en"),
     ],
 )
 def test_advice_or_prediction_makes_no_tool_call(question, label, language):
@@ -221,7 +222,7 @@ def test_out_of_scope_question_is_answered_without_tools():
 def test_a_refused_question_is_saved(conn):
     client = ScriptedClient(intent(scenario="ADVICE_REQUEST", language="tr"))
     analysis = machine.run_analysis(
-        "THYAO alayım mı?", client, call_tool=FakeTools(), today=TODAY, conn=conn
+        "GARAN alayım mı?", client, call_tool=FakeTools(), today=TODAY, conn=conn
     )
     loaded = session.load(analysis.analysis_id, conn)
     assert loaded.outcome == "REFUSED_ADVICE" and loaded.tool_calls == []
@@ -1197,7 +1198,7 @@ def test_the_default_gate_warns_without_blocking():
 def test_run_analysis_records_its_today(conn):
     client = ScriptedClient(intent(scenario="ADVICE_REQUEST"))
     analysis = machine.run_analysis(
-        "Should I buy THYAO?", client, call_tool=FakeTools(), today=TODAY, conn=conn
+        "Should I buy GARAN?", client, call_tool=FakeTools(), today=TODAY, conn=conn
     )
     assert analysis.today == TODAY
     assert session.load(analysis.analysis_id, conn).today == TODAY
@@ -1225,7 +1226,7 @@ def test_a_fallback_without_a_canonical_call_still_counts_as_an_intervention():
 def test_a_turkish_question_labelled_english_is_answered_in_turkish():
     client = ScriptedClient(intent(scenario="ADVICE_REQUEST", language="en"))
     analysis = machine.run_analysis(
-        "THYAO hissesini şimdi alayım mı?", client, call_tool=FakeTools(), today=TODAY
+        "GARAN hissesini şimdi alayım mı?", client, call_tool=FakeTools(), today=TODAY
     )
     assert analysis.outcome == machine.REFUSED_ADVICE
     assert analysis.answer == machine.REFUSAL_ANSWERS["tr"]

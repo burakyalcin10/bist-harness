@@ -32,6 +32,10 @@ OUTCOME_TR: dict[str, str] = {
 }
 
 
+ADVICE_REFUSED_WITH_RECORD = "Advice refused. Past record below"
+PREDICTION_REFUSED_WITH_RECORD = "Prediction refused. Past record below"
+
+
 def outcome_tr(code: str | None) -> str:
     """English label of an outcome code; unknown codes pass through, None means no result."""
     if code is None:

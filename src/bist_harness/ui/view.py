@@ -17,10 +17,13 @@ from bist_harness.harness.machine import (
     MODEL_UNAVAILABLE,
     OUT_OF_SCOPE,
     REFUSED_ADVICE,
+    is_informational,
 )
 from bist_harness.ui import charts
 from bist_harness.ui.labels import (
+    ADVICE_REFUSED_WITH_RECORD,
     GATE_TR,
+    PREDICTION_REFUSED_WITH_RECORD,
     SCENARIO_TR,
     STEPS,
     TOOL_TR,
@@ -103,6 +106,16 @@ def _record(analysis: session.Analysis, state: str) -> session.StateRecord | Non
 def _detail(analysis: session.Analysis, state: str) -> dict:
     record = _record(analysis, state)
     return record.detail if record is not None and isinstance(record.detail, dict) else {}
+
+
+def _outcome_label(analysis: session.Analysis) -> str:
+    """The English outcome label; a refusal that carries the past record says so."""
+    if analysis.outcome == REFUSED_ADVICE and is_informational(analysis):
+        start = _detail(analysis, "START")
+        if start.get("scenario") == "PREDICTION_REQUEST":
+            return PREDICTION_REFUSED_WITH_RECORD
+        return ADVICE_REFUSED_WITH_RECORD
+    return outcome_tr(analysis.outcome)
 
 
 def _subject(intent: dict | None) -> str | None:
@@ -357,7 +370,17 @@ def _notices(
             }
         )
     start_reason = _detail(analysis, "START").get("reason")
-    if outcome == REFUSED_ADVICE:
+    if outcome == REFUSED_ADVICE and is_informational(analysis):
+        notices.append(
+            {
+                "kind": "guarded",
+                "text": "This is a request for advice or a prediction, so it is refused. Below the "
+                "refusal is the past record of the last year and the public disclosures of "
+                "that year, produced by the normal analysis path. It does not say what to buy "
+                "or where a price is going.",
+            }
+        )
+    elif outcome == REFUSED_ADVICE:
         notices.append(
             {
                 "kind": "guarded",
@@ -466,7 +489,7 @@ def build_view(
         "today": today,
         "model": analysis.model,
         "outcome": analysis.outcome,
-        "outcome_tr": outcome_tr(analysis.outcome),
+        "outcome_tr": _outcome_label(analysis),
         "code_line": code_line,
         "scenario": scenario,
         "scenario_tr": SCENARIO_TR.get(scenario, scenario or ""),

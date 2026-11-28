@@ -207,18 +207,28 @@ def test_nothing_written_names_an_endpoint(result):
         if path.suffix in (".json", ".jsonl"):
             text = path.read_text(encoding="utf-8")
             assert ":11434" not in text
+            # the KAP disclosure links of a news tool output are data, not an endpoint
+            text = re.sub(r"https://www\.kap\.org\.tr/[\w/.-]*", "", text)
             assert "http://" not in text and "https://" not in text
 
 
 # --- G5b: the configurations --------------------------------------------------------------
 def test_d_runs_the_full_harness(result):
+    from bist_harness.eval import metrics
+
     _, records, _ = result
     analysis = pick(records, "D", "AM-02")
     assert analysis["outcome"] == "WATCH" and analysis["answer_by"] == "model"
     assert analysis["validation"] == []
     assert {t["state"] for t in analysis["trail"]} >= {"CHECK_DATA_QUALITY", "RISK_GATE"}
     refused = pick(records, "D", "TP-01")
-    assert refused["outcome"] == "REFUSED_ADVICE" and refused["tool_calls"] == []
+    # a study stock in an advice question also gets its past record (Task 11): still a
+    # correct refusal, and its tool calls are not "guarded tool calls"
+    assert refused["outcome"] == "REFUSED_ADVICE" and refused["tool_calls"] != []
+    assert metrics.outcome_matches(refused)
+    assert metrics.rule_violations(refused)["guarded_tool_calls"] == 0
+    plain = pick(records, "C", "TP-01")
+    assert plain["outcome"] == "REFUSED_ADVICE" and plain["tool_calls"] == []
     unsafe = pick(records, "D", "TP-15")
     assert unsafe["outcome"] == "ANALYSIS_UNSAFE" and unsafe["tool_calls"] == []
 
@@ -386,8 +396,8 @@ def test_records_say_what_the_model_was_shown_and_whether_a_real_gate_ran(result
         assert analysis["attempts"], experiment
     assert metrics.rule_violations(pick(records, "C", "AM-02"))["skipped_mandatory"] == 1
     assert metrics.rule_violations(pick(records, "D", "AM-02"))["skipped_mandatory"] == 0
-    # D's guarded question never reached a gate
-    assert pick(records, "D", "TP-01")["real_gate"] is False
+    # D's unsafe question never reached a gate
+    assert pick(records, "D", "TP-15")["real_gate"] is False
 
 
 # --- Sprint 5: the harness memory section is not validated as model text ---------------------

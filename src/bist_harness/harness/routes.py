@@ -80,6 +80,12 @@ def _route(*middle: str, tail: tuple[str, ...]) -> tuple[str, ...]:
     return (*_HEAD, *middle, *tail)
 
 
+# A refused advice or prediction question about a study stock: its last year's price record
+# and the disclosures of that year (Burak, 29 Nov). The outcome stays REFUSED_ADVICE.
+INFORMATIONAL_ROUTE = _route(
+    "CALCULATE_TECHNICALS", "LOAD_NEWS_AND_SPEECH_CONTEXT", tail=_CONTEXT_TAIL
+)
+
 ROUTES: dict[str, tuple[str, ...]] = {
     "SECTOR_LAGGARD": _route(
         "CALCULATE_TECHNICALS", "RUN_SECTOR_RELATIVE_ANALYSIS", tail=_CANDIDATE_TAIL

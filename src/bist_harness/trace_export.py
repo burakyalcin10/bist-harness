@@ -82,6 +82,11 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         ],
         "final_answer": analysis.answer or explanation,
         "answer_by": machine.answer_by(analysis),
+        **(
+            {"answer_parts": {"refusal": "harness", "explanation": "model"}}
+            if machine.is_informational(analysis)
+            else {}
+        ),
         "outcome": analysis.outcome,
         "timestamps": {
             "analysis_start": analysis.created_at,

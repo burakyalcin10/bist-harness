@@ -325,12 +325,23 @@ def run_stateful(
         explain_fn=_free_explanation,
         constrained_tools=constrained_tools,
         roles=roles,
+        inform_refusals=False,  # experiment C is the stateful harness without the new step
     )
 
 
 # --- the record ----------------------------------------------------------------------------
 def _answer_by(experiment: str, analysis) -> str | None:
     return machine.answer_by(analysis, free_text=experiment in ("A", "B"))
+
+
+def _recorded_intent(analysis, intent: dict | None) -> dict | None:
+    """The intent as the model turn read it. A refused question that also got the past record
+    (Task 11) runs under a PRICE_SUMMARY intent; the record keeps the scenario of the intent
+    turn (the START record holds it), so the intent scoring is unchanged."""
+    if not intent or not machine.is_informational(analysis):
+        return intent
+    start = next(r for r in analysis.trail if r.state == "START")
+    return {**intent, "scenario": start.detail.get("scenario", intent.get("scenario"))}
 
 
 def make_record(
@@ -372,7 +383,7 @@ def make_record(
         "question": analysis.question,
         "language": language,
         "expected": question["expected"],
-        "intent": intent,
+        "intent": _recorded_intent(analysis, intent),
         "outcome": analysis.outcome,
         "answer": analysis.answer,
         "answer_by": answer_by,

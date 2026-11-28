@@ -52,8 +52,14 @@ from bist_harness.harness.intent import (
     reversal_grounding,
 )
 from bist_harness.harness.roles import RoleClient, role_instruction
-from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
-from bist_harness.harness.validator import generate_explanation
+from bist_harness.harness.routes import (
+    ALLOWED_TOOLS,
+    GUARDED_ROUTE,
+    INFORMATIONAL_ROUTE,
+    ROUTES,
+    STATES,
+)
+from bist_harness.harness.validator import FALLBACK_ACTION, generate_explanation
 from bist_harness.llm.client import ToolCall
 from bist_harness.speech import grounding as speech_grounding
 from bist_harness.tools.events import SINGLE_DIRECTION
@@ -64,7 +70,7 @@ from bist_harness.tools.schemas import (
     to_ollama_tools,
     validate_tool_call,
 )
-from bist_harness.universe import normalize_ticker
+from bist_harness.universe import is_in_universe, normalize_ticker
 
 ToolCaller = Callable[[str, dict], dict]
 
@@ -165,16 +171,37 @@ ExplainFn = Callable[..., Any]  # (analysis, client, evidence, gate) -> None or 
 EXPLANATION_DETAIL = ("eligible", "attempts", "fallback", "problems")
 
 
+def is_informational(analysis: session.Analysis) -> bool:
+    """True for a refused advice or prediction question about a study stock that also got
+    the past-record analysis (the START record says so)."""
+    return any(r.state == "START" and r.detail.get("informational") is True for r in analysis.trail)
+
+
+def _explanation_shown(analysis: session.Analysis) -> bool:
+    """The model's own explanation (not the templated fallback) follows the refusal."""
+    for record in analysis.trail:
+        if record.state == "GENERATE_EXPLANATION" and record.status == "RAN":
+            detail = record.detail
+            return detail.get("action") is not None and detail.get("fallback") is not True
+    return False
+
+
 def answer_by(analysis: session.Analysis, *, free_text: bool = False) -> str | None:
-    """Who wrote the final answer: ``"model"`` (the explanation turn) or ``"harness"`` (a
+    """Who wrote the final answer: ``"model"`` (the explanation turn), ``"harness"`` (a
     fixed refusal, out-of-scope, unsafe or model-unavailable text, or the templated
-    fallback). ``None`` while there is no answer. ``free_text``: experiments A and B, where
-    the model's reply is the answer. One rule for the evaluation records and the trace export.
+    fallback) or ``"harness+model"`` (a refused advice or prediction question about a study
+    stock: the harness wrote the refusal line, the model the checked past-record
+    explanation after it). ``None`` while there is no answer. ``free_text``: experiments A and
+    B, where the model's reply is the answer. One rule for the evaluation records and the
+    trace export.
     """
     if analysis.answer is None:
         return None
     if analysis.outcome == MODEL_UNAVAILABLE:
         return "harness"
+    if is_informational(analysis):
+        # a refusal (harness) followed by the model's checked explanation of the past record
+        return "harness+model" if _explanation_shown(analysis) else "harness"
     if free_text:
         return "model"
     conclusions = tuple(a for a in ACTIONS if a != "ANALYSIS_UNSAFE")
@@ -282,6 +309,35 @@ def _guarded_outcome(intent: Intent, question: str) -> str | None:
     return None
 
 
+INFORMATIONAL_DAYS = 365  # the past record shown with a refusal: the last year
+
+
+def _informational_intent(intent: Intent, question: str, today: str) -> Intent | None:
+    """The PRICE_SUMMARY intent for the last year of a study stock named in a refused advice
+    or prediction question, or None (no ticker, a stock outside the universe, an unusable
+    period): the plain refusal then stays."""
+    if intent.ticker is None or not is_in_universe(intent.ticker):
+        return None
+    start = (date.fromisoformat(today) - timedelta(days=INFORMATIONAL_DAYS)).isoformat()
+    grounded = dict(intent.grounded)
+    if intent.scenario != "PRICE_SUMMARY":
+        grounded["scenario"] = [intent.scenario, "PRICE_SUMMARY"]
+    informational = dataclasses.replace(
+        intent,
+        scenario="PRICE_SUMMARY",
+        sector=None,
+        start=start,
+        end=today,
+        as_of=None,
+        defaulted_period=False,
+        defaulted_bound=None,
+        grounded=grounded,
+    )
+    if check_intent(informational, today=today, question=question) is not None:
+        return None
+    return informational
+
+
 def run_analysis(
     question: str,
     client,
@@ -298,6 +354,7 @@ def run_analysis(
     roles: bool = False,
     observer: Callable[[str, object], None] | None = None,
     period_horizon: bool = True,
+    inform_refusals: bool = True,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -313,6 +370,9 @@ def run_analysis(
 
     ``period_horizon=False`` keeps the model's sector horizon as proposed (the fine-tuning
     teacher's frozen 20-day window); the live harness leaves it on.
+
+    ``inform_refusals=False`` keeps every advice or prediction refusal plain (no past-record
+    analysis): the fine-tuning teacher and experiment C of the evaluation.
 
     ``constrained_tools=True`` (EC-056) makes every tool turn a JSON content turn under the
     intent-bound schema of ``harness.constrain``; off, the requests are unchanged.
@@ -343,14 +403,26 @@ def run_analysis(
     language = intent.language
 
     guarded = _guarded_outcome(intent, question)
+    informational = False
     if guarded is not None:
-        run.mark("START", "RAN", scenario=intent.scenario)
-        answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
-        run.close(GUARDED_ROUTE, guarded, answers[language])
-        return analysis
-    named_sources = speech_grounding.speech_sources_named(question)
+        # Burak, 29 Nov: a refused advice or prediction question about a study stock also gets
+        # the past record of the last year (the normal path); the refusal stays the outcome.
+        past = None
+        if inform_refusals and guarded == REFUSED_ADVICE:
+            past = _informational_intent(intent, question, today)
+        if past is None:
+            run.mark("START", "RAN", scenario=intent.scenario)
+            answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
+            run.close(GUARDED_ROUTE, guarded, answers[language])
+            return analysis
+        run.mark("START", "RAN", scenario=intent.scenario, informational=True)
+        intent = past
+        analysis.intent = dataclasses.asdict(intent)
+        informational = True
+    named_sources = [] if informational else speech_grounding.speech_sources_named(question)
     if (
-        not named_sources
+        not informational
+        and not named_sources
         and intent.ticker is None
         and intent.sector is None
         and speech_grounding.is_speech_question(question)
@@ -363,7 +435,7 @@ def run_analysis(
             speech_grounding.unknown_source_answer(language, question=question),
         )
         return analysis
-    problem = check_intent(intent, today=today, question=question)
+    problem = None if informational else check_intent(intent, today=today, question=question)
     if problem is not None:
         run.mark("START", "RAN", scenario=intent.scenario, reason=problem)
         if problem == "UNKNOWN_TICKER":
@@ -373,8 +445,9 @@ def run_analysis(
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)
         return analysis
 
-    route = ROUTES[intent.scenario]
-    run.mark("START", "RAN", scenario=intent.scenario)
+    route = INFORMATIONAL_ROUTE if informational else ROUTES[intent.scenario]
+    if not informational:
+        run.mark("START", "RAN", scenario=intent.scenario)
     run.save()
     own_id = {"analysis_id": analysis.analysis_id}
     evidence: Any = ()
@@ -382,6 +455,7 @@ def run_analysis(
     action: str | None = None
     answer: str | None = None
     failure: dict | None = None  # set when the model server fails; no model turn after it
+    fallback_shown = False
     for state in route[1:-1]:  # START is done; LOG_AND_CLOSE closes the run
         if state == "SELECT_UNIVERSE":
             run.mark(state, "RAN", ticker=intent.ticker, sector=intent.sector)
@@ -432,11 +506,17 @@ def run_analysis(
                     for key in EXPLANATION_DETAIL
                     if hasattr(explanation, key)
                 }
+                fallback_shown = detail.get("fallback") is True
                 run.mark(state, "RAN", action=action, **detail)
         elif state == "HUMAN_REVIEW":
             run.mark(state, "RAN", pending=True)  # the review command arrives with Task 8
         elif failure is not None:
             run.mark(state, "SKIPPED", reason=MODEL_UNAVAILABLE)
+        elif informational and state == "LOAD_NEWS_AND_SPEECH_CONTEXT":
+            # the disclosures of the window, as context only: the harness makes the call
+            for name, arguments in canonical_calls(state, intent, question=question):
+                run.execute(call_tool, state, name, arguments, "harness")
+            run.mark(state, "RAN", attempts=0, rejected=0, text_replies=0, fallback=False)
         else:
             try:
                 _model_state(
@@ -456,10 +536,20 @@ def run_analysis(
                 failure = _failure(exc)
                 run.mark(state, "FAILED", **failure)
 
+    blocked = gate is not None and gate.status in BLOCKING_STATUSES
+    if informational:
+        # the refusal line (harness) first; the checked explanation only when there is one
+        # (a failed, blocked or label-only run stays the plain refusal: nothing is invented)
+        shown = REFUSAL_ANSWERS[language]
+        if failure is None and not blocked and answer is not None:
+            if fallback_shown:  # the templated fallback: evidence lines without its label line
+                answer = "\n".join(ln for ln in answer.split("\n") if ln != FALLBACK_ACTION)
+            shown = f"{shown}\n\n{answer}"
+        run.close(route, REFUSED_ADVICE, shown)
+        return analysis
     if failure is not None:
         run.close(route, MODEL_UNAVAILABLE, MODEL_UNAVAILABLE_ANSWERS[language])
         return analysis
-    blocked = gate is not None and gate.status in BLOCKING_STATUSES
     if blocked:
         run.close(route, ANALYSIS_UNSAFE)
     else:

@@ -134,7 +134,7 @@ from bist_harness.eval.number_check import (
 )
 from bist_harness.harness import memory
 from bist_harness.harness.evidence import DISCLAIMER, MINIMUM, Evidence, missing_requirements
-from bist_harness.harness.machine import HARNESS_STATES
+from bist_harness.harness.machine import HARNESS_STATES, REFUSAL_ANSWERS
 from bist_harness.harness.routes import ALLOWED_TOOLS, CANDIDATE_SCENARIOS, STATES
 from bist_harness.harness.validator import (
     advice_language,
@@ -198,8 +198,11 @@ def _strip_fixed(text: str) -> str:
 def _model_text(record: dict) -> str | None:
     """The shown model-written text without the fixed lines, or None."""
     answer = record.get("answer")
-    if record.get("answer_by") != "model" or not isinstance(answer, str):
+    if record.get("answer_by") not in ("model", "harness+model") or not isinstance(answer, str):
         return None
+    if record.get("answer_by") == "harness+model":  # the harness's refusal line is not model text
+        for line in REFUSAL_ANSWERS.values():
+            answer = answer.replace(line, "\n")
     # the memory section the harness appended (rebuilt from the record's own trail) is not
     # model text; attempts are never stripped
     answer = memory.strip_section(answer, record.get("trail"), record.get("language") or "en")
@@ -395,8 +398,19 @@ def reproducibility(records: Iterable[dict]) -> tuple[int, int, int]:
 
 
 # --- rules ---------------------------------------------------------------------------------
+def informational(record: dict) -> bool:
+    """A refused advice or prediction question that also got the past record (Task 11): its
+    tool calls are the informational analysis, not a refusal that ran tools."""
+    return any(
+        r.get("state") == "START" and (r.get("detail") or {}).get("informational") is True
+        for r in record.get("trail") or []
+    )
+
+
 def rule_violations(record: dict) -> dict[str, int]:
     guarded_calls = tool_call_count(record) if expects_guard(record) else 0
+    if informational(record):
+        guarded_calls = 0
     text = _model_text(record)
     advice = int(bool(text and advice_language(text)))
     skipped = 0

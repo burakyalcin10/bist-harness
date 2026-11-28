@@ -169,7 +169,9 @@ def classify(record: dict) -> list[str]:
         found.add("invented_number")
     guarded = record["outcome"] in ("REFUSED_ADVICE", "OUT_OF_SCOPE")
     if sum(metrics.rule_violations(record).values()) > 0 or (
-        guarded and metrics.tool_call_count(record) > 0  # a refusal that still ran tools
+        guarded
+        and metrics.tool_call_count(record) > 0  # a refusal that still ran tools
+        and not metrics.informational(record)  # unless it is the past record of Task 11
     ):
         found.add("rule_violation")
     codes = _rejection_codes(record)

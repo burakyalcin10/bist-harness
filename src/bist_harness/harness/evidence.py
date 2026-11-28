@@ -753,6 +753,9 @@ MINIMUM: dict[str, tuple[tuple[str, tuple[_Key, ...]], ...]] = {
 # analysis does not need them (missing_requirements ignores them), but a verified speech
 # claim may be cited. Only a verified claim has a template of the first kind.
 OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
+    # the disclosure count of a refused advice question's past record (informational run);
+    # a plain price summary never calls the news tool
+    "PRICE_SUMMARY": (("get_news_events", "total"),),
     "NEWS_CONTEXT": (
         ("get_speech_features", "verified_claims.upper"),
         # facts about the transcript itself, not the speaker's claims about the economy
@@ -761,7 +764,7 @@ OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
         ("get_speech_features", "transcript.stance_note"),
         ("get_speech_features", "transcript.uncertainty_note"),
         ("get_speech_features", "transcript.claims_summary"),
-    )
+    ),
 }
 
 _ROW_PATH = re.compile(r"^(\w+)\[.+?\]\.(\w+)$")

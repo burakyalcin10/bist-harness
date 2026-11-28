@@ -114,7 +114,12 @@ def run(question: str, teacher_gold: Gold, *, wrap=None, explain_fn=generate_exp
     teacher = TeacherClient(teacher_gold, question_id="t-0001")
     client = wrap(teacher) if wrap else teacher
     analysis = machine.run_analysis(
-        question, client, call_tool=real_tools, today=TODAY, explain_fn=explain_fn
+        question,
+        client,
+        call_tool=real_tools,
+        today=TODAY,
+        explain_fn=explain_fn,
+        inform_refusals=False,  # as finetune.build runs the teacher
     )
     return teacher, analysis
 

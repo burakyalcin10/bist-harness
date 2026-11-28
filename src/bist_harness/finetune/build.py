@@ -203,6 +203,7 @@ def _run(question: gen.GenQuestion, call_tool: ToolCaller):
             call_tool=call_tool,
             today=question.today,
             period_horizon=False,
+            inform_refusals=False,
         )
     finally:  # a build runs hundreds of questions: drop each finished run from memory
         for key in set(session._LIVE) - before:

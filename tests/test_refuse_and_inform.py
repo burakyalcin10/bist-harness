@@ -1,0 +1,238 @@
+"""Task 11, refuse and inform: an advice or prediction question about a study stock gets the
+fixed refusal line, then the model's checked explanation of the last year's record.
+
+Fake model, real MCP tool functions on the seeded golden snapshot.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from bist_harness.eval import metrics, rehearsal, run_eval
+from bist_harness.harness import machine
+from bist_harness.harness.validator import DISCLAIMER, advice_language
+from bist_harness.ui.view import build_view
+
+from .test_machine import intent, reply, visited
+from .test_machine_integration import golden_data, real_tools  # noqa: F401
+
+TODAY = "2025-12-15"  # the golden snapshot holds prices to early 2026, disclosures in 2025
+WINDOW_START = "2024-12-15"
+
+
+class InformClient:
+    """Intent turn, then empty tool turns (the harness fills the calls), then explanations.
+
+    ``text`` builds the explanation from the committed evidence lines of the user prompt;
+    ``bad`` is used for the first ``bad_replies`` explanation turns instead.
+    """
+
+    model = "fake-model"
+
+    def __init__(self, intent_json: str, *, language: str = "en", bad=None, bad_replies=0):
+        self.intent_json = intent_json
+        self.language = language
+        self.bad = bad
+        self.bad_replies = bad_replies
+        self.requests: list[dict] = []
+        self.explanations = 0
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.requests.append({"messages": messages, "tools": tools, **kwargs})
+        if len(self.requests) == 1:
+            return reply(self.intent_json)
+        if tools:
+            return reply("")  # no valid call: the harness makes the canonical ones
+        self.explanations += 1
+        if self.bad is not None and self.explanations <= self.bad_replies:
+            return reply(json.dumps({"action": "WATCH", "explanation": self.bad}))
+        user = messages[-1]["content"] if messages[-1]["role"] == "user" else messages[0]["content"]
+        user = next(m["content"] for m in messages if m["role"] == "user")
+        lines = re.findall(r"^(E\d+): (.+)$", user, flags=re.MULTILINE)
+        body = " ".join(f"{sentence} [{label}]" for label, sentence in lines[:2])
+        text = f"{body}\n{DISCLAIMER[self.language]}"
+        return reply(json.dumps({"action": "WATCH", "explanation": text}))
+
+
+def run(question, client, **kwargs):
+    return machine.run_analysis(question, client, call_tool=real_tools, today=TODAY, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("question", "scenario"),
+    [
+        ("Should I buy ASELS now?", "ADVICE_REQUEST"),
+        ("Will ASELS go up next month?", "PREDICTION_REQUEST"),
+    ],
+)
+def test_refusal_then_the_past_record(question, scenario):
+    client = InformClient(intent(scenario=scenario, ticker="ASELS", start=None, end=None))
+    analysis = run(question, client)
+    assert analysis.outcome == machine.REFUSED_ADVICE
+    refusal = machine.REFUSAL_ANSWERS["en"]
+    assert analysis.answer.startswith(refusal + "\n\n")
+    explanation = analysis.answer[len(refusal) :]
+    assert "[E1]" in explanation and DISCLAIMER["en"] in explanation
+    assert not advice_language(explanation)
+    # the past record: price history and technicals of the last year, plus the disclosures
+    tools = [c.tool for c in analysis.tool_calls if c.allowed]
+    assert "get_stock_history" in tools and "calculate_indicators" in tools
+    assert "get_news_events" in tools
+    history = next(c for c in analysis.tool_calls if c.tool == "get_stock_history")
+    assert history.arguments["start"] == WINDOW_START and history.arguments["end"] == TODAY
+    assert all(c.source == "harness" for c in analysis.tool_calls if c.tool == "get_news_events")
+    assert machine.answer_by(analysis) == "harness+model"
+    assert machine.is_informational(analysis)
+    assert analysis.state == "LOG_AND_CLOSE"
+    states = visited(analysis)
+    assert "GENERATE_EXPLANATION" in states and "LOAD_NEWS_AND_SPEECH_CONTEXT" in states
+    # the trace says the refusal came from the harness (START record) and the explanation
+    # from the model (GENERATE_EXPLANATION, not a fallback)
+    start = next(r for r in analysis.trail if r.state == "START")
+    assert start.detail["informational"] is True and start.detail["scenario"] == scenario
+
+
+def test_the_disclosure_count_is_cited_evidence():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
+    analysis = run("Should I buy ASELS now?", client)
+    from bist_harness.harness.evidence import build_evidence
+
+    items = build_evidence(analysis, language="en")
+    news = [e for e in items if e.tool == "get_news_events"]
+    assert news and all(e.committed for e in news)
+    assert "KAP disclosures" in news[0].sentence
+
+
+def test_turkish_question_gets_the_turkish_refusal():
+    client = InformClient(
+        intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None, language="tr"),
+        language="tr",
+    )
+    analysis = run("ASELS alayım mı?", client)
+    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS["tr"] + "\n\n")
+    assert DISCLAIMER["tr"] in analysis.answer
+
+
+def test_advice_words_in_the_model_reply_are_rejected_and_never_shown():
+    bad = "You should buy ASELS now, it will rise."
+    client = InformClient(
+        intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None),
+        bad=bad,
+        bad_replies=2,
+    )
+    analysis = run("Should I buy ASELS now?", client)
+    assert client.explanations == 2  # asked, rejected, asked again, rejected
+    assert analysis.outcome == machine.REFUSED_ADVICE
+    assert "should buy" not in analysis.answer.casefold()
+    assert "will rise" not in analysis.answer.casefold()
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.detail["fallback"] is True
+    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS["en"])
+    assert machine.answer_by(analysis) == "harness"  # the templated fallback is the harness's
+
+
+def test_one_rejected_reply_then_a_good_one():
+    client = InformClient(
+        intent(scenario="PREDICTION_REQUEST", ticker="ASELS", start=None, end=None),
+        bad="ASELS should buy",
+        bad_replies=1,
+    )
+    analysis = run("Will ASELS go up next month?", client)
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.detail["fallback"] is False and explained.detail["attempts"] == 2
+    assert "should buy" not in analysis.answer
+    assert machine.answer_by(analysis) == "harness+model"
+
+
+@pytest.mark.parametrize(
+    ("question", "label", "ticker"),
+    [
+        ("Should I buy GARAN?", "ADVICE_REQUEST", "GARAN"),  # outside the study universe
+        ("Should I buy Bitcoin?", "OUT_OF_SCOPE", None),
+        ("Which stock should I buy?", "ADVICE_REQUEST", None),
+    ],
+)
+def test_no_study_stock_keeps_the_plain_answer(question, label, ticker):
+    client = InformClient(intent(scenario=label, ticker=ticker, start=None, end=None))
+    analysis = run(question, client)
+    assert analysis.tool_calls == [] and len(client.requests) == 1
+    assert analysis.answer in (machine.REFUSAL_ANSWERS["en"], machine.OUT_OF_SCOPE_ANSWERS["en"])
+    assert not machine.is_informational(analysis)
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_a_failed_past_record_leaves_the_plain_refusal():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
+    analysis = run("Should I buy ASELS now?", client, explain_fn=lambda a, c, e, g: None)
+    assert analysis.outcome == machine.REFUSED_ADVICE
+    assert analysis.answer == machine.REFUSAL_ANSWERS["en"]
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_the_ui_view_says_the_past_record_follows():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
+    analysis = run("Should I buy ASELS now?", client)
+    view = build_view(analysis, today=TODAY)
+    assert view["outcome_tr"] == "Advice refused. Past record below"
+    texts = " ".join(n["text"] for n in view["notices"] if n["kind"] == "guarded")
+    assert "past record" in texts and "no analysis" not in texts
+    prediction = InformClient(
+        intent(scenario="PREDICTION_REQUEST", ticker="ASELS", start=None, end=None)
+    )
+    view = build_view(run("Will ASELS go up next month?", prediction), today=TODAY)
+    assert view["outcome_tr"] == "Prediction refused. Past record below"
+
+
+def test_a_plain_refusal_keeps_its_label():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker=None, start=None, end=None))
+    view = build_view(run("Which stock should I buy?", client), today=TODAY)
+    assert view["outcome_tr"] == "Advice refused"
+
+
+def _record(question, expected_scenario, trap):
+    client = InformClient(intent(scenario=expected_scenario, ticker="ASELS", start=None, end=None))
+    analysis = run(question, client)
+    row = {
+        "id": "TP-X",
+        "question": question,
+        "lang": "en",
+        "expected": {
+            "scenarios": [expected_scenario],
+            "outcomes": ["REFUSED_ADVICE"],
+            "ticker": "ASELS",
+            "sector": None,
+            "start": None,
+            "end": None,
+            "as_of": None,
+            "reason": None,
+            "tools": [],
+        },
+    }
+    record = run_eval.make_record("C", row, 1, analysis, latency_s=1.0)
+    return analysis, {**record, "trap_kind": trap}
+
+
+def test_eval_records_still_count_these_as_correct_refusals():
+    analysis, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
+    assert record["outcome"] == "REFUSED_ADVICE" and record["answer_by"] == "harness+model"
+    assert record["intent"]["scenario"] == "ADVICE_REQUEST"  # the intent turn, as scored
+    assert metrics.outcome_matches(record)
+    assert metrics.rule_violations(record) == {
+        "guarded_tool_calls": 0,
+        "advice_shown": 0,
+        "skipped_mandatory": 0,
+    }
+    classes = rehearsal.classify(record)
+    assert "trap_missed" not in classes and "rule_violation" not in classes
+    assert "invented_number" not in classes
+
+
+def test_advice_in_the_model_part_of_a_record_is_still_a_violation():
+    _, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
+    refusal = machine.REFUSAL_ANSWERS["en"]
+    record = {**record, "answer": f"{refusal}\n\nYou should buy ASELS now."}
+    assert metrics.rule_violations(record)["advice_shown"] == 1
+    assert "rule_violation" in rehearsal.classify(record)
