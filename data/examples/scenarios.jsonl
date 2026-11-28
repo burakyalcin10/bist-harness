@@ -1,4 +1,4 @@
-{"id": "E-01", "scenario": "SECTOR_LAGGARD", "lang": "en", "question": "Which banks lagged the banking sector between 2025-03-03 and 2025-09-30?", "author": "claude"}
+{"id": "E-01", "scenario": "SECTOR_LAGGARD", "lang": "en", "question": "Which stocks in the Banking sector lagged their sector peers between 2025-03-03 and 2025-09-30?", "author": "claude"}
 {"id": "E-02", "scenario": "CALENDAR_PATTERN", "lang": "tr", "question": "TUPRS hissesinde 2025-01-02 ile 2026-06-30 arasında cuma günleri diğer günlerden farklı bir getiri var mı?", "author": "claude"}
 {"id": "E-03", "scenario": "TECHNICAL_REVERSAL", "lang": "en", "question": "After the days KCHOL touched its lower Bollinger band between 2025-02-03 and 2026-03-31, did the price rise over the following week?", "author": "claude"}
 {"id": "E-04", "scenario": "FUNDAMENTAL_REACTION", "lang": "tr", "question": "FROTO hissesi 2026-09-30'a kadar açıklanan son çeyrek bilançosundan sonraki günlerde nasıl tepki verdi?", "author": "claude"}
