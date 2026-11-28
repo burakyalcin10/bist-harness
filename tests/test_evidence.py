@@ -844,3 +844,20 @@ def test_sector_sentences_name_their_window(language):
     ):
         template = TEMPLATES[("rank_sector_relative_strength", field)][language]
         assert "{horizon_days}" in template and "{as_of}" in template, field
+
+
+def _oos_sentences(language):
+    items = build_evidence(make_analysis(("run_backtest",), scenario="BACKTEST"), language=language)
+    return [i.sentence for i in items if i.field.startswith("by_period[")]
+
+
+def test_the_out_of_sample_sentences_do_not_say_test_period():
+    # the tool output carries no split date, so the sentence names none (every date in a
+    # sentence comes from its output)
+    en = _oos_sentences("en")
+    assert len(en) == 2
+    assert all(t.startswith("In the out-of-sample part of the period ") for t in en)
+    assert all("test period" not in t.lower() for t in en)
+    tr = _oos_sentences("tr")
+    assert all(t.startswith("Dönemin örneklem dışı kısmında ") for t in tr)
+    assert all("test dönem" not in t.lower() for t in tr)

@@ -54,6 +54,10 @@
   const RETRY_AFTER_MS = 1500;
   // percentages of both number formats: "%-12,06" (Turkish answer) and "-12.06%" (English answer)
   const PCT = /%[+-]?\d[\d.]*(?:,\d+)?|(?<![\w.,])[+-]?\d[\d,]*(?:\.\d+)?%/g;
+  // ISO dates inside answer and evidence sentences are shown readably (display only: the
+  // text the harness wrote is unchanged, the <time> element keeps the ISO value)
+  const ISO_DATE = /(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?![\d-])/g;
+  const MONTHS_TR = ["Ocak", "\u015eubat", "Mart", "Nisan", "May\u0131s", "Haziran", "Temmuz", "A\u011fustos", "Eyl\u00fcl", "Ekim", "Kas\u0131m", "Aral\u0131k"];
   const COMMAND = "python -m ";
   const STORE_KEY = "bist-harness-job";
   const REPLAY_KEY = "bist-harness-replay:"; // + analysis_id
@@ -154,12 +158,36 @@
     return text;
   }
 
+  // "2024-06-28" as "28 June 2024" (the analysis language names the month: "28 Haziran 2024")
+  function readableDate(y, m, d) {
+    const month = Number(m);
+    const day = Number(d);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const turkish = st.view && st.view.intent && st.view.intent.language === "tr";
+    return day + " " + (turkish ? MONTHS_TR : MONTHS)[month - 1] + " " + y;
+  }
+
+  // Plain text between the percentages: ISO dates become <time datetime="ISO">28 June 2024</time>.
+  function appendPlain(parent, text) {
+    let at = 0;
+    for (const m of text.matchAll(ISO_DATE)) {
+      const shown = readableDate(m[1], m[2], m[3]);
+      if (shown === null) continue;
+      if (m.index > at) parent.append(text.slice(at, m.index));
+      const t = el("time", "date", shown);
+      t.setAttribute("datetime", m[0]);
+      parent.append(t);
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) parent.append(text.slice(at));
+  }
+
   // Text with "-12.06%" or "%-12,06" style numbers set in bold, red or green by sign (Draft 7 .n).
   function appendText(parent, text) {
     const s = String(text);
     let at = 0;
     for (const m of s.matchAll(PCT)) {
-      if (m.index > at) parent.append(s.slice(at, m.index));
+      if (m.index > at) appendPlain(parent, s.slice(at, m.index));
       const num = el("span", "n", m[0]);
       const sign = m[0][0] === "%" ? m[0][1] : m[0][0];
       if (sign === "-") num.classList.add("neg");
@@ -167,7 +195,7 @@
       parent.append(num);
       at = m.index + m[0].length;
     }
-    if (at < s.length) parent.append(s.slice(at));
+    if (at < s.length) appendPlain(parent, s.slice(at));
   }
 
   // snake_case names may break after an underscore (Draft 7 puts <wbr> there).
@@ -887,7 +915,38 @@
     return box;
   }
 
+  // The price series of the analysis (its own ticker and period, from the server): drawn above
+  // the tool-output chart when there is one. A failed or empty answer leaves the page as it was.
+  async function loadSeries(v) {
+    const old = ui.horizon.querySelector(".hseries");
+    if (old) old.remove();
+    if (!v || !v.analysis_id || !window.BistCharts) return;
+    const id = v.analysis_id;
+    let data = null;
+    try {
+      const r = await fetch("/api/series?analysis=" + encodeURIComponent(id), { cache: "no-store" });
+      if (!r.ok) return;
+      data = await r.json();
+    } catch (e) {
+      return;
+    }
+    if (!data || typeof data !== "object" || !st.view || st.mode !== "result" || st.view.analysis_id !== id) return;
+    const prior = ui.horizon.querySelector(".hseries");
+    if (prior) prior.remove();
+    const box = el("div", "hseries");
+    box.append(el("div", "hstitle", data.title || ""));
+    const period = (data.ticker ? data.ticker + ", " : "") + (data.caption || "");
+    box.append(el("p", "hsub", period));
+    const chartBox = el("div", "hschart");
+    box.append(chartBox);
+    drawChart(chartBox, data, false);
+    ui.horizon.insertBefore(box, ui.hcap);
+    show(ui.horizon, true);
+    show(ui.panel, false);
+  }
+
   function renderMain(v) {
+    loadSeries(v);
     const main = v.main_chart;
     if (main && typeof main === "object" && window.BistCharts) {
       const key = JSON.stringify(main);
@@ -904,6 +963,8 @@
       return;
     }
     show(ui.horizon, false);
+    ui.hcap.replaceChildren();
+    show(ui.hsub, false);
     ui.hchart.replaceChildren();
     ui.panel.className = "panel";
     ui.ptitle.textContent = "No chart for this question";

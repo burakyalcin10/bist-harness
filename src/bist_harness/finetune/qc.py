@@ -85,6 +85,11 @@ class QCFinding:
 _TR_LOCATIVE = re.compile(r"(?:s?[iıuü]n)?d[ea]$")
 
 
+# Always caught, whatever the templates say today: a record written by hand or by an older
+# template may still say "test dönemi" / "the test period".
+_FIXED_PHRASES = ("test donem", "the test period")
+
+
 def _test_period_phrases() -> tuple[str, ...]:
     """Folded date-free phrases that name the test period, read from the ``by_period`` templates.
 
@@ -93,7 +98,7 @@ def _test_period_phrases() -> tuple[str, ...]:
     The Turkish noun loses its case ending ("test dönem"), so "test dönemi" and "test
     dönemindeki" are found as well as the template's own "test döneminde".
     """
-    phrases: list[str] = []
+    phrases: list[str] = list(_FIXED_PHRASES)
     for (_, field), forms in TEMPLATES.items():
         if not field.startswith("by_period."):
             continue
@@ -101,6 +106,10 @@ def _test_period_phrases() -> tuple[str, ...]:
         en = re.search(r"the test period", forms["en"], re.IGNORECASE)
         found = [_TR_LOCATIVE.sub("", tr[0])] if tr else []
         found += [en[0]] if en else []
+        # the out-of-sample wording of the same sentences ("örneklem dışı kısmında")
+        tr_oos = re.search(r"örneklem dışı", forms["tr"], re.IGNORECASE)
+        en_oos = re.search(r"out-of-sample part", forms["en"], re.IGNORECASE)
+        found += [m[0] for m in (tr_oos, en_oos) if m]
         phrases += [fold_text(text).strip() for text in found]
     return tuple(dict.fromkeys(phrases))
 

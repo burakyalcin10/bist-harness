@@ -127,3 +127,19 @@ def test_demo_doc_states_what_is_true_about_offline_use():
     assert "çevrimdışı çalışır" not in doc
     assert "internete istek göndermez" in doc
     assert "K-090" in doc
+
+
+def test_series_chart_is_drawn_and_fetched_by_analysis_id_only():
+    charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
+    drawn = charts_js[charts_js.index("function draw(") :]
+    assert 'case "price_series"' in drawn
+    assert 'case "price_series"' in charts_js[: charts_js.index("function draw(")]  # table twin
+    app_js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '"/api/series?analysis=" + encodeURIComponent(id)' in app_js
+    assert "ticker=" not in app_js and "&end=" not in app_js  # no free parameters
+
+
+def test_iso_dates_are_shown_readably_without_changing_the_text():
+    app_js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "ISO_DATE" in app_js and 'el("time"' in app_js
+    assert 'setAttribute("datetime"' in app_js  # the ISO value stays on the element

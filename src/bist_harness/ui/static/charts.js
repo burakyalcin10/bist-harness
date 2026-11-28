@@ -508,6 +508,25 @@
           head: ["Severity", "Finding"],
           rows: (chart.findings || []).map(function (f) { return [severityTr(f.severity), f.message]; }),
         };
+      case "price_series": {
+        const lines = chart.lines || [];
+        const at = {};
+        (chart.markers || []).forEach(function (m) { at[m.date] = m.label; });
+        const hasRsi = Array.isArray(chart.rsi);
+        const head = ["Date"].concat(lines.map(function (l) { return l.label; }));
+        if (hasRsi) head.push("RSI (14)");
+        head.push("Marker");
+        const digits = seriesDigits(chart);
+        return {
+          head: head,
+          rows: (chart.dates || []).map(function (d, i) {
+            const row = [longDate(d)].concat(lines.map(function (l) { return num(l.values[i], digits); }));
+            if (hasRsi) row.push(num(chart.rsi[i], 1));
+            row.push(at[d] || "");
+            return row;
+          }),
+        };
+      }
       case "table":
         return { head: ["Field", "Value"], rows: chart.rows || [] };
       default:
@@ -543,11 +562,246 @@
       case "backtest_bars":
       case "return_pair": add(chart.bars, function (b) { return b.name + " " + pct(b.pct, true); }); break;
       case "rsi_gauge": parts.push("RSI " + num(chart.rsi, 1)); break;
+      case "price_series": {
+        parts.push((chart.ticker ? chart.ticker + ", " : "") + longDate(chart.first_date) + " to " + longDate(chart.last_date));
+        add(chart.lines, function (l) {
+          const v = (l.values || []).filter(isNum).pop();
+          return l.label + " last " + num(v, seriesDigits(chart));
+        });
+        if ((chart.markers || []).length) parts.push(chart.markers.length + " marked dates");
+        break;
+      }
       case "speech_topics": add(chart.topics, function (t) { return t.name_tr + " " + num(t.mentions, 0); }); break;
       case "news_topics": add(chart.topics, function (t) { return (t.name_tr || t.name) + " " + num(t.count, 0); }); break;
       default: break;
     }
     return parts.join(". ");
+  }
+
+  // ---- price series (time axis): close, bands, averages, markers, RSI strip -------------
+
+  const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  function isoParts(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+    return m ? { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) } : null;
+  }
+
+  /** "2024-06-28" -> "28 June 2024" (chrome dates are English long form). */
+  function longDate(iso) {
+    const p = isoParts(iso);
+    return p ? p.d + " " + MONTHS_LONG[p.m - 1] + " " + p.y : txt(iso);
+  }
+
+  function dayMs(iso) {
+    const p = isoParts(iso);
+    return p ? Date.UTC(p.y, p.m - 1, p.d) : NaN;
+  }
+
+  const SERIES_STYLES = { price: "bc-sl-price", band: "bc-sl-band", mid: "bc-sl-mid", ref: "bc-sl-ref" };
+
+  function seriesPath(xs, ys) {
+    let d = "";
+    let pen = false;
+    for (let i = 0; i < xs.length; i++) {
+      if (!isNum(ys[i])) { pen = false; continue; }
+      d += (pen ? "L" : "M") + r1(xs[i]) + " " + r1(ys[i]);
+      pen = true;
+    }
+    return d;
+  }
+
+  function seriesLine(chart, key) {
+    return (chart.lines || []).find(function (l) { return l.key === key; });
+  }
+
+  function seriesDigits(chart) {
+    return chart.variant === "sector_index" ? 1 : 2;
+  }
+
+  function drawPriceSeries(ctx) {
+    const c = ctx.chart;
+    const dates = c.dates || [];
+    const lines = c.lines || [];
+    const compact = ctx.compact;
+    const W = compact ? 420 : 720;
+    const hasRsi = Array.isArray(c.rsi) && c.rsi.some(isNum);
+    const Hp = compact ? 180 : 300; // the price panel
+    const Hr = hasRsi ? (compact ? 56 : 84) : 0; // the RSI strip
+    const axisH = 24;
+    const gapH = hasRsi ? 14 : 0;
+    const H = 12 + Hp + gapH + Hr + axisH;
+    const padL = 58;
+    const right = W - 14;
+    const svg = newSvg(W, H, ctx.aria);
+    const t = dates.map(dayMs);
+    if (!dates.length || !t.every(isNum)) return { svg: svg };
+    const t0 = t[0];
+    const t1 = t[t.length - 1];
+    const x = function (ms) { return t1 > t0 ? padL + ((ms - t0) / (t1 - t0)) * (right - padL) : padL; };
+    const xs = t.map(x);
+
+    // value axis over every drawn value (bands included)
+    const all = [];
+    lines.forEach(function (l) { (l.values || []).forEach(function (v) { if (isNum(v)) all.push(v); }); });
+    if (!all.length) return { svg: svg };
+    let lo = Math.min.apply(null, all);
+    let hi = Math.max.apply(null, all);
+    const pad = (hi - lo || Math.abs(hi) * 0.02 || 1) * 0.06;
+    lo -= pad;
+    hi += pad;
+    const top = 12;
+    const bot = top + Hp;
+    const y = function (v) { return top + ((hi - v) / (hi - lo)) * (bot - top); };
+    const ticks = niceTicks(lo, hi, compact ? 3 : 5);
+    const digits = Math.min(2, tickDigits(ticks));
+    ticks.forEach(function (tk) {
+      svg.appendChild(svgEl("line", { class: "bc-grid", x1: padL, x2: right, y1: r1(y(tk)), y2: r1(y(tk)) }));
+      svg.appendChild(text("bc-t bc-muted", padL - 8, y(tk), "end", num(tk, digits)));
+    });
+    if (c.variant === "sector_index" && 100 >= lo && 100 <= hi) {
+      svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-grey", x1: padL, x2: right, y1: r1(y(100)), y2: r1(y(100)) }));
+    }
+
+    // time axis: about five date ticks
+    const span = (t1 - t0) / 86400000;
+    const count = compact ? 3 : 5;
+    for (let k = 0; k < count; k++) {
+      const ms = t0 + ((t1 - t0) * k) / (count - 1);
+      const p = new Date(ms);
+      const label = span > 150 ? MONTHS_SHORT[p.getUTCMonth()] + " " + p.getUTCFullYear() : p.getUTCDate() + " " + MONTHS_SHORT[p.getUTCMonth()];
+      const anchor = k === 0 ? "start" : k === count - 1 ? "end" : "middle";
+      svg.appendChild(text("bc-t bc-muted", x(ms), H - axisH / 2 + 2, anchor, label));
+    }
+    svg.appendChild(svgEl("line", { class: "bc-axis", x1: padL, x2: right, y1: bot, y2: bot }));
+
+    // the Bollinger band as a soft fill between upper and lower
+    const up = seriesLine(c, "bb_upper");
+    const lw = seriesLine(c, "bb_lower");
+    if (up && lw) {
+      const pts = [];
+      const back = [];
+      for (let i = 0; i < xs.length; i++) {
+        if (isNum(up.values[i]) && isNum(lw.values[i])) {
+          pts.push(r1(xs[i]) + "," + r1(y(up.values[i])));
+          back.push(r1(xs[i]) + "," + r1(y(lw.values[i])));
+        }
+      }
+      if (pts.length > 1) svg.appendChild(svgEl("polygon", { class: "bc-band", points: pts.concat(back.reverse()).join(" ") }));
+    }
+    lines.forEach(function (l) {
+      const cls = SERIES_STYLES[l.style] || SERIES_STYLES.band;
+      const ys = (l.values || []).map(function (v) { return isNum(v) ? y(v) : null; });
+      svg.appendChild(svgEl("path", { class: "bc-sl " + cls, d: seriesPath(xs, ys), fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    });
+
+    // RSI strip
+    if (hasRsi) {
+      const rTop = bot + gapH;
+      const rBot = rTop + Hr;
+      const rsiY = function (v) { return rTop + ((100 - v) / 100) * (rBot - rTop); };
+      [30, 70].forEach(function (lvl) {
+        svg.appendChild(svgEl("line", { class: "bc-ref bc-ref-gold", x1: padL, x2: right, y1: r1(rsiY(lvl)), y2: r1(rsiY(lvl)) }));
+        svg.appendChild(text("bc-t bc-muted", padL - 8, rsiY(lvl), "end", String(lvl)));
+      });
+      svg.appendChild(svgEl("line", { class: "bc-axis", x1: padL, x2: right, y1: r1(rBot), y2: r1(rBot) }));
+      svg.appendChild(text("bc-t bc-muted", padL, rTop - 5, "start", "RSI (14)"));
+      const ry = c.rsi.map(function (v) { return isNum(v) ? rsiY(v) : null; });
+      svg.appendChild(svgEl("path", { class: "bc-sl bc-sl-rsi", d: seriesPath(xs, ry), fill: "none", "stroke-linejoin": "round" }));
+    }
+
+    // hover: a crosshair at the nearest date with every value in the tooltip
+    const lastY = hasRsi ? bot + gapH + Hr : bot;
+    const cross = svgEl("line", { class: "bc-cross", x1: padL, x2: padL, y1: top, y2: lastY });
+    cross.setAttribute("visibility", "hidden");
+    svg.appendChild(cross);
+    const dots = lines.map(function (l) {
+      const dot = svgEl("circle", { class: "bc-dot " + (SERIES_STYLES[l.style] || ""), r: 3.5, cx: padL, cy: top });
+      dot.setAttribute("visibility", "hidden");
+      svg.appendChild(dot);
+      return dot;
+    });
+    const hit = hitRect(svg, padL, top, right - padL, lastY - top);
+    const markerAt = {};
+    (c.markers || []).forEach(function (m) { markerAt[m.date] = m; });
+    function nearest(px) {
+      let best = 0;
+      for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - px) < Math.abs(xs[best] - px)) best = i;
+      return best;
+    }
+    function moveTip(ev) {
+      const box = ctx.host.getBoundingClientRect();
+      const sbox = svg.getBoundingClientRect();
+      const px = ((ev.clientX - sbox.left) / (sbox.width || 1)) * W;
+      const i = nearest(px);
+      cross.setAttribute("x1", r1(xs[i]));
+      cross.setAttribute("x2", r1(xs[i]));
+      cross.setAttribute("visibility", "visible");
+      const tipLines = [longDate(dates[i])];
+      lines.forEach(function (l, k) {
+        const v = l.values[i];
+        if (isNum(v)) {
+          tipLines.push(l.label + " " + num(v, seriesDigits(c)));
+          dots[k].setAttribute("cx", r1(xs[i]));
+          dots[k].setAttribute("cy", r1(y(v)));
+          dots[k].setAttribute("visibility", "visible");
+        } else {
+          dots[k].setAttribute("visibility", "hidden");
+        }
+      });
+      if (hasRsi && isNum(c.rsi[i])) tipLines.push("RSI " + num(c.rsi[i], 1));
+      if (markerAt[dates[i]]) tipLines.push(markerAt[dates[i]].label);
+      ctx.tip.replaceChildren();
+      tipLines.forEach(function (line, n) { ctx.tip.appendChild(html("div", n === 0 ? "bc-tip-value" : "bc-tip-line", line)); });
+      ctx.tip.hidden = false;
+      const tx = ev.clientX - box.left;
+      ctx.tip.style.left = Math.round(Math.min(Math.max(8, tx + 14), Math.max(8, box.width - 230))) + "px";
+      ctx.tip.style.top = Math.round(Math.max(4, ev.clientY - box.top - 14)) + "px";
+    }
+    hit.addEventListener("pointermove", moveTip);
+    hit.addEventListener("pointerenter", moveTip);
+    hit.addEventListener("pointerleave", function () {
+      ctx.tip.hidden = true;
+      cross.setAttribute("visibility", "hidden");
+      dots.forEach(function (d) { d.setAttribute("visibility", "hidden"); });
+    });
+
+    // markers: reversal events and disclosure dates, with their date in the tooltip
+    (c.markers || []).forEach(function (m) {
+      const mx = x(dayMs(m.date));
+      if (!isNum(mx) || !isNum(m.value)) return;
+      if (m.kind === "disclosure") {
+        svg.appendChild(svgEl("line", { class: "bc-sm-drop", x1: r1(mx), x2: r1(mx), y1: top, y2: bot }));
+      }
+      const mark = svgEl("circle", { class: "bc-sm bc-sm-" + (m.kind === "disclosure" ? "disclosure" : "event"), cx: r1(mx), cy: r1(y(m.value)), r: compact ? 4 : 5.5 });
+      svg.appendChild(mark);
+      const target = svgEl("circle", { class: "bc-hit", cx: r1(mx), cy: r1(y(m.value)), r: 11, fill: "none", "pointer-events": "all" });
+      svg.appendChild(target);
+      attachTip(target, mark, ctx.host, ctx.tip, [longDate(m.date), m.label, "Close " + num(m.value, 2)]);
+    });
+
+    // legend, provenance and notes under the chart
+    const extra = html("div", "bc-extra");
+    const legend = html("ul", "bc-legend");
+    lines.forEach(function (l) {
+      const li = html("li");
+      li.appendChild(html("span", "bc-sw " + (SERIES_STYLES[l.style] || "")));
+      li.appendChild(document.createTextNode(l.label));
+      legend.appendChild(li);
+    });
+    const kinds = {};
+    (c.markers || []).forEach(function (m) { kinds[m.kind] = m.kind === "disclosure" ? "Disclosure date" : (m.label || "Event"); });
+    Object.keys(kinds).forEach(function (k) {
+      const li = html("li");
+      li.appendChild(html("span", "bc-sw bc-sm-" + (k === "disclosure" ? "disclosure" : "event")));
+      li.appendChild(document.createTextNode(kinds[k]));
+      legend.appendChild(li);
+    });
+    extra.appendChild(legend);
+    if (c.note) extra.appendChild(html("p", "bc-warn", String(c.note)));
+    if (c.provenance) extra.appendChild(html("p", "bc-prov", String(c.provenance)));
+    return { svg: svg, extra: extra };
   }
 
   // ---- per-kind drawing ----------------------------------------------------------------
@@ -879,6 +1133,7 @@
       case "backtest_bars": part = drawBacktestBars(ctx); break;
       case "return_pair": part = drawReturnPair(ctx); break;
       case "rsi_gauge": part = drawRsiGauge(ctx); break;
+      case "price_series": part = drawPriceSeries(ctx); break;
       case "macro_tiles": part = { block: tiles(c.tiles || []) }; break;
       case "speech_topics": part = drawSpeechTopics(ctx); break;
       case "news_topics": part = drawNewsTopics(ctx); break;

@@ -53,7 +53,12 @@ def make_probe(client, model: str, api: str) -> Callable[[], str]:
 
 def _last_price_date() -> str | None:
     try:
-        dates = [s.last_date for s in snapshot.load_manifest().series if s.rows > 0]
+        # the last STOCK price date: the index series run a few days longer
+        dates = [
+            s.last_date
+            for s in snapshot.load_manifest().series
+            if s.rows > 0 and s.symbol not in snapshot.INDEX_SYMBOLS
+        ]
     except Exception:  # noqa: BLE001 - the band then shows the reference date
         return None
     return max(dates) if dates else None

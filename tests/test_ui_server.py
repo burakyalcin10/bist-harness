@@ -763,3 +763,95 @@ def test_select_model_while_busy_is_409(live):
 def test_models_endpoint_without_a_choice_is_404(live):
     lv = live()
     assert lv.json("GET", "/api/models")[0] == 404
+
+
+def test_the_band_data_end_is_the_last_stock_price_date_not_the_index_date(monkeypatch):
+    from bist_harness.data import snapshot
+
+    series = (
+        snapshot.SeriesInfo("THYAO", 10, "2020-01-02", "2026-11-13", "x"),
+        snapshot.SeriesInfo("AKBNK", 10, "2020-01-02", "2026-11-12", "x"),
+        snapshot.SeriesInfo("XU100", 10, "2020-01-02", "2026-11-16", "x"),
+        snapshot.SeriesInfo("XBANK", 10, "2020-01-02", "2026-11-16", "x"),
+    )
+    manifest = snapshot.Manifest("snap", "t", "src", "2020-01-01", series)
+    monkeypatch.setattr(snapshot, "load_manifest", lambda *a, **k: manifest)
+    assert ui_main._last_price_date() == "2026-11-13"
+
+
+# --- GET /api/series ---------------------------------------------------------------------------
+def _stored_price_analysis(conn, today="2024-06-28"):
+    a = _analysis()
+    a.intent = {"scenario": "PRICE_SUMMARY", "language": "en", "ticker": "THYAO"}
+    a.today = today
+    args = {"ticker": "THYAO", "start": "2024-01-02", "end": "2024-12-31"}
+    session.record_call(
+        a, state="X", tool="get_stock_history", arguments=args, output={**args, "result_id": "r1"}
+    )
+    session.save(a, conn)
+    return a
+
+
+def test_series_endpoint_serves_the_stored_analysis(live, tmp_path, monkeypatch):
+    from bist_harness.ui import series
+
+    from .synth import ohlcv
+
+    monkeypatch.setattr(series, "_history", lambda symbol: ohlcv(1500, seed=3))
+    monkeypatch.setattr(series, "_snapshot_id", lambda: "snap-x")
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        _stored_price_analysis(conn)
+        conn.close()
+        lv = live(store=lambda: db.connect(session._store_path()))
+        status, headers, body = lv.request("GET", "/api/series?analysis=a1")
+        data = json.loads(body)
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert headers["Content-Security-Policy"] == CSP
+    assert data["provenance"] == "Data: price snapshot snap-x"
+    assert data["last_date"] <= TODAY and data["last_date"] <= "2024-06-28"  # analysis.today caps
+    assert data["shown_points"] <= 600
+
+
+def test_series_endpoint_unknown_and_missing_analysis_is_404(live, tmp_path):
+    with synthetic(tmp_path):
+        lv = live(store=lambda: db.connect(session._store_path()))
+        assert lv.request("GET", "/api/series?analysis=AN-nope")[0] == 404
+        assert lv.request("GET", "/api/series")[0] == 404
+
+
+def test_series_endpoint_checks_host_and_ignores_free_parameters(live, tmp_path, monkeypatch):
+    from bist_harness.ui import series
+
+    from .synth import ohlcv
+
+    seen = []
+    monkeypatch.setattr(series, "_history", lambda s: seen.append(s) or ohlcv(1500, seed=3))
+    monkeypatch.setattr(series, "_snapshot_id", lambda: "snap-x")
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        _stored_price_analysis(conn)
+        conn.close()
+        lv = live(store=lambda: db.connect(session._store_path()))
+        assert lv.request("GET", "/api/series?analysis=a1", host="evil.example:80")[0] == 421
+        assert (
+            lv.request("GET", "/api/series?analysis=a1", headers={"Origin": "http://evil.example"})[
+                0
+            ]
+            == 403
+        )
+        status, data = lv.json("GET", "/api/series?analysis=a1&ticker=AKBNK&end=2030-01-01")
+    assert status == 200 and set(seen) == {"THYAO"}
+    assert data["ticker"] == "THYAO" and data["last_date"] <= "2024-06-28"
+
+
+def test_series_endpoint_without_a_price_chart_is_null(live, tmp_path):
+    with synthetic(tmp_path):
+        conn = db.connect(session._store_path())
+        a = _analysis()
+        a.intent = {"scenario": "MACRO_CONTEXT", "language": "en"}
+        session.save(a, conn)
+        conn.close()
+        lv = live(store=lambda: db.connect(session._store_path()))
+        status, data = lv.json("GET", "/api/series?analysis=a1")
+    assert (status, data) == (200, None)

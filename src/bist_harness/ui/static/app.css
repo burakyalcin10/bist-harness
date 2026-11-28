@@ -330,3 +330,9 @@ svg text { font-family: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* price series above the main chart */
+.hseries { margin-bottom: 18px; }
+.hstitle { font-weight: 600; margin-bottom: 2px; }
+.hschart { min-width: 0; }
+time.date { white-space: nowrap; }

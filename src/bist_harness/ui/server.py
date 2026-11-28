@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .. import demo
 from ..harness import replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
-from . import labels, view
+from . import labels, series, view
 from .jobs import Busy, JobRunner
 from .models import ModelChoice
 
@@ -227,7 +227,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         self._dispatch(
-            {"/api/status": self._status, "/api/stream": self._stream, "/api/models": self._models}
+            {
+                "/api/status": self._status,
+                "/api/stream": self._stream,
+                "/api/models": self._models,
+                "/api/series": self._series,
+            }
         )
 
     def do_POST(self) -> None:  # noqa: N802
@@ -298,6 +303,25 @@ class _Handler(BaseHTTPRequestHandler):
                 "chips": [list(chip) for chip in labels.CHIPS],
             },
         )
+
+    def _series(self) -> None:
+        """The display series of one stored analysis (its own ticker, period and scenario).
+
+        There are no ticker or date parameters: only ``analysis`` is read from the query. The
+        body is ``null`` when the scenario has no price chart.
+        """
+        analysis_id = (parse_qs(urlsplit(self.path).query).get("analysis") or [""])[0]
+        if not analysis_id.strip():
+            self._error(404, "unknown_analysis")
+            return
+        conn = self.server.store()
+        try:
+            analysis = self._load({"analysis_id": analysis_id}, conn)
+        finally:
+            conn.close()
+        if analysis is None:
+            return
+        self._json(200, series.build_series(analysis, today=self.server.today))
 
     def _models(self) -> None:
         if self.server.models is None:

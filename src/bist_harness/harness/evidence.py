@@ -328,12 +328,12 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "The {strategy} strategy return minus the index return was {excess_vs_xu100_pct} points (negative means below the index).",
     ),
     ("run_backtest", "by_period.win_rate_pct"): _t(
-        "{strategy} stratejisinin test döneminde {trades} işlemin kazanan oranı %{win_rate_pct}.",
-        "In the test period the share of winning trades of the {strategy} strategy over {trades} trades was {win_rate_pct}%.",
+        "Dönemin örneklem dışı kısmında {strategy} stratejisinin {trades} işlemlik kazanan oranı %{win_rate_pct}.",
+        "In the out-of-sample part of the period the share of winning trades of the {strategy} strategy over {trades} trades was {win_rate_pct}%.",
     ),
     ("run_backtest", "by_period.average_trade_return_pct"): _t(
-        "{strategy} stratejisinin test döneminde işlem başına ortalama getirisi %{average_trade_return_pct}.",
-        "In the test period the average return per trade of the {strategy} strategy was {average_trade_return_pct}%.",
+        "Dönemin örneklem dışı kısmında {strategy} stratejisinin işlem başına ortalama getirisi %{average_trade_return_pct}.",
+        "In the out-of-sample part of the period the average return per trade of the {strategy} strategy was {average_trade_return_pct}%.",
     ),
 }
 

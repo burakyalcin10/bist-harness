@@ -230,7 +230,7 @@ def test_the_phrases_come_from_the_templates(monkeypatch):
         },
     }
     monkeypatch.setattr(qc, "TEMPLATES", reworded)
-    assert qc._test_period_phrases() == ("test devre", "the test period")
+    assert qc._test_period_phrases() == ("test donem", "the test period", "test devre")
 
 
 # --- dedupe -------------------------------------------------------------------------------------------
@@ -382,3 +382,9 @@ def test_cli_writes_the_report_and_the_sample_and_leaves_the_data_alone(records,
     sample = (tmp_path / "review-sample.md").read_text(encoding="utf-8")
     assert sample.count("\n## ") == 10 and "**Question:**" in sample
     assert (tmp_path / "train.jsonl").read_bytes() == before
+
+
+def test_the_out_of_sample_wording_is_caught_as_a_test_period_phrase():
+    # the evidence templates say "out-of-sample part of the period" / "örneklem dışı kısmında"
+    assert any("out of sample part" in p for p in qc.TEST_PERIOD_PHRASES)
+    assert any("orneklem disi" in p for p in qc.TEST_PERIOD_PHRASES)
