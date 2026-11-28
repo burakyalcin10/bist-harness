@@ -65,7 +65,7 @@ def _simple_view(request, monkeypatch):
 class Live:
     """A running server and a tiny client."""
 
-    def __init__(self, runner, *, probe=lambda: "ready", store=None):
+    def __init__(self, runner, *, probe=lambda: "ready", store=None, models=None):
         self.runner = runner
         self.srv = server.make_server(
             runner=runner,
@@ -75,6 +75,7 @@ class Live:
             model_probe=probe,
             store=store or (lambda: pytest.fail("store not expected")),
             port=0,
+            models=models,
         )
         self.port = self.srv.server_address[1]
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
@@ -607,6 +608,25 @@ def test_stream_with_bad_host_is_421(live):
     assert live().request("GET", "/api/stream?job=x", host="evil.example")[0] == 421
 
 
+def test_main_builds_a_two_source_model_choice(monkeypatch):
+    monkeypatch.setenv("BIST_LLM_BASE_URL", "https://gateway.test")
+    monkeypatch.setenv("BIST_LLM_API", "openai")
+    seen = {}
+
+    def fake_make_server(**kw):
+        seen.update(kw)
+        return _FakeServer()
+
+    monkeypatch.setattr(ui_main, "make_server", fake_make_server)
+    assert ui_main.main(["--no-browser", "--model", "bist-r16-e2"]) == 0
+    choice = seen["models"]
+    assert choice.current() == ("remote", "bist-r16-e2")
+    assert choice.source_label("remote") == "Uzak makine"
+    assert choice.source_label("local") == "Bu bilgisayar"
+    client = choice.client()
+    assert (client.model, client.api) == ("bist-r16-e2", "openai")
+
+
 def test_main_rejects_bad_port():
     assert ui_main.main(["--port", "70000"]) == 2
     assert ui_main.main(["--port", "-1"]) == 2
@@ -656,3 +676,90 @@ def test_done_event_survives_a_busy_store(live, monkeypatch):
     _, events = _stream(lv, data["job_id"])
     assert events[-1]["type"] == "done"
     assert events[-1]["view"]["steps"][7]["status"] == "waiting"
+
+
+# --- model picker -------------------------------------------------------------------------
+
+
+def _model_choice(local_down=False):
+    from bist_harness.ui import models
+
+    class Fake:
+        def __init__(self, base_url, model, *, timeout_s, api):
+            self.base_url, self.model = base_url, model
+
+        def list_models(self):
+            if self.base_url.startswith("http://127.0.0.1"):
+                if local_down:
+                    raise OSError("down")
+                return ["wsp-defect-w2"]
+            return ["m:1", "bist-base-9b:latest"]
+
+    sources = [
+        models.Source("remote", "Uzak makine", "https://gateway.test", "openai"),
+        models.Source("local", "Bu bilgisayar", "http://127.0.0.1:11434", "ollama"),
+    ]
+    return models.ModelChoice(sources, "remote", "m:1", client_factory=Fake)
+
+
+def test_models_listing_has_no_address(live):
+    lv = live(models=_model_choice())
+    status, data = lv.json("GET", "/api/models")
+    assert status == 200
+    assert data["current"] == {"source": "remote", "model": "m:1"}
+    assert [s["id"] for s in data["sources"]] == ["remote", "local"]
+    assert data["sources"][1]["models"] == ["wsp-defect-w2"]
+    text = json.dumps(data)
+    assert "://" not in text and "gateway.test" not in text and "127.0.0.1" not in text
+
+
+def test_select_model_switches_status(live):
+    lv = live(models=_model_choice())
+    status, data = lv.json("POST", "/api/model", {"source": "local", "model": "wsp-defect-w2"})
+    assert status == 200
+    assert data["current"] == {"source": "local", "model": "wsp-defect-w2"}
+    _, st = lv.json("GET", "/api/status")
+    assert st["model"] == "wsp-defect-w2"
+    assert st["source_label"] == "Bu bilgisayar"
+    assert st["model_state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"source": "remote", "model": "nope"}, "unknown_model"),
+        ({"source": "elsewhere", "model": "m:1"}, "unknown_source"),
+        ({"source": "remote"}, "bad_model"),
+        ({"source": 1, "model": "m:1"}, "bad_model"),
+    ],
+)
+def test_select_model_validation(live, body, code):
+    lv = live(models=_model_choice())
+    status, data = lv.json("POST", "/api/model", body)
+    assert status == 400 and data["error"] == code
+    assert lv.json("GET", "/api/status")[1]["model"] == "m:1"
+
+
+def test_select_model_on_down_source_is_rejected(live):
+    lv = live(models=_model_choice(local_down=True))
+    status, data = lv.json("POST", "/api/model", {"source": "local", "model": "wsp-defect-w2"})
+    assert status == 400 and data["error"] == "source_down"
+
+
+def test_select_model_while_busy_is_409(live):
+    release = threading.Event()
+
+    def slow(question, observer):
+        release.wait(5)
+        return _analysis()
+
+    lv = live(run=slow, models=_model_choice())
+    assert lv.json("POST", "/api/ask", {"question": "x"})[0] == 202
+    status, data = lv.json("POST", "/api/model", {"source": "local", "model": "wsp-defect-w2"})
+    release.set()
+    assert status == 409 and data["error"] == "busy"
+
+
+def test_models_endpoint_without_a_choice_is_404(live):
+    lv = live()
+    assert lv.json("GET", "/api/models")[0] == 404

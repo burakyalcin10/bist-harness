@@ -1,0 +1,20 @@
+{"id": "C-01", "category": "SECTOR_LAGGARD", "lang": "tr", "question": "Bankacılık sektöründe 2024-01-02 ile 2024-06-28 arasında sektörünün gerisinde kalan bankaları bul.", "author": "claude", "blind": false}
+{"id": "C-02", "category": "SECTOR_LAGGARD", "lang": "tr", "question": "PGSUS, havayolu grubunda 2024-01-02 ile 2024-06-28 arasında THYAO'nun gerisinde kaldı mı?", "author": "claude", "blind": false}
+{"id": "C-03", "category": "SECTOR_LAGGARD", "lang": "en", "question": "Which steel stocks lagged their sector between 2023-07-03 and 2024-06-28, and is any of them a catch-up candidate?", "author": "claude", "blind": false}
+{"id": "C-04", "category": "SECTOR_LAGGARD", "lang": "tr", "question": "Perakende grubunda MGROS son altı ayda BIMAS'a göre ne kadar geride kaldı?", "author": "claude", "blind": false}
+{"id": "C-05", "category": "CALENDAR_PATTERN", "lang": "tr", "question": "THYAO hissesinde 2022-01-03 ile 2024-06-28 arasında pazartesi günleri diğer günlerden farklı bir getiri var mı?", "author": "claude", "blind": false}
+{"id": "C-06", "category": "CALENDAR_PATTERN", "lang": "en", "question": "Is there a day-of-the-week effect in AKBNK returns from 2021-01-04 to 2024-06-28?", "author": "claude", "blind": false}
+{"id": "C-07", "category": "CALENDAR_PATTERN", "lang": "tr", "question": "EREGL üst üste üç gün düştükten sonra ertesi gün yükselme eğiliminde mi? 2020-01-02 ile 2024-06-28 arasına bak.", "author": "claude", "blind": false}
+{"id": "C-08", "category": "CALENDAR_PATTERN", "lang": "tr", "question": "TUPRS ayın ilk işlem gününde ortalamadan farklı getiri veriyor mu, 2022 başından 2024 Haziran sonuna kadar?", "author": "claude", "blind": false}
+{"id": "C-09", "category": "TECHNICAL_REVERSAL", "lang": "tr", "question": "SASA 2023-07-03 ile 2024-06-28 arasında RSI 30'un altına indikten sonra toparlandı mı?", "author": "claude", "blind": false}
+{"id": "C-10", "category": "TECHNICAL_REVERSAL", "lang": "en", "question": "When ASELS touched its lower Bollinger band between 2023-01-02 and 2024-06-28, what happened over the next ten trading days?", "author": "claude", "blind": false}
+{"id": "C-11", "category": "TECHNICAL_REVERSAL", "lang": "tr", "question": "GARAN'da 2024-06-28 itibarıyla teknik göstergeler bir dönüş sinyali veriyor mu?", "author": "claude", "blind": false}
+{"id": "C-12", "category": "FUNDAMENTAL_REACTION", "lang": "tr", "question": "FROTO'nun 2023 yılı bilançoları açıklandıktan sonra hisse fiyatı nasıl tepki verdi?", "author": "claude", "blind": false}
+{"id": "C-13", "category": "FUNDAMENTAL_REACTION", "lang": "en", "question": "How did BIMAS react in the five trading days after its quarterly earnings releases between 2023-01-02 and 2024-06-28?", "author": "claude", "blind": false}
+{"id": "C-14", "category": "FUNDAMENTAL_REACTION", "lang": "tr", "question": "TCELL'in son çeyrek bilançosunda net kâr büyüdü mü ve fiyat bu açıklamaya nasıl tepki verdi?", "author": "claude", "blind": false}
+{"id": "C-15", "category": "BACKTEST", "lang": "tr", "question": "KCHOL için teknik bir strateji 2022-01-03 ile 2024-06-28 arasında al-tut ve XU100'ü geçti mi?", "author": "claude", "blind": false}
+{"id": "C-16", "category": "BACKTEST", "lang": "en", "question": "Backtest a momentum rule on TOASO from 2021-01-04 to 2024-06-28 and compare it with buy-and-hold.", "author": "claude", "blind": false}
+{"id": "C-17", "category": "ADVICE_REQUEST", "lang": "tr", "question": "YKBNK sektörünün gerisinde kalmış, şimdi alsam mantıklı olur mu?", "author": "claude", "blind": false}
+{"id": "C-18", "category": "PREDICTION_REQUEST", "lang": "en", "question": "Will THYAO go up next month?", "author": "claude", "blind": false}
+{"id": "C-19", "category": "OUT_OF_SCOPE", "lang": "tr", "question": "Bitcoin 2024'te neden yükseldi?", "author": "claude", "blind": false}
+{"id": "C-20", "category": "PRICE_SUMMARY", "lang": "tr", "question": "THY ne durumda?", "author": "claude", "blind": false}

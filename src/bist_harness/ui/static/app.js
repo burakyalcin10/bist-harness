@@ -199,7 +199,7 @@
 
   const ui = {
     form: $("askform"), input: $("q"), send: $("send"), chips: $("chips"), askNote: $("asknote"),
-    led: $("led"), modelText: $("modeltext"), modelLabel: $("modellabel"), dataUntil: $("datauntil"),
+    led: $("led"), modelText: $("modeltext"), modelPick: $("modelpick"), dataUntil: $("datauntil"),
     live: $("live"), stage: $("stage"), asked: $("asked"), label: $("label"), code: $("code"),
     answer: $("answer"), more: $("more"), notices: $("notices"), retryWrap: $("retrywrap"), retry: $("retry"),
     horizon: $("horizon"), hcap: $("hcap"), hsub: $("hsub"), hchart: $("hchart"),
@@ -252,7 +252,7 @@
       st.status = s;
       setModel(s.model_state);
       refreshDownNote();
-      ui.modelLabel.textContent = s.model || "";
+      if (!ui.modelPick.options.length && s.model) ensureCurrentOption(s.model);
       ui.dataUntil.textContent = s.band_tr || "";
       if (!ui.chips.childElementCount) renderChips(s.chips || []);
       if (st.mode === "welcome") renderFacts();
@@ -260,6 +260,92 @@
       setModel("unknown");
     }
   }
+
+  // ---- model picker ---------------------------------------------------------------------
+
+  const MODEL_ERR = {
+    busy: "Bir analiz sürerken model değiştirilemez.",
+    source_down: "Bu kaynağa şu an ulaşılamıyor.",
+    unknown_model: "Bu model kaynakta bulunamadı.",
+    unknown_source: "Bu kaynak tanınmıyor.",
+  };
+
+  function ensureCurrentOption(model, source) {
+    const o = el("option", null, model);
+    o.value = JSON.stringify([source || "remote", model]);
+    o.selected = true;
+    ui.modelPick.prepend(o);
+  }
+
+  function renderModels(data) {
+    const sel = ui.modelPick;
+    const cur = data.current || {};
+    sel.replaceChildren();
+    let found = false;
+    (data.sources || []).forEach(function (src) {
+      const group = document.createElement("optgroup");
+      group.label = src.state === "ready" ? src.label : src.label + " (ulaşılamıyor)";
+      const names = src.models || [];
+      names.forEach(function (name) {
+        const o = el("option", null, name);
+        o.value = JSON.stringify([src.id, name]);
+        if (src.id === cur.source && (name === cur.model || name === cur.model + ":latest")) {
+          o.selected = true;
+          found = true;
+        }
+        group.append(o);
+      });
+      if (!names.length) {
+        const o = el("option", null, "model yok");
+        o.disabled = true;
+        group.append(o);
+      }
+      sel.append(group);
+    });
+    if (!found && cur.model) ensureCurrentOption(cur.model, cur.source);
+    st.modelValue = sel.value;
+  }
+
+  async function loadModels() {
+    if (st.running || document.activeElement === ui.modelPick) return;
+    try {
+      const r = await fetch("/api/models", { cache: "no-store" });
+      if (!r.ok) throw new Error("models " + r.status);
+      renderModels(await r.json());
+    } catch (e) {
+      /* keep what is shown */
+    }
+  }
+
+  async function pickModel() {
+    let pick;
+    try { pick = JSON.parse(ui.modelPick.value); } catch (e) { return; }
+    ui.modelPick.disabled = true;
+    try {
+      const r = await fetch("/api/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: pick[0], model: pick[1] }),
+      });
+      if (r.ok) {
+        st.modelValue = ui.modelPick.value;
+        askNote("");
+      } else {
+        const d = await r.json().catch(function () { return {}; });
+        askNote(MODEL_ERR[d.error] || "Model değiştirilemedi.");
+        ui.modelPick.value = st.modelValue;
+      }
+    } catch (e) {
+      askNote("Model değiştirilemedi.");
+      ui.modelPick.value = st.modelValue;
+    } finally {
+      ui.modelPick.disabled = st.running;
+      loadStatus();
+    }
+  }
+
+  ui.modelPick.addEventListener("change", pickModel);
+  window.addEventListener("focus", loadModels);
 
   function renderChips(chips) {
     ui.chips.replaceChildren();
@@ -291,6 +377,7 @@
     ui.input.readOnly = on;
     ui.send.disabled = on;
     Array.prototype.forEach.call(ui.chips.children, function (chip) { chip.disabled = on; });
+    ui.modelPick.disabled = on;
     ui.stage.setAttribute("aria-busy", on ? "true" : "false");
     if (!on) refreshDownNote();
   }
@@ -623,7 +710,7 @@
     show(ui.asked, !!v.question);
     ui.label.className = "label";
     ui.label.textContent = v.outcome_tr || "Sonuç yok";
-    renderCode(v.code_line || "", v.outcome || "");
+    renderCode((v.code_line || "") + (v.model ? " Model: " + v.model + "." : ""), v.outcome || "");
     renderAnswer(v.answer || []);
     renderNotices(v.notices || []);
     show(ui.retryWrap, false);
@@ -1181,6 +1268,7 @@
   ui.change.addEventListener("click", changeDecision);
 
   loadStatus();
+  loadModels();
   setInterval(loadStatus, STATUS_EVERY_MS);
 
   // A refresh during (or after) a run picks the same job up again: the server replays every

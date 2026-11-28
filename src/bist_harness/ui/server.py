@@ -23,6 +23,7 @@ from ..harness import replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
 from . import labels, view
 from .jobs import Busy, JobRunner
+from .models import ModelChoice
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 16 * 1024
@@ -72,10 +73,12 @@ class UIServer(ThreadingHTTPServer):
         constrained_tools: bool,
         model_probe: Callable[[], str],
         store: Callable[[], sqlite3.Connection],
+        models: ModelChoice | None = None,
     ) -> None:
         super().__init__(address, _Handler)
         self.runner = runner
-        self.model_label = model_label
+        self._model_label = model_label
+        self.models = models
         self.today = today
         self.constrained_tools = constrained_tools
         self.store = store
@@ -83,13 +86,27 @@ class UIServer(ThreadingHTTPServer):
         self._probe_lock = threading.Lock()
         self._probed: tuple[float, str] | None = None
 
+    @property
+    def model_label(self) -> str:
+        return self.models.label() if self.models else self._model_label
+
+    def source_label(self) -> str | None:
+        if self.models is None:
+            return None
+        source_id = self.models.current()[0]
+        return self.models.source_label(source_id)
+
+    def forget_probe(self) -> None:
+        with self._probe_lock:
+            self._probed = None
+
     def model_state(self) -> str:
         """The cached model probe result (20 s); a failing probe counts as ``down``."""
         with self._probe_lock:
             now = time.monotonic()
             if self._probed is None or now - self._probed[0] > PROBE_TTL:
                 try:
-                    state = self._probe()
+                    state = self.models.probe() if self.models else self._probe()
                 except Exception:  # noqa: BLE001 - any failure means the model is unreachable
                     state = "down"
                 if state not in MODEL_STATES:
@@ -107,6 +124,7 @@ def make_server(
     model_probe: Callable[[], str],
     store: Callable[[], sqlite3.Connection],
     port: int = 8765,
+    models: ModelChoice | None = None,
 ) -> UIServer:
     """The server, bound to 127.0.0.1 only; ``OSError`` when the port is taken."""
     return UIServer(
@@ -117,6 +135,7 @@ def make_server(
         constrained_tools=constrained_tools,
         model_probe=model_probe,
         store=store,
+        models=models,
     )
 
 
@@ -207,11 +226,18 @@ class _Handler(BaseHTTPRequestHandler):
                 pass
 
     def do_GET(self) -> None:  # noqa: N802
-        self._dispatch({"/api/status": self._status, "/api/stream": self._stream})
+        self._dispatch(
+            {"/api/status": self._status, "/api/stream": self._stream, "/api/models": self._models}
+        )
 
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch(
-            {"/api/ask": self._ask, "/api/review": self._review, "/api/replay": self._replay}
+            {
+                "/api/ask": self._ask,
+                "/api/review": self._review,
+                "/api/replay": self._replay,
+                "/api/model": self._select_model,
+            }
         )
 
     def _body(self) -> dict | None:
@@ -266,11 +292,43 @@ class _Handler(BaseHTTPRequestHandler):
                 "model_state": srv.model_state(),
                 "today": srv.today,
                 "band_tr": labels.band_tr(srv.today, srv.runner.data_until),
+                "source_label": srv.source_label(),
                 "constrained_tools": srv.constrained_tools,
                 "busy": srv.runner.busy,
                 "chips": [list(chip) for chip in labels.CHIPS],
             },
         )
+
+    def _models(self) -> None:
+        if self.server.models is None:
+            self._error(404, "not_found")
+            return
+        self._json(200, self.server.models.listing())
+
+    def _select_model(self) -> None:
+        models = self.server.models
+        if models is None:
+            self._error(404, "not_found")
+            return
+        data = self._body()
+        if data is None:
+            return
+        source, model = data.get("source"), data.get("model")
+        if not isinstance(source, str) or not isinstance(model, str) or not model.strip():
+            self._error(400, "bad_model")
+            return
+        with self.server.runner.exclusive() as ok:
+            if not ok:
+                self._error(409, "busy")
+                return
+            try:
+                models.select(source, model.strip())
+            except ValueError as exc:
+                self._error(400, str(exc))
+                return
+        self.server.forget_probe()
+        source_id, current = models.current()
+        self._json(200, {"current": {"source": source_id, "model": current}})
 
     def _ask(self) -> None:
         data = self._body()

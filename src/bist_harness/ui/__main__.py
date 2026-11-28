@@ -22,6 +22,7 @@ from ..llm.client import OllamaClient
 from ..storage import db
 from . import labels
 from .jobs import JobRunner
+from .models import LOCAL_OLLAMA_URL, ModelChoice, Source
 from .server import make_server
 
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -78,6 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     probe_client = OllamaClient(
         settings.llm_base_url, client.model, timeout_s=5.0, api=settings.llm_api
     )
+    choice = ModelChoice(
+        [
+            Source("remote", "Uzak makine", settings.llm_base_url, settings.llm_api),
+            Source("local", "Bu bilgisayar", LOCAL_OLLAMA_URL, "ollama"),
+        ],
+        "remote",
+        client.model,
+        client_factory=OllamaClient,
+    )
     constrained = args.constrained_tools
 
     def run(question, observer):
@@ -85,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return demo.run_question(
                 question,
-                client=client,
+                client=choice.client(),  # the model chosen when the job starts
                 conn=conn,
                 call_tool=run_eval._server_call_tool,
                 today=args.today,
@@ -105,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             model_probe=make_probe(probe_client, client.model, settings.llm_api),
             store=lambda: db.connect(session._store_path()),
             port=args.port,
+            models=choice,
         )
     except OSError:
         print(f"error: port {args.port} is not available", file=sys.stderr)

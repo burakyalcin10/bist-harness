@@ -82,6 +82,13 @@ header { display: flex; align-items: center; gap: 28px; padding: 20px 48px 18px;
 .brand { font: 600 20px/1 var(--display); letter-spacing: .3px; }
 .nav { margin-left: auto; display: flex; align-items: center; gap: 26px; font-size: 14.5px; color: var(--on-navy-2); }
 .modelstate { display: flex; align-items: center; gap: 8px; color: var(--on-navy); }
+.modelpick { position: relative; display: flex; }
+.modeltext-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.modelpick select { max-width: 260px; min-height: 34px; padding: 6px 30px 6px 10px; font: 500 14px var(--text); color: var(--on-navy); background: rgba(247, 245, 242, .06); border: 1px solid rgba(247, 245, 242, .24); border-radius: 0; appearance: none; cursor: pointer; }
+.modelpick::after { content: ""; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; border-right: 1.5px solid var(--on-navy); border-bottom: 1.5px solid var(--on-navy); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.modelpick select:hover { border-color: rgba(247, 245, 242, .5); }
+.modelpick select:disabled { opacity: .55; cursor: default; }
+.modelpick option, .modelpick optgroup { color: var(--navy); background: var(--white); }
 .led { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #5FBF8A; box-shadow: 0 0 0 3px rgba(95, 191, 138, .18); }
 .led.bad { background: #E07A7A; box-shadow: 0 0 0 3px rgba(224, 122, 122, .2); }
 .led.unknown { background: #8D98AA; box-shadow: 0 0 0 3px rgba(141, 152, 170, .2); }
