@@ -161,3 +161,29 @@ Burak asked for real time-series charts like a Bollinger-band reversal chart (pr
 - **Format:** dates in chrome and captions read "28 June 2024", following the UI language.
 - **Evidence sentences:** these come from the harness. If they carry ISO dates, the UI may render the date tokens readably, but the sentence text must not be changed. Rule on this inside the task: display formatting only, so the validator's committed text stays as it is.
 - **Today:** the UI runs with `--today 2026-11-28` (decision above), so the band reads "Reference date 28 November 2026, data to 13 November 2026".
+
+### Task 8: Sector fill and sharper openings (from the Task 4 example run)
+The example run showed three problems:
+- "Which banks lagged the banking sector…" ended UNKNOWN_SECTOR, because the model left the sector empty. This is the instructor's own phrasing ("Sektörünün gerisinde kalan bankaları bul").
+- The backtest answer opens with the trade count.
+- The weekday answer opens with "best weekday" instead of the asked comparison.
+
+**Files:**
+- Modify: `src/bist_harness/harness/intent.py` (sector fill)
+- Modify: `src/bist_harness/harness/evidence.py` (item order inside a call for BACKTEST and CALENDAR_PATTERN)
+- Test: `tests/test_intent.py`, `tests/test_evidence*.py`
+
+**Sector fill** (mirrors the Task 1 ticker fill):
+- **When it fills:** the model's sector is null, the scenario is SECTOR_LAGGARD, the ticker is null, and the question names exactly one sector through `SECTOR_WORDS`. The sector is then filled and recorded in `grounded["sector"] == [None, group]`.
+- **When it does not:** zero or two named sectors, or a named ticker.
+- **Tests:**
+  - "Which banks lagged the banking sector between 2025-07-01 and 2025-09-30?" with a null model sector gives Banking.
+  - "Bankacılık sektöründe geride kalan hisseler" gives Banking.
+  - A two-sector question stays null.
+
+**Order inside a call:**
+- BACKTEST: the strategy-vs-buy-and-hold and strategy-vs-XU100 comparison items come before the trade count.
+- CALENDAR_PATTERN: the pattern's edge and its significance come before "best weekday".
+- `MINIMUM` stays unchanged, labels are renumbered, and the Task 2 tests still hold.
+
+**After the change:** rerun `scripts/run_examples.py` once against the real model. Keep the old run folder and report a before/after first-sentence table.
