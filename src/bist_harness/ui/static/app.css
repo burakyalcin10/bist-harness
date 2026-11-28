@@ -180,6 +180,10 @@ a.ref:focus-visible { outline-offset: 2px; clip-path: none; }
 .notice li { padding-left: 14px; position: relative; }
 .notice li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: currentColor; opacity: .5; }
 .notice code { font: 500 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; background: rgba(255, 255, 255, .7); padding: 1px 5px; overflow-wrap: anywhere; }
+.notice li.orig { padding-left: 0; font-size: 13.5px; color: var(--slate-ink); }
+.notice li.orig::before { display: none; }
+.notice li.orig summary { cursor: pointer; width: fit-content; }
+.notice li.orig span { display: block; margin-top: 2px; overflow-wrap: anywhere; }
 .retry { margin-top: 24px; }
 
 /* ---- trace: eight steps ------------------------------------------------------------------- */
@@ -265,6 +269,7 @@ svg text { font-family: var(--text); }
 .replay b { color: var(--green-ink); }
 .replay b.bad { color: var(--red-ink); }
 .replay.err { color: var(--red-ink); }
+.replay .tech { display: block; margin-top: 2px; font-size: 12.5px; color: var(--slate-ink); overflow-wrap: anywhere; }
 .btn {
   font: 600 15px var(--text); padding: 12px 22px; border: 0; cursor: pointer; color: var(--navy); background: var(--ivory); box-shadow: inset 0 0 0 1px var(--border); transition: background .2s;
   --cut: 10px; clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));

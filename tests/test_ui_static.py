@@ -81,3 +81,49 @@ def test_text_is_never_inserted_as_html():
                 assert name not in line, line
     assert not re.search(r"""setAttribute\(\s*["']style["']""", source)
     assert not re.search(r"""\bstyle\s*=\s*["']""", source)
+
+
+def _function(source: str, name: str) -> str:
+    """The text of ``function name(`` up to the next function of the module."""
+    start = source.index(f"function {name}(")
+    end = source.find("\n  function ", start + 1)
+    end = min(e for e in (end, source.find("\n  async function ", start + 1)) if e > 0)
+    return source[start:end]
+
+
+def test_a_drawing_error_cannot_lock_the_page():
+    charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
+    draw = _function(charts_js, "draw")
+    assert "try {" in draw and "catch" in draw  # a failing kind falls back to the table
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    done = _function(app, "onDone")
+    assert "try {" in done and "catch" in done and "finally" in done
+    assert "store(null)" in done  # a done view that cannot be drawn is not resumed again
+    assert "lock(false)" in done
+    assert "try {" in _function(app, "drawChart")  # every BistCharts.draw call is guarded
+    assert app.count("BistCharts.draw(") == 1
+
+
+def test_page_keeps_tool_errors_and_starts_with_step_one_active():
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "error: t.error || null" in _function(app, "renderView")
+    assert "st.active = 1" in _function(app, "startJob")
+    assert 's.detail.replace(" ("' not in app  # the gate tag reads v.gate.status, not text
+
+
+def test_down_model_note_does_not_block_asking():
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    note = (
+        "Yerel modele şu an ulaşılamıyor; soru gönderilirse yaklaşık 5 dakika sonra "
+        "'Modele ulaşılamadı' görünebilir."
+    )
+    assert note in app
+    ask = _function(app, "ask")
+    assert "downNote()" in ask and "model_state" not in ask  # a note only, never a block
+
+
+def test_demo_doc_states_what_is_true_about_offline_use():
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "demo.md").read_text(encoding="utf-8")
+    assert "çevrimdışı çalışır" not in doc
+    assert "internete istek göndermez" in doc
+    assert "K-090" in doc

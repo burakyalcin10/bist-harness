@@ -89,11 +89,15 @@ Seçenekler:
 - `--constrained-tools`: kısıtlı araç çağrısı (K-101); varsayılan kapalı.
 - `--no-browser`: tarayıcıyı kendiliğinden açma.
 
-Model kapalıysa sayfanın üstündeki nokta kırmızı olur; soru sorulursa `MODEL_UNAVAILABLE`
-görünür. Yedek komut: `python -m bist_harness.demo --replay data/demo/prova-2.jsonl`.
+Model kapalıysa sayfanın üstündeki nokta kırmızı olur ve soru kutusunun altında bir not
+çıkar: soru yine gönderilebilir, yaklaşık 5 dakika sonra `MODEL_UNAVAILABLE` ("Modele
+ulaşılamadı") görünebilir. Yedek komut: `python -m bist_harness.demo --replay data/demo/prova-2.jsonl`.
 
-Aynı anda tek soru çalışır; ikincisi beklemeden reddedilir. Sayfa dış adrese hiç istek
-göndermez (CSP yalnız kendi kaynağına izin verir), çevrimdışı çalışır.
+Aynı anda tek soru çalışır; ikincisi beklemeden reddedilir. Sayfa internete istek göndermez:
+CSP yalnız kendi kaynağına izin verir (28 Kasım'da tarayıcıda doğrulandı). Model ise bu
+bilgisayarda ya da öğrencinin kendi makinesinde çalışır; model başka makinedeyse o makineye
+ağ gerekir. Wi-Fi kapalı deneme (K-090, madde 2) henüz yapılmadı; yapılana kadar
+"internetsiz çalışır" denmez.
 
 ## `--facts`
 

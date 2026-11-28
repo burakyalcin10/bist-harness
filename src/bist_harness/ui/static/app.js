@@ -46,6 +46,9 @@
   const BUSY_LATER = "Bir analiz sürüyor; bitince yeniden deneyin.";
   const DB_BUSY = "Veritabanı meşgul, birazdan yeniden deneyin.";
   const NO_REPLAY = "Tekrar oynatılacak araç çağrısı yok";
+  // spec 10: asking stays possible when the model is down (the backup path must stay reachable)
+  const DOWN_NOTE = "Yerel modele şu an ulaşılamıyor; soru gönderilirse yaklaşık 5 dakika sonra 'Modele ulaşılamadı' görünebilir.";
+  const VALIDATOR_ORIGINAL = "Doğrulayıcının özgün iletisi: "; // view.VALIDATOR_ORIGINAL
   const MAX_PARAGRAPHS = 8;
   const STATUS_EVERY_MS = 30000;
   const RETRY_AFTER_MS = 1500;
@@ -248,6 +251,7 @@
       const s = await r.json();
       st.status = s;
       setModel(s.model_state);
+      refreshDownNote();
       ui.modelLabel.textContent = s.model || "";
       ui.dataUntil.textContent = s.data_until_tr || "";
       if (!ui.chips.childElementCount) renderChips(s.chips || []);
@@ -288,11 +292,24 @@
     ui.send.disabled = on;
     Array.prototype.forEach.call(ui.chips.children, function (chip) { chip.disabled = on; });
     ui.stage.setAttribute("aria-busy", on ? "true" : "false");
+    if (!on) refreshDownNote();
   }
 
   function askNote(text) {
     ui.askNote.textContent = text || "";
     show(ui.askNote, !!text);
+  }
+
+  // The note under the question box while the model is unreachable; it never blocks asking.
+  function downNote() {
+    return st.status && st.status.model_state === "down" ? DOWN_NOTE : "";
+  }
+
+  // The down note comes and goes with the model state (status poll, end of a run); any other
+  // note under the question box is left alone.
+  function refreshDownNote() {
+    const note = ui.askNote.hidden ? "" : ui.askNote.textContent;
+    if (!st.running && (note === "" || note === DOWN_NOTE)) askNote(downNote());
   }
 
   // ---- welcome ----------------------------------------------------------------------------
@@ -342,7 +359,7 @@
       ui.input.focus();
       return;
     }
-    askNote("");
+    askNote(downNote()); // a down model is only noted; the question still goes out
     lock(true);
     let r;
     try {
@@ -379,8 +396,9 @@
     st.resumed = resumed;
     st.gotEvent = false;
     st.seenCalls = new Set();
-    st.steps = STEP_NAMES.map(function (name) { return { name: name, status: "wait", detail: "", tools: [], labels: [] }; });
-    st.active = null;
+    st.steps = STEP_NAMES.map(function (name) { return { name: name, status: "wait", detail: "", code: "", tools: [], labels: [] }; });
+    // The first model call (intent) gives no event for a while: step 1 works from the start.
+    st.active = 1;
     st.gate = null;
     st.view = null;
     st.mode = "running";
@@ -500,14 +518,27 @@
     // The automatic replay takes the harness lock: the ask controls stay locked until it ends,
     // so a chip click right after `done` does not meet a 409.
     finish(replayNow);
-    renderView(v);
-    announce("Analiz bitti");
-    if (replayNow) {
-      runReplay(v.analysis_id).finally(function () { if (st.finished) lock(false); });
-    } else if (earlier) {
-      showReplay(earlier, false); // already replayed before a refresh: no second run
-    } else if (v.reviewable) {
-      ui.replay.textContent = NO_REPLAY;
+    let replaying = false;
+    try {
+      renderView(v);
+      announce("Analiz bitti");
+      if (replayNow) {
+        replaying = true;
+        runReplay(v.analysis_id)
+          .catch(function () { replayText(["Tekrar oynatma sonucu gösterilemedi."], "err"); })
+          .finally(function () { if (st.finished) lock(false); });
+      } else if (earlier) {
+        showReplay(earlier, false); // already replayed before a refresh: no second run
+      } else if (v.reviewable) {
+        ui.replay.textContent = NO_REPLAY;
+      }
+    } catch (e) {
+      // A view that cannot be drawn: say so, and do not resume this job on a refresh (the
+      // same view would fail again and keep the page locked).
+      store(null);
+      showError("Görünüm çizilemedi", "Analiz bitti ama sonuç bu sayfada gösterilemedi. Sayfayı yenileyip soruyu yeniden sorun.", st.lastQuestion);
+    } finally {
+      if (!replaying) lock(false);
     }
   }
 
@@ -545,17 +576,18 @@
       node.setAttribute("aria-hidden", "true");
       li.append(node, el("div", "t", s.name));
       const d = el("div", "d");
-      if (n === 3 && st.gate && s.detail) {
-        // Draft 7's coloured tag, in Turkish ("Uyarıyla geçti"); the code follows in small type
-        // and never breaks inside.
-        const word = s.detail.replace(" (" + st.gate + ")", "");
-        const tag = el("span", "tag", word || st.gate);
+      if (n === 3 && st.gate) {
+        // Draft 7's coloured tag, in Turkish ("Uyarıyla geçti"); the code (v.gate.status)
+        // follows in small type and never breaks inside.
+        const word = s.detail || st.gate;
+        const tag = el("span", "tag", word);
         if (st.gate === "PASS_WITH_WARNINGS") tag.classList.add("warn");
         else if (st.gate !== "PASS") tag.classList.add("bad");
         d.append(tag);
-        if (word && word !== st.gate) d.append(el("span", "tagcode", st.gate));
+        if (word !== st.gate) d.append(el("span", "tagcode", st.gate));
       } else {
         d.textContent = s.detail || STEP_DEFAULT_DETAIL[key] || "";
+        if (s.detail && s.code) d.append(el("span", "tagcode", s.code)); // "Strateji A", A_TECHNICAL
       }
       li.append(d);
       li.append(el("span", "sr", "Durum: " + (STEP_WORD[key] || key)));
@@ -604,7 +636,8 @@
         name: s.name || STEP_NAMES[i],
         status: s.status,
         detail: s.detail || "",
-        tools: (s.tools || []).map(function (t) { return { name: t.name, allowed: t.allowed !== false, error: null }; }),
+        code: s.code || "",
+        tools: (s.tools || []).map(function (t) { return { name: t.name, allowed: t.allowed !== false, error: t.error || null }; }),
         labels: s.labels || [],
       };
     });
@@ -714,11 +747,33 @@
       box.append(head);
       if (lines.length > 1) {
         const ul = el("ul");
-        lines.slice(1).forEach(function (line) { ul.append(el("li", null, line)); });
+        lines.slice(1).forEach(function (line) {
+          if (line.indexOf(VALIDATOR_ORIGINAL) === 0) {
+            // the validator's own English words: secondary, folded away
+            const li = el("li", "orig");
+            const more = el("details");
+            more.append(el("summary", null, VALIDATOR_ORIGINAL.replace(/:\s*$/, "")));
+            more.append(el("span", null, line.slice(VALIDATOR_ORIGINAL.length)));
+            li.append(more);
+            ul.append(li);
+          } else {
+            ul.append(el("li", null, line));
+          }
+        });
         box.append(ul);
       }
       ui.notices.append(box);
     });
+  }
+
+  // Every chart goes through here: a drawing error falls back to "veri yok" (charts.js itself
+  // falls back to the table first), never to a stuck page.
+  function drawChart(box, chart, compact) {
+    try {
+      window.BistCharts.draw(box, chart, { compact: compact });
+    } catch (e) {
+      box.replaceChildren(el("p", "bc-empty", "veri yok"));
+    }
   }
 
   function noChartReason(v) {
@@ -754,7 +809,7 @@
       if (card.kind_tr) ui.hcap.append(el("span", "k", card.kind_tr));
       ui.hsub.textContent = main.caption || "";
       show(ui.hsub, !!main.caption);
-      window.BistCharts.draw(ui.hchart, main, { compact: false });
+      drawChart(ui.hchart, main, false);
       show(ui.horizon, true);
       show(ui.panel, false);
       return;
@@ -788,7 +843,7 @@
       if (c.chart && window.BistCharts) {
         const box = el("div", "fchart");
         fig.append(box);
-        window.BistCharts.draw(box, c.chart, { compact: true });
+        drawChart(box, c.chart, true);
       }
       const mine = evidence.filter(function (e) { return e.card_id === c.card_id; });
       if (mine.length) {
@@ -1075,12 +1130,15 @@
       if (speak) announce("Tekrar oynatma eşleşti, " + n + " çağrı");
     } else if (d.status === "MISMATCH") {
       replayText(["Tekrar oynatma ", el("b", "bad", "eşleşmedi"), " (" + n + " çağrı)"]);
-      renderDiffs(d.differences || [], d.snapshot_problems || []);
+      renderDiffs(d.differences || [], d.snapshot_problems_tr || d.snapshot_problems || []);
       if (speak) announce("Tekrar oynatma eşleşmedi");
     } else if (d.status === "SKIPPED") {
       replayText([NO_REPLAY]);
     } else {
-      replayText(["Tekrar oynatma çalışmadı: " + (d.message || d.status || "bilinmeyen hata")], "err");
+      // ERROR: the Turkish sentence, the cleaned technical text in small type after it
+      const parts = [d.message || "Tekrar oynatma çalıştırılamadı."];
+      if (d.detail) parts.push(el("span", "tech", d.detail));
+      replayText(parts, "err");
     }
   }
 
@@ -1088,10 +1146,11 @@
     ui.diffs.replaceChildren();
     differences.forEach(function (x) {
       ui.diffs.append(el("li", null,
-        "Çağrı " + x.seq + ", " + x.tool + ": kayıtlı kimlik " + (x.recorded || "yok") +
+        "Çağrı " + x.seq + ", " + (x.tool_tr || x.tool) + ": kayıtlı kimlik " + (x.recorded || "yok") +
         ", yeni kimlik " + (x.new || "yok") + ". Neden: " + diffReasonTr(x.reason)));
     });
-    problems.forEach(function (p) { ui.diffs.append(el("li", null, "Anlık görüntü denetimi: " + p)); });
+    // the server sends each snapshot problem as a whole Turkish sentence (or one marked English)
+    problems.forEach(function (p) { ui.diffs.append(el("li", null, String(p))); });
     show(ui.diffs, ui.diffs.childElementCount > 0);
   }
 

@@ -495,7 +495,7 @@
       case "news_topics":
         return {
           head: ["Konu", "Olay sayısı"],
-          rows: (chart.topics || []).map(function (t) { return [t.name, num(t.count, 0)]; }),
+          rows: (chart.topics || []).map(function (t) { return [t.name_tr || t.name, num(t.count, 0)]; }),
         };
       case "quality":
         return {
@@ -537,7 +537,7 @@
       case "return_pair": add(chart.bars, function (b) { return b.name + " " + pct(b.pct, true); }); break;
       case "rsi_gauge": parts.push("RSI " + num(chart.rsi, 1)); break;
       case "speech_topics": add(chart.topics, function (t) { return t.name_tr + " " + num(t.mentions, 0); }); break;
-      case "news_topics": add(chart.topics, function (t) { return t.name + " " + num(t.count, 0); }); break;
+      case "news_topics": add(chart.topics, function (t) { return (t.name_tr || t.name) + " " + num(t.count, 0); }); break;
       default: break;
     }
     return parts.join(". ");
@@ -811,7 +811,8 @@
   function drawNewsTopics(ctx) {
     const c = ctx.chart;
     const rows = (c.topics || []).map(function (t) {
-      return { name: t.name || NO_DATA, value: t.count, label: num(t.count, 0), tone: "subject", subject: false, tip: [num(t.count, 0) + " olay", t.name || NO_DATA] };
+      const name = t.name_tr || t.name || NO_DATA;
+      return { name: name, value: t.count, label: num(t.count, 0), tone: "subject", subject: false, tip: [num(t.count, 0) + " olay", name] };
     });
     const extra = html("div", "bc-extra");
     if (!rows.length) extra.appendChild(html("p", "bc-empty", "Bu dönemde KAP olayı yok."));
@@ -842,6 +843,20 @@
     const c = chart && typeof chart === "object" ? chart : { kind: "table", rows: [] };
     container.classList.add("bc");
     container.classList.toggle("bc-compact", !!o.compact);
+    try {
+      drawKind(container, c, o);
+    } catch (e) {
+      // One broken chart must not break the page: fall back to the table, else "veri yok".
+      container.replaceChildren();
+      try {
+        container.appendChild(table(c));
+      } catch (e2) {
+        container.replaceChildren(html("p", "bc-empty", NO_DATA));
+      }
+    }
+  }
+
+  function drawKind(container, c, o) {
     const tip = makeTip(container);
     const ctx = { chart: c, compact: !!o.compact, host: container, tip: tip, aria: summary(c) };
 
