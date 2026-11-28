@@ -139,6 +139,19 @@ def test_list_models_returns_tag_names():
     assert _client(handler).list_models() == ["a:1b", "b:2b"]
 
 
+def test_list_models_on_openai_route_reads_v1_models():
+    """The device-filtered gateway passes only OpenAI-compatible routes (K-083)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"object": "list", "data": [{"id": "a:1b"}, {"id": "b"}]})
+
+    client = OllamaClient(
+        "http://llm.test", "m", api="openai", transport=httpx.MockTransport(handler)
+    )
+    assert client.list_models() == ["a:1b", "b"]
+
+
 def test_http_library_logging_does_not_reveal_the_endpoint(caplog):
     """httpx logs every request URL at INFO; that would leak a private server address."""
     import logging

@@ -527,7 +527,10 @@ def test_probe_states():
     assert probe(Fake(["m:1", "x"]), "m:1", "ollama")() == "ready"
     assert probe(Fake(["x"]), "m:1", "ollama")() == "missing"
     assert probe(Fake(exc=OSError("no")), "m:1", "ollama")() == "down"
-    assert probe(Fake(["m:1"]), "m:1", "openai")() == "unknown"
+    # The OpenAI-compatible route is probed too (the gateway passes /v1/models, K-083).
+    assert probe(Fake(["m:1"]), "m:1", "openai")() == "ready"
+    assert probe(Fake(["x"]), "m:1", "openai")() == "missing"
+    assert probe(Fake(exc=OSError("no")), "m:1", "openai")() == "down"
 
 
 def _raw(lv, data: bytes) -> bytes:

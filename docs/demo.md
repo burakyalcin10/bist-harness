@@ -89,6 +89,10 @@ Seçenekler:
 - `--constrained-tools`: kısıtlı araç çağrısı (K-101); varsayılan kapalı.
 - `--no-browser`: tarayıcıyı kendiliğinden açma.
 
+Model uzaktaki makinedeki cihaz filtreli geçitten kullanılıyorsa `.env`'de
+`BIST_LLM_API=openai` olmalı: geçit yalnız `/v1/chat/completions` ve `/v1/models`'i geçirir
+(K-083); bu satır yoksa her soru anında "Modele ulaşılamadı" ile biter.
+
 Model kapalıysa sayfanın üstündeki nokta kırmızı olur ve soru kutusunun altında bir not
 çıkar: soru yine gönderilebilir, yaklaşık 5 dakika sonra `MODEL_UNAVAILABLE` ("Modele
 ulaşılamadı") görünebilir. Yedek komut: `python -m bist_harness.demo --replay data/demo/prova-2.jsonl`.

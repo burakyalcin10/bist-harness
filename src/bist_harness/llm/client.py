@@ -183,6 +183,8 @@ class OllamaClient:
         return body
 
     def list_models(self) -> list[str]:
+        if self.api == "openai":
+            return [m["id"] for m in self._request("GET", "/v1/models").get("data", [])]
         return [m["name"] for m in self._request("GET", "/api/tags").get("models", [])]
 
     def chat(

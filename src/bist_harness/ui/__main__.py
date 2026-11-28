@@ -38,11 +38,9 @@ def _valid_date(text: str) -> bool:
 
 
 def make_probe(client, model: str, api: str) -> Callable[[], str]:
-    """``ready`` / ``missing`` / ``down`` / ``unknown`` (the openai path is not probed)."""
+    """``ready`` / ``missing`` / ``down``; both routes are probed (openai via ``/v1/models``)."""
 
     def probe() -> str:
-        if api == "openai":
-            return "unknown"
         try:
             names = client.list_models()
         except Exception:  # noqa: BLE001 - any failure means the model is unreachable
