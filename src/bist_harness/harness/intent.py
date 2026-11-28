@@ -511,11 +511,31 @@ def _upper_tokens(question: str) -> list[str]:
     return [m[0].translate(_UPPER_FOLD) for m in _UPPER_TOKEN.finditer(question)]
 
 
+def _capitalised_alias_codes(question: str) -> set[str]:
+    """Tickers named by a one-word name that is also an ordinary word, written with a capital
+    first letter ("Garanti'nin" names GARAN; "garanti mi" is the word "guarantee")."""
+    from bist_harness.harness.validator import CAPITALISED_ALIASES
+
+    found = set()
+    for ticker, names in CAPITALISED_ALIASES.items():
+        for name in names:
+            pattern = (
+                r"(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])"
+                + re.escape(name[0].upper())
+                + re.escape(name[1:])
+                + r"(?![A-Za-z0-9çğıöşü])"
+            )
+            if re.search(pattern, question):
+                found.add(ticker)
+    return found
+
+
 def _written_codes(question: str) -> set[str]:
     """The stock codes a question writes, in any case, with or without a suffix after an
     apostrophe ("THYAO", "THYAO'nun", "thyao", "thyao'nun"). A code that is also an
     ordinary word counts upper-case only ("Mavi bir gökyüzü" does not name MAVI)."""
     codes = set(_upper_tokens(question))
+    codes |= _capitalised_alias_codes(question)
     for match in _ANY_TOKEN.finditer(question):
         code = fold_text(match[0]).strip().upper()
         if code not in _WORD_CODES:
@@ -605,6 +625,12 @@ def ground_intent(intent: Intent, question: str) -> Intent:
     noted: dict[str, list[str | None]] = {}
     if intent.ticker is not None and not _names_ticker(codes, folded, intent.ticker):
         values["ticker"] = _named_ticker(codes, folded)
+    elif intent.ticker is None and intent.scenario in _NEEDS_TICKER:
+        # The model left the ticker out of a scenario that needs one: the one known stock
+        # the question names (code or name) fills it; none or several leave it empty.
+        named = _named_ticker(codes, folded)
+        if named is not None:
+            values["ticker"] = named
     if intent.sector is not None:
         how = _sector_grounding(codes, folded, intent.sector)
         if how is None:

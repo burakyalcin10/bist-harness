@@ -323,10 +323,14 @@ COMPANY_NAMES: dict[str, tuple[str, ...]] = {
 # purpose: a wrong match is worse than none.
 COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
     "THYAO": ("THY",),
-    "GARAN": ("Garanti",),
     "HALKB": ("Halk Bankası",),
     "VAKBN": ("Vakıf Bankası",),
     "PGSUS": ("Pegasus Hava Yolları", "Pegasus Airlines"),
+}
+# One-word names that are also ordinary words ("garanti" is Turkish for guarantee): they name
+# the stock only when written with a capital first letter, as ``_WORD_CODES`` does for codes.
+CAPITALISED_ALIASES: dict[str, tuple[str, ...]] = {
+    "GARAN": ("Garanti",),
 }
 _TICKER_TOKEN = re.compile(r"(?<![A-Za-z0-9ÇĞİÖŞÜçğıöşü])[A-ZÇĞİÖŞÜ]{4,6}(?![A-Za-z0-9çğıöşü])")
 _TICKER_FOLD = str.maketrans("ÇĞİÖŞÜ", "CGIOSU")

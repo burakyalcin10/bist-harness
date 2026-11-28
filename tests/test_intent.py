@@ -895,3 +895,43 @@ def test_turkish_and_english_sector_words_ground_and_resolve(question, sector, g
     assert intent.sector == sector
     assert problem is None
     assert peers_module.sector_group(sector) == group
+
+
+# --- Task 1 fix round 1 ------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Bankalar garanti mi?",
+        "bu getiri garanti mi?",
+        "Bu getirinin garantisi var mı, THYAO'nun?",
+    ],
+)
+def test_lowercase_garanti_is_the_ordinary_word_not_the_stock(question):
+    intent, _ = ask(question, ticker="AKBNK")
+    assert intent.ticker != "GARAN"
+
+
+def test_capitalised_garanti_still_names_the_stock():
+    intent, problem = ask("Garanti'nin son durumu nedir?", ticker="AKBNK")
+    assert intent.ticker == "GARAN" and problem == "UNKNOWN_TICKER"
+
+
+@pytest.mark.parametrize(
+    ("question", "scenario", "expected"),
+    [
+        ("THY ne durumda?", "PRICE_SUMMARY", "THYAO"),
+        ("THYAO ne durumda?", "PRICE_SUMMARY", "THYAO"),
+        ("Pegasus için RSI nedir?", "TECHNICAL_REVERSAL", "PGSUS"),
+        ("THY ile Pegasus ne durumda?", "PRICE_SUMMARY", None),  # two stocks: stays null
+        ("Piyasa ne durumda?", "PRICE_SUMMARY", None),  # none named
+        ("THY ne durumda?", "SECTOR_LAGGARD", None),  # scenario takes no ticker here
+        ("THY alınır mı?", "ADVICE_REQUEST", None),  # guarded
+    ],
+)
+def test_a_null_model_ticker_is_filled_from_the_one_stock_the_question_names(
+    question, scenario, expected
+):
+    intent, _ = ask(question, scenario=scenario, ticker=None)
+    assert intent.ticker == expected
+    if expected:
+        assert intent.grounded["ticker"] == [None, expected]

@@ -24,7 +24,9 @@ MIN_PEERS = 3  # members including the target
 # Turkish or English ("bankalar", "Bankacılık", "çelik"). One table for the whole project:
 # ``sector_group`` resolves a name through it, and the intent grounding finds the words in a
 # question with it. A name matches a stem when it starts with it and carries at most
-# ``_MAX_SUFFIX`` more letters ("bankaları"), so "bankruptcy" does not count.
+# ``_MAX_SUFFIX`` more letters ("bankacılık" is "bank" + 6, so 6 is the least that works); it
+# only stops long unrelated words, a short one such as "bankrupt" still matches. The caller
+# also needs the sector to come from the model's sector field and be worded in the question.
 SECTOR_WORDS: dict[str, tuple[str, ...]] = {
     "Banking": ("bank", "lender"),
     "Defense / Vehicles": ("savunma", "defense", "defence"),
