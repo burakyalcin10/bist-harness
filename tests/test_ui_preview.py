@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -76,4 +77,8 @@ def test_hardblock_view_keeps_its_gate_reasons(preview, tmp_path, no_network):  
     assert v["gate"]["status"] == "HARD_BLOCK"
     notice = next(n for n in v["notices"] if n["kind"] == "hard_block")
     assert "Engel: " in notice["text"]
+    # the worker restores the gate after it emits `done`; wait for that
+    deadline = time.monotonic() + 2.0
+    while view.quality_gate is not original and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert view.quality_gate is original  # the preview-only patch is undone

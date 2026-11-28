@@ -41,6 +41,7 @@ TODAY_RANGE = ("2024-06-03", "2024-06-28")
 MODEL_LABEL = "önizleme (öğretmen istemci, model değil)"
 FALLBACK_FAMILY = "price_summary"
 HARDBLOCK = "hardblock"
+_REAL_GATE = ui_view.quality_gate  # the true gate, captured once at import
 
 # chip order of labels.CHIPS -> gold family. The 7th chip (central bank speeches) has no
 # gold family; the closest one is company news.
@@ -98,12 +99,11 @@ class PreviewRunner(JobRunner):
     def _work(self, job, question):
         if question.strip() != HARDBLOCK:
             return super()._work(job, question)
-        original = ui_view.quality_gate
         ui_view.quality_gate = _hard_block
         try:
             return super()._work(job, question)
         finally:
-            ui_view.quality_gate = original
+            ui_view.quality_gate = _REAL_GATE
 
 
 def make_runner(*, down: bool = False) -> JobRunner:
