@@ -187,3 +187,19 @@ The example run showed three problems:
 - `MINIMUM` stays unchanged, labels are renumbered, and the Task 2 tests still hold.
 
 **After the change:** rerun `scripts/run_examples.py` once against the real model. Keep the old run folder and report a before/after first-sentence table.
+
+### Task 9: Sector window follows the asked period
+In the example run, E-01 asked about 2025-03-03 – 2025-09-30. The canonical sector ranking always used a 20-trading-day window ending at the period end (`machine.py` canonical horizon, allowed horizons 5/10/20/60 in `mcp_server/server.py`). The answer was therefore honest but did not cover the period asked.
+
+**Files:**
+- Modify: `src/bist_harness/harness/machine.py` (canonical sector call horizon)
+- Modify: possibly `src/bist_harness/tools/sector.py` and `mcp_server/server.py`
+- Modify: the evidence template wording if needed
+- Test: `tests/test_machine*.py`, `tests/test_sector*.py`
+
+**Steps:**
+- **Window choice:** when the intent period is explicit (not defaulted), pick the largest allowed horizon that fits inside the period. A period of 60 trading days or more uses 60.
+- **Period return:** also commit the stock's and sector median's return over the full asked period, if the tool can compute it from the same price data. If that needs a new tool field, add it to the tool output but not to `TOOL_SCHEMAS` parameters (TOOL_SCHEMAS are frozen). Rule inside the task.
+- **Evidence:** sentences name the window used ("over the 60 trading days to 30 September 2025"). The answer must never imply the whole asked period when only a window was measured.
+- **Tests:** explicit 7-month period → horizon 60; a 3-week period → 10 or 5 as specified; a defaulted period keeps 20.
+- **After the change:** rerun `scripts/run_examples.py` and compare E-01.
