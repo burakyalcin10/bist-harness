@@ -88,17 +88,29 @@ def _last_price_date() -> str | None:
     return max(dates) if dates else None
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[2])
-    parser.add_argument("--port", type=int, default=8790)
-    parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--down", action="store_true")
-    args = parser.parse_args(argv)
+class PreviewRunner(JobRunner):
+    """A ``JobRunner`` that, for ``hardblock`` only, keeps the view's gate patched.
 
+    The view recomputes the gate after the run returns, so the patch has to last until
+    ``build_view`` is done; it is undone on every path.
+    """
+
+    def _work(self, job, question):
+        if question.strip() != HARDBLOCK:
+            return super()._work(job, question)
+        original = ui_view.quality_gate
+        ui_view.quality_gate = _hard_block
+        try:
+            return super()._work(job, question)
+        finally:
+            ui_view.quality_gate = original
+
+
+def make_runner(*, down: bool = False) -> JobRunner:
     def run(question, observer):
         conn = db.connect(session._store_path())
         try:
-            if args.down:
+            if down:
                 return demo.run_question(
                     question,
                     client=_Gone(),
@@ -119,24 +131,28 @@ def main(argv: list[str] | None = None) -> int:
                     today=TODAY,
                     observer=observer,
                 )
-            original = ui_view.quality_gate
-            ui_view.quality_gate = _hard_block  # the view recomputes the gate
-            try:
-                return machine.run_analysis(
-                    q.text,
-                    teacher,
-                    call_tool=run_eval._server_call_tool,
-                    today=TODAY,
-                    conn=conn,
-                    observer=observer,
-                    gate_fn=_hard_block,
-                )
-            finally:
-                ui_view.quality_gate = original
+            return machine.run_analysis(
+                q.text,
+                teacher,
+                call_tool=run_eval._server_call_tool,
+                today=TODAY,
+                conn=conn,
+                observer=observer,
+                gate_fn=_hard_block,
+            )
         finally:
             conn.close()
 
-    runner = JobRunner(run, today=TODAY, data_until=_last_price_date())
+    return PreviewRunner(run, today=TODAY, data_until=_last_price_date())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[2])
+    parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--down", action="store_true")
+    args = parser.parse_args(argv)
+    runner = make_runner(down=args.down)
     srv = make_server(
         runner=runner,
         model_label=MODEL_LABEL,
