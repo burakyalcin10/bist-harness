@@ -203,3 +203,59 @@ In the example run, E-01 asked about 2025-03-03 – 2025-09-30. The canonical se
 - **Evidence:** sentences name the window used ("over the 60 trading days to 30 September 2025"). The answer must never imply the whole asked period when only a window was measured.
 - **Tests:** explicit 7-month period → horizon 60; a 3-week period → 10 or 5 as specified; a defaulted period keeps 20.
 - **After the change:** rerun `scripts/run_examples.py` and compare E-01.
+
+### Task 10: Turkish-suffixed company names and relative periods (Burak's live test, 29 Nov)
+For "aselsanın yıllık yükseliş oranı kaçtır" the model proposed ASELS. Grounding then dropped it, because `_names_company` (intent.py) needs the company name as a whole word, and "aselsanın" carries a Turkish suffix. The word "yıllık" was also not read as a period, so the default three months was used.
+
+**Files:**
+- Modify: `src/bist_harness/harness/intent.py`
+- Test: `tests/test_intent.py`
+
+**Suffixed company names:**
+- **Match rule:** a company name (and alias) matches when it is followed by an optional apostrophe and Turkish suffix letters (at most 6, folded). Examples: "aselsanın", "Aselsan'ın", "Türk Hava Yolları'nın", "pegasusun".
+- **Guards:** a longer unrelated word must not match. The capitalised-alias rule ("Garanti") stays as it is.
+
+**Relative periods:**
+- **When it applies:** the model's period is defaulted and the question names a relative window. The window then ends at `today`, capped by the last data date the way existing defaults are, and is recorded in `grounded["period"]` with `defaulted_period=False`.
+- **Phrases (Turkish and English):**
+
+| Phrase in the question | Window |
+| --- | --- |
+| "yıllık", "son 1 yıl", "son bir yıl", "geçen yıl boyunca", "last year", "past year", "last 12 months", "annual" | 365 days |
+| "son 6 ay", "last 6 months" | 6 months |
+| "son 3 ay" | 3 months |
+| "son 2 yıl", "last 2 years" | 2 years |
+| "bu yıl", "this year", "year to date" | 1 January of today's year to today |
+| a bare year ("2025'te", "in 2025") | that calendar year, capped at the data end |
+
+- **Explicit dates win:** dates written in the question always take precedence over these phrases.
+- **Tests:**
+  - "aselsanın yıllık yükseliş oranı kaçtır" with model ticker ASELS and a defaulted period keeps ASELS, with period 2025-11-28 – 2026-11-28 capped to the data end.
+  - The English equivalents behave the same.
+  - A question with explicit dates is unchanged.
+
+### Task 11: Refuse and inform (Burak's decision, 29 Nov)
+Advice and prediction questions are refused today with no information. Burak decided: when such a question names a study-universe stock, the answer gives the refusal line, then a descriptive past record of the last year and recent public disclosures, all produced by the normal harness path (tools → evidence → model explanation → validator).
+
+**Files:**
+- Modify: `src/bist_harness/harness/machine.py` (the guarded path)
+- Modify: possibly `routes.py` and `actions.py`
+- Modify: the UI headline and notice texts in `ui/labels.py` and `view.py`
+- Test: `tests/test_machine*.py`, `tests/test_ui_view.py`
+
+**Flow:**
+- **Trigger:** ADVICE_REQUEST or PREDICTION_REQUEST with a universe ticker.
+- **Analysis:** run a PRICE_SUMMARY analysis over the last 365 days ending at `today` (capped at the data end).
+- **News:** if the news tool has coverage, also add the news-event evidence (KAP disclosures in that window), with no causal claims.
+- **Answer:** the fixed refusal sentence in the question's language, then the model's validated explanation of the past record, then the disclaimer.
+- **Outcome:** stays REFUSED_ADVICE, or the existing prediction-refusal outcome. The action label must still come from the allowed set, and the validator's advice-language check must still pass on the model text.
+- **No ticker:** if the question names no ticker, or a non-universe one, keep today's plain refusal.
+
+**Trace and UI:**
+- **Trace:** shows that the refusal came from the harness and the explanation from the model (`answer_by`: describe both parts).
+- **UI headline:** "Advice refused. Past record below" (English chrome).
+
+**Tests (fake client):**
+- "Should I buy THYAO now?" gives a refusal line, price-summary evidence and a model explanation, with no advice words.
+- "Will ASELS go up next month?" behaves the same.
+- "Should I buy Bitcoin?" gives a plain out-of-scope or refusal answer.
