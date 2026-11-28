@@ -445,10 +445,10 @@
             ["Events", num(chart.events, 0)],
             ["Successful", num(chart.successful, 0)],
             ["Failed", num(chart.failed, 0)],
-            ["Bekleyen", num(chart.pending, 0)],
+            ["Pending", num(chart.pending, 0)],
             ["Success rate", pct(chart.success_pct)],
-            ["Ortalama ileri getiri", pct(chart.average_pct, true)],
-            ["Medyan ileri getiri", pct(chart.median_pct, true)],
+            ["Average forward return", pct(chart.average_pct, true)],
+            ["Median forward return", pct(chart.median_pct, true)],
           ],
         };
       case "levels":
@@ -600,7 +600,7 @@
     const parts = [
       { key: "successful", name: "Successful", tone: "pos", count: Number(c.successful) || 0 },
       { key: "failed", name: "Failed", tone: "neg", count: Math.max(0, Number(c.failed) || 0) },
-      { key: "pending", name: "Bekleyen", tone: "grey", count: Number(c.pending) || 0 },
+      { key: "pending", name: "Pending", tone: "grey", count: Number(c.pending) || 0 },
     ];
     const gap = 2;
     let cursor = padX;
@@ -635,8 +635,8 @@
     });
     const stats = tiles([
       { label: "Success rate", value_text: pct(c.success_pct) },
-      { label: "Ortalama ileri getiri", value_text: pct(c.average_pct, true) },
-      { label: "Medyan ileri getiri", value_text: pct(c.median_pct, true) },
+      { label: "Average forward return", value_text: pct(c.average_pct, true) },
+      { label: "Median forward return", value_text: pct(c.median_pct, true) },
     ]);
     const extra = html("div", "bc-extra");
     extra.appendChild(stats);
@@ -793,7 +793,7 @@
     const extra = html("div", "bc-extra");
     const facts = [];
     if (c.speaker) facts.push("Speaker: " + c.speaker);
-    if (c.published) facts.push("Tarih: " + c.published);
+    if (c.published) facts.push("Date: " + c.published);
     if (c.stance_tr) facts.push("Stance: " + c.stance_tr);
     if (isNum(c.wer)) facts.push("Speech recognition error rate: " + num(c.wer * 100, 1, { percent: true }));
     if (facts.length) extra.appendChild(notes(facts));

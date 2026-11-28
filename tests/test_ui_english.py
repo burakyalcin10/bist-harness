@@ -26,6 +26,17 @@ TURKISH_WORDS = re.compile(
 )
 
 
+FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+# Turkish words (letters folded to ASCII); whole words, case-insensitive. "ile" and "ara"
+# style words are real English-free Turkish; none is an English word.
+TURKISH_FOLDED = (
+    "bekleyen ortalama medyan ileri getiri tarih veri uyari kanit sektor strateji analiz soru "
+    "bekleniyor yok ile arasi puan gun hafta kapanis fiyat donem sonuc karar degisti hazir "
+    "ulasilamiyor kaydet referans engel tamam adim"
+).split()
+FOLDED_WORDS = re.compile(r"\b(" + "|".join(TURKISH_FOLDED) + r")\b", re.IGNORECASE)
+
+
 def _chrome_sources() -> list[Path]:
     python = [p for p in UI.glob("*.py")]
     static = [p for p in STATIC.rglob("*") if p.suffix in {".html", ".css", ".js"}]
@@ -128,3 +139,11 @@ for (const language of ['en', 'tr']) {
     en, tr = out.strip().splitlines()
     assert "-12.06%" in en and "+1,234.50%" in en and "no data" in en
     assert "%-12,06" in tr and "%+1.234,50" in tr and "no data" in tr
+
+
+def test_no_turkish_words_after_folding_letters():
+    # Exemptions: none. (No regex in these files has to match Turkish answer text by word.)
+    for path in _chrome_sources():
+        text = path.read_text(encoding="utf-8").translate(FOLD)
+        hits = sorted({m.group(0).lower() for m in FOLDED_WORDS.finditer(text)})
+        assert not hits, f"{path.name} has Turkish words: {hits}"

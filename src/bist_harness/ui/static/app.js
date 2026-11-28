@@ -676,7 +676,7 @@
         if (word !== st.gate) d.append(el("span", "tagcode", st.gate));
       } else {
         d.textContent = s.detail || STEP_DEFAULT_DETAIL[key] || "";
-        if (s.detail && s.code) d.append(el("span", "tagcode", s.code)); // "Strateji A", A_TECHNICAL
+        if (s.detail && s.code) d.append(el("span", "tagcode", s.code)); // "Strategy A", A_TECHNICAL
       }
       li.append(d);
       li.append(el("span", "sr", "Status: " + (STEP_WORD[key] || key)));
