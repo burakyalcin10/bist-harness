@@ -241,3 +241,52 @@ def test_dirty_code_files_sees_tracked_changes_only(tmp_path):
     assert bs.dirty_code_files(repo) == []
     _w(repo / "src/a.py", "2\n")
     assert bs.dirty_code_files(repo) == ["src/a.py"]
+
+
+def test_version_strings_are_not_addresses_but_hosts_are(inputs, tmp_path):
+    ok = ['version = "10.3.9.90"', '"version": "10.3.9.90"', "pkg==10.3.9.90", "x>=192.168.1.20"]
+    _w(inputs.repo / "scripts/run.py", "\n".join(ok) + "\n")
+    bs.build(tmp_path / "submission", inputs)
+    for bad in ('host = "10.3.9.90"', "host=10.3.9.90", "see 10.3.9.90 (version = 1)"):
+        _w(inputs.repo / "scripts/run.py", bad + "\n")
+        with pytest.raises(bs.SubmissionRefused):
+            bs.build(tmp_path / "submission", inputs)
+
+
+def test_check_only_builds_nothing(inputs, tmp_path):
+    out = tmp_path / "submission"
+    inputs.check_only = True
+    assert bs.build(out, inputs) == {}
+    assert not out.exists()
+    assert not (tmp_path / "submission.building").exists()
+    _w(inputs.repo / "scripts/run.py", "host = '192.168.1.20'\n")
+    with pytest.raises(bs.SubmissionRefused):
+        bs.build(out, inputs)
+    assert not out.exists()
+
+
+def test_dirty_code_files_takes_new_path_of_a_rename(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "r"
+    _w(repo / "src/old.py", "1\n")
+
+    def git(*args):
+        base = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run([*base, *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "x")
+    git("mv", "src/old.py", "src/new.py")
+    assert bs.dirty_code_files(repo) == ["src/new.py"]
+
+
+def test_cidr_notation_is_not_an_address(inputs, tmp_path):
+    _w(inputs.repo / "scripts/run.py", 'NETS = ("100.64.0.0/10", "192.168.0.0/16")\n')
+    bs.build(tmp_path / "submission", inputs)
+
+
+def test_wheel_file_names_are_not_addresses(inputs, tmp_path):
+    _w(inputs.repo / "scripts/run.py", "url = 'x/nvidia_curand_cu12-10.3.9.90-py3-none.whl'\n")
+    bs.build(tmp_path / "submission", inputs)

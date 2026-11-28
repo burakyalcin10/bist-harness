@@ -8,7 +8,10 @@ adapter/ (the LoRA adapter only, no base weights), rag/ (knowledge-base document
 metadata), traces/ (the scenario Q&A records), wsp/ (side experiment). Every file is copied
 and hashed (SHA-256). The build is staged and scanned first; it refuses (non-zero exit, no
 address printed) if a copied text file holds the configured model address, a tailnet name or
-an IPv4 in 100.64.0.0/10. Binary files (safetensors, parquet, sqlite) are hashed, not scanned.
+an IPv4 in 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16 (dotted numbers
+after `version =`, `"version":` or `==` are version strings, not addresses). Binary files
+(safetensors, parquet, sqlite) are hashed, not scanned. `--check-only` runs the scan and
+builds nothing.
 """
 
 from __future__ import annotations
@@ -32,7 +35,8 @@ sys.path.insert(0, str(ROOT / "src"))
 LARGE_BYTES = 10 * 1024 * 1024
 CODE_PATHS = ["src", "scripts", "configs", "pyproject.toml", "uv.lock", "README.md", "docs/demo.md"]
 BINARY_SUFFIXES = {".safetensors", ".parquet", ".sqlite", ".npy", ".bin", ".gguf"}
-IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
+IPV4 = re.compile(r"(?<![\w.\-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
+TAILNET_SUFFIX = ".ts" + ".net"  # split so this script does not match its own scan
 BLOCKED_NETS = [
     ipaddress.ip_network(n)
     for n in ("100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -75,6 +79,7 @@ class Inputs:
     code_files: list[str] | None = None
     allow_no_endpoint: bool = False
     allow_dirty: bool = False
+    check_only: bool = False
     dirty_files: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
@@ -136,7 +141,7 @@ def dirty_code_files(repo: Path) -> list[str]:
         encoding="utf-8",
         check=True,
     )
-    return [line[3:].strip() for line in done.stdout.splitlines() if line.strip()]
+    return [line[3:].split(" -> ")[-1].strip() for line in done.stdout.splitlines() if line.strip()]
 
 
 def _git_commit(repo: Path) -> str:
@@ -144,6 +149,15 @@ def _git_commit(repo: Path) -> str:
         ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
     )
     return done.stdout.strip()
+
+
+_VERSION_CONTEXT = re.compile(r"""(?:version["']?\s*[:=]\s*["']?|[=!<>~]=\s*)$""", re.IGNORECASE)
+
+
+def _is_version(text: str, start: int) -> bool:
+    """True if a dotted number follows `version = "`, `"version": "` or `==`/`>=`/`~=` etc."""
+    line_start = text.rfind("\n", 0, start) + 1
+    return bool(_VERSION_CONTEXT.search(text[line_start:start]))
 
 
 def _text_of(path: Path) -> str | None:
@@ -171,10 +185,12 @@ def _scan(stage: Path, secrets: list[str]) -> None:
         kind = None
         if any(s in low for s in secrets):
             kind = "the configured model endpoint address"
-        elif ".ts.net" in low:
+        elif TAILNET_SUFFIX in low:
             kind = "a tailnet name"
         else:
             for match in IPV4.finditer(text):
+                if text[match.end() : match.end() + 1] == "/" or _is_version(text, match.start()):
+                    continue
                 try:
                     ip = ipaddress.ip_address(".".join(match.groups()))
                 except ValueError:
@@ -190,48 +206,56 @@ def _scan(stage: Path, secrets: list[str]) -> None:
 
 
 def _stage(stage: Path, inp: Inputs) -> dict:
+    def copy(src: Path, _stage: Path, rel: str) -> None:
+        # a check-only run scans text only: binaries are neither copied nor hashed
+        if inp.check_only and src.suffix.lower() in BINARY_SUFFIXES:
+            return
+        _copy(src, _stage, rel)
+
     # code
     code_files = inp.code_files if inp.code_files is not None else _git_code_files(inp.repo)
     for rel in code_files:
-        _copy(inp.repo / rel, stage, f"code/{rel}")
+        copy(inp.repo / rel, stage, f"code/{rel}")
     # finetune
     run = json.loads((inp.run_dir / "run.json").read_text(encoding="utf-8"))
     counts = {}
     for split in ("train", "val", "test"):
-        _copy(inp.finetune_dir / f"{split}.jsonl", stage, f"finetune/{split}.jsonl")
+        copy(inp.finetune_dir / f"{split}.jsonl", stage, f"finetune/{split}.jsonl")
         with (inp.finetune_dir / f"{split}.jsonl").open("rb") as handle:
             counts[split] = sum(1 for line in handle if line.strip())
     for name in ("manifest.json", "qc.json"):
-        _copy(inp.finetune_dir / name, stage, f"finetune/{name}")
-    _copy(inp.config_toml, stage, "finetune/config.toml")
-    _copy(inp.run_dir / "run.json", stage, "finetune/run.json")
-    _copy(inp.run_dir / "loss.csv", stage, "finetune/loss.csv")
+        copy(inp.finetune_dir / name, stage, f"finetune/{name}")
+    copy(inp.config_toml, stage, "finetune/config.toml")
+    copy(inp.run_dir / "run.json", stage, "finetune/run.json")
+    copy(inp.run_dir / "loss.csv", stage, "finetune/loss.csv")
     template = inp.adapter_dir / "chat_template.jinja"
     if template.is_file():
-        _copy(template, stage, "finetune/chat_template.jinja")
+        copy(template, stage, "finetune/chat_template.jinja")
     # adapter: the LoRA weights and their config, nothing else
     for name in ("adapter_model.safetensors", "adapter_config.json"):
-        _copy(inp.adapter_dir / name, stage, f"adapter/{name}")
+        copy(inp.adapter_dir / name, stage, f"adapter/{name}")
     # rag
     for sub in ("transcripts", "reference"):
         for path in sorted((inp.speech_dir / sub).glob("*")):
             if path.is_file():
-                _copy(path, stage, f"rag/speech/{sub}/{path.name}")
-    _copy(inp.speech_dir / "manifest.json", stage, "rag/speech/manifest.json")
+                copy(path, stage, f"rag/speech/{sub}/{path.name}")
+    copy(inp.speech_dir / "manifest.json", stage, "rag/speech/manifest.json")
     with inp.approved_csv.open(encoding="utf-8", newline="") as handle:
         _write_json(stage, "rag/approved_videos.json", list(csv.DictReader(handle)))
     _write_json(stage, "rag/kap_disclosures.json", inp.kap_records)
-    _copy(inp.data_sources_md, stage, "rag/data_sources.md")
+    copy(inp.data_sources_md, stage, "rag/data_sources.md")
     # traces
     for path in sorted(inp.traces_dir.glob("*")):
         if path.suffix == ".json" or path.name in ("summary.md", "README.md"):
-            _copy(path, stage, f"traces/{path.name}")
+            copy(path, stage, f"traces/{path.name}")
     # wsp
     for arm in sorted(p for p in inp.wsp_dir.iterdir() if p.is_dir()):
         for name in ("edits.safetensors", "session.md"):
             if (arm / name).is_file():
-                _copy(arm / name, stage, f"wsp/{arm.name}/{name}")
+                copy(arm / name, stage, f"wsp/{arm.name}/{name}")
 
+    if inp.check_only:
+        return {}
     files = {s: _entries(stage, _section_files(stage, s)) for s in _SECTIONS}
     adapter_sha = next(
         f["sha256"] for f in files["adapter"] if f["path"].endswith("adapter_model.safetensors")
@@ -324,6 +348,9 @@ def build(out: Path, inp: Inputs) -> dict:
     stage.mkdir(parents=True)
     try:
         manifest = _stage(stage, inp)
+        if inp.check_only:
+            _scan(stage, inp.secrets)
+            return {}
         _write_json(stage, "submission.json", manifest)
         _scan(stage, inp.secrets)
         out.mkdir(parents=True, exist_ok=True)
@@ -360,6 +387,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wsp-dir", type=Path, default=ROOT / "runs" / "wsp-edits")
     parser.add_argument("--allow-no-endpoint", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help="run the address scan over the text to be copied (staged in a temp folder, "
+        "removed afterwards); builds nothing, exits 0 (clean) or 2 (refused)",
+    )
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
@@ -403,12 +436,16 @@ def main(argv: list[str] | None = None) -> int:
         allow_no_endpoint=args.allow_no_endpoint,
         allow_dirty=args.allow_dirty,
         dirty_files=dirty_code_files(ROOT),
+        check_only=args.check_only,
     )
     try:
         manifest = build(args.out, inp)
     except SubmissionRefused as err:
         print(err, file=sys.stderr)
         return 2
+    if args.check_only:
+        print("check-only: address scan passed (nothing built)")
+        return 0
     total = sum(f["size"] for s in _SECTIONS for f in manifest[s]["files"])
     print(f"submission built: {args.out} ({total / 1e6:.1f} MB)")
     for section in _SECTIONS:
