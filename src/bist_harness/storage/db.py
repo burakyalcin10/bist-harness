@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS events (
     UNIQUE (snapshot_id, ticker, event_type, direction, event_date)
 );
 
+CREATE TABLE IF NOT EXISTS traces (
+    analysis_id TEXT PRIMARY KEY,
+    trace_json  TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tool_calls_analysis ON tool_calls (analysis_id, seq);
 CREATE INDEX IF NOT EXISTS idx_evidence_analysis ON evidence (analysis_id);
 CREATE INDEX IF NOT EXISTS idx_events_ticker ON events (ticker, event_type, event_date);

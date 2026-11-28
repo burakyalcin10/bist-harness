@@ -1,0 +1,158 @@
+"""Export the full trace of an analysis as JSON (instructor requirement: every presented Q&A).
+
+    uv run python -m bist_harness.trace_export --analysis AN-123 --out trace.json
+    uv run python -m bist_harness.trace_export --all-since 2026-11-28T00:00:00 --out-dir traces/
+
+Programmatic: ``export_analysis(conn, analysis_id) -> dict``. Every string is scrubbed of the
+model endpoint address again at export. ``label`` is ``"descriptive demonstration"`` when the
+analysis ``today`` is on or after 2025-01-01 (the pre-registered test period is closed), else
+``None``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from bist_harness.harness import model_card, session, trace
+from bist_harness.storage import db
+
+LABEL = "descriptive demonstration"
+LABEL_FROM = "2025-01-01"
+
+
+def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
+    conn.execute(trace.TRACES_SQL)
+    row = conn.execute(
+        "SELECT trace_json FROM traces WHERE analysis_id = ?", (analysis_id,)
+    ).fetchone()
+    return None if row is None else json.loads(row[0])
+
+
+def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
+    """The export dict for one stored analysis; ``KeyError`` if it is unknown or untraced."""
+    analysis = session._read(analysis_id, conn)
+    stored = _stored_trace(conn, analysis_id)
+    if stored is None:
+        raise KeyError(f"no trace stored for analysis: {analysis_id}")
+    calls = stored.get("calls", [])
+    events = stored.get("events", [])
+    call_times = {e.get("seq"): e.get("t") for e in events if e.get("kind") == "call"}
+    system_prompts: list[str] = []
+    for call in calls:
+        first = (call.get("messages") or [{}])[0]
+        if first.get("role") == "system" and first.get("content") not in system_prompts:
+            system_prompts.append(first["content"])
+    explanation = conn.execute(
+        "SELECT explanation FROM analyses WHERE analysis_id = ?", (analysis_id,)
+    ).fetchone()[0]
+    today = session_today(conn, analysis_id)
+    out = {
+        "trace_version": trace.TRACE_VERSION,
+        "analysis_id": analysis.analysis_id,
+        "question": analysis.question,
+        "model": {
+            k: v
+            for k, v in model_card.model_card(analysis.model).items()
+            if k != "method" or v is not None
+        },
+        "system_prompts": system_prompts,
+        "calls": calls,
+        "tool_calls": [
+            {
+                "seq": c.seq,
+                "state": c.state,
+                "tool": c.tool,
+                "arguments": c.arguments,
+                "output": c.output,
+                "allowed": c.allowed,
+                "source": c.source,
+                "t": call_times.get(c.seq),
+            }
+            for c in analysis.tool_calls
+        ],
+        "final_answer": analysis.answer or explanation,
+        "outcome": analysis.outcome,
+        "timestamps": {
+            "analysis_start": analysis.created_at,
+            "analysis_end": stored.get("t_end"),
+            "trace_start": stored.get("t_start"),
+            "events": [
+                {k: e[k] for k in ("kind", "t", "state", "status", "tool", "seq") if k in e}
+                for e in events
+            ],
+        },
+        "temperature": analysis.temperature,
+        "seed": analysis.seed,
+        "observed": {
+            "temperature": sorted({c["params"]["temperature"] for c in calls}),
+            "seed": sorted({c["params"]["seed"] for c in calls}),
+        },
+        "today": today,
+        "snapshot_id": analysis.snapshot_id,
+        "label": LABEL if today and today >= LABEL_FROM else None,
+    }
+    return trace.scrub(out)
+
+
+def session_today(conn: sqlite3.Connection, analysis_id: str) -> str | None:
+    row = conn.execute("SELECT run_json FROM analyses WHERE analysis_id = ?", (analysis_id,))
+    run = row.fetchone()[0]
+    return None if run is None else json.loads(run).get("today")
+
+
+def _write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m bist_harness.trace_export", description=__doc__
+    )
+    parser.add_argument("--analysis", help="analysis id to export")
+    parser.add_argument("--out", help="output file (with --analysis)")
+    parser.add_argument(
+        "--all-since", help="export every traced analysis created at/after this ISO time"
+    )
+    parser.add_argument("--out-dir", help="output folder (with --all-since)")
+    args = parser.parse_args(argv)
+    single = args.analysis and args.out and not args.all_since
+    bulk = args.all_since and args.out_dir and not args.analysis
+    if not (single or bulk):
+        parser.error("use --analysis ID --out FILE, or --all-since ISO --out-dir DIR")
+    path = session._store_path()
+    if not path.is_file():
+        print("error: no analysis store found", file=sys.stderr)
+        return 1
+    conn = db.connect(path)
+    try:
+        if single:
+            try:
+                _write(Path(args.out), export_analysis(conn, args.analysis))
+            except KeyError as exc:
+                print(f"error: {exc.args[0]}", file=sys.stderr)
+                return 1
+            print(f"wrote {args.out}")
+            return 0
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT a.analysis_id FROM analyses a JOIN traces t USING (analysis_id) "
+                "WHERE a.created_at >= ? ORDER BY a.created_at",
+                (args.all_since,),
+            )
+        ]
+        for analysis_id in ids:
+            _write(Path(args.out_dir) / f"{analysis_id}.json", export_analysis(conn, analysis_id))
+        print(f"wrote {len(ids)} trace file(s) to {args.out_dir}")
+        return 0
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -39,6 +39,7 @@ from pathlib import Path
 from bist_harness.config import REPO_ROOT, Settings
 from bist_harness.eval import rehearsal, run_eval
 from bist_harness.harness import machine, replay, review, session
+from bist_harness.harness import trace as harness_trace
 from bist_harness.harness.evidence import build_evidence
 from bist_harness.harness.gate import quality_gate
 from bist_harness.llm.client import OllamaClient
@@ -246,9 +247,20 @@ def run_question(
     today: str,
     constrained_tools: bool = False,
     observer: Callable[[str, object], None] | None = None,
+    trace: bool = True,
 ) -> session.Analysis:
-    """Run one question through the harness; the analysis is saved in ``conn``."""
-    return machine.run_analysis(
+    """Run one question through the harness; the analysis is saved in ``conn``.
+
+    With ``trace`` (default) the client and the observer are wrapped so a trace row (exact
+    messages, parameters, timestamps) is stored next to the analysis; prompts and decisions
+    are untouched. ``trace_export.export_analysis(conn, analysis.analysis_id)`` reads it back.
+    """
+    recorder = None
+    if trace and conn is not None:
+        recorder = harness_trace.TraceRecorder()
+        client = harness_trace.TracingClient(client, recorder)
+        observer = recorder.chain(observer)
+    analysis = machine.run_analysis(
         question,
         client,
         call_tool=call_tool,
@@ -257,6 +269,9 @@ def run_question(
         constrained_tools=constrained_tools,
         observer=observer,
     )
+    if recorder is not None:
+        recorder.save(analysis.analysis_id, conn)
+    return analysis
 
 
 def review_step(
