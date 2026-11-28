@@ -502,9 +502,32 @@ def _company_names() -> dict[str, tuple[str, ...]]:
     }
 
 
+# A Turkish suffix after a company name ("aselsanın", "pegasusun", "Koç Holding'e"): up to six
+# folded letters. A name of four letters or fewer ("enka", "bim") takes only real inflection
+# endings, so "enkaz" is not ENKA.
+_SHORT_NAME = 4
+_INFLECTION = re.compile(
+    r"(?:lar|ler)?(?:(?:n|y|s)?(?:in|un|i|u|e|a)|(?:d|t)(?:e|a)n?|y?(?:le|la)|ki|dir|dur)?"
+    r"(?:n?(?:in|un|i|u)|ki)?"
+)
+_SUFFIXED_WORD = re.compile(r"[a-z]{0,6}")
+
+
+def _name_followed_by_suffix(folded: str, name: str) -> bool:
+    start = folded.find(f" {name}")
+    while start != -1:
+        rest = folded[start + 1 + len(name) :].split(" ", 1)[0]
+        if _SUFFIXED_WORD.fullmatch(rest) and (
+            len(name) > _SHORT_NAME or _INFLECTION.fullmatch(rest)
+        ):
+            return True
+        start = folded.find(f" {name}", start + 1)
+    return False
+
+
 def _names_company(folded: str, ticker: str) -> bool:
     names = _company_names().get(ticker, ())
-    return any(f" {fold_text(name).strip()} " in folded for name in names)
+    return any(_name_followed_by_suffix(folded, fold_text(name).strip()) for name in names)
 
 
 def _upper_tokens(question: str) -> list[str]:
@@ -873,7 +896,93 @@ def parse_intent(
         )
     if guard and intent.scenario not in ("ADVICE_REQUEST", "PREDICTION_REQUEST"):
         intent = _route_named_speech(intent, question)
-    return _apply_default_period(intent, today)
+    intent = _apply_default_period(intent, today)
+    if guard:
+        intent = _apply_relative_period(intent, question, today)
+    return intent
+
+
+# --- relative periods ("yıllık", "son 6 ay", "last year", "2025'te") ---------------------
+# Read from the folded question, only when the period is the scenario default and the question
+# names no date. The window ends today (the run's ``today`` is already capped to the data end).
+_NUMBER_WORDS = {
+    "bir": 1, "iki": 2, "uc": 3, "dort": 4, "bes": 5, "alti": 6, "yedi": 7, "sekiz": 8,
+    "dokuz": 9, "on": 10, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "a": 1, "an": 1,
+}  # fmt: skip
+_COUNT = r"(\d{1,2}|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
+_REL_COUNTED = re.compile(
+    rf" (?:son|last|past|previous) {_COUNT} (yil|years?|ay|months?|hafta|weeks?|gun|days?)(?= )"
+)
+_REL_YEAR = re.compile(r" (?:yillik|gecen yil|last year|past year|annual|annually|1 yillik) ")
+_REL_YTD = re.compile(r" (?:bu yil|this year|year to date|ytd|yil basindan beri) ")
+_BARE_YEAR = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})(?![0-9])")
+
+
+def _shift_back(end: date, *, years: int = 0, months: int = 0) -> date:
+    total = end.year * 12 + (end.month - 1) - years * 12 - months
+    year, month = divmod(total, 12)
+    month += 1
+    day = min(end.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def relative_period(question: str, today: str) -> tuple[str, str] | None:
+    """The (start, end) a relative phrase of the question names, else None."""
+    folded = fold_text(question)
+    end = date.fromisoformat(today)
+    counted = _REL_COUNTED.search(folded)
+    if counted:
+        raw, unit = counted.groups()
+        n = int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
+        if n < 1:
+            return None
+        if unit.startswith(("yil", "year")):
+            start = end - timedelta(days=365) if n == 1 else _shift_back(end, years=n)
+        elif unit.startswith(("ay", "month")):
+            start = _shift_back(end, months=n)
+        elif unit.startswith(("hafta", "week")):
+            start = end - timedelta(weeks=n)
+        else:
+            start = end - timedelta(days=n)
+        return start.isoformat(), end.isoformat()
+    if _REL_YEAR.search(folded):
+        return (end - timedelta(days=365)).isoformat(), end.isoformat()
+    if _REL_YTD.search(folded):
+        return date(end.year, 1, 1).isoformat(), end.isoformat()
+    years = sorted({int(y) for y in _BARE_YEAR.findall(folded)})
+    if years and years[0] <= end.year:
+        last = min(years[-1], end.year)
+        return date(years[0], 1, 1).isoformat(), min(date(last, 12, 31), end).isoformat()
+    return None
+
+
+def _apply_relative_period(intent: Intent, question: str, today: str) -> Intent:
+    """Replace a defaulted period with the relative window the question names.
+
+    Skipped when the question writes dates (they win) or the period was not defaulted. The
+    new period counts as explicit; ``grounded["period"]`` holds [model [start, end] or None,
+    new [start, end]].
+    """
+    if not intent.defaulted_period or intent.defaulted_bound or not _valid_date(today):
+        return intent
+    if named_dates_in_order(question):
+        return intent
+    window = relative_period(question, today)
+    if window is None or window == (intent.start, intent.end):
+        return intent
+    # The model's own bounds, when grounding dropped them (else it gave none).
+    given = [intent.grounded.get(key, [None])[0] for key in ("start", "end")]
+    model = given if any(given) else None
+    grounded = {**intent.grounded, "period": [model, list(window)]}
+    return replace(
+        intent,
+        start=window[0],
+        end=window[1],
+        defaulted_period=False,
+        defaulted_bound=None,
+        grounded=grounded,
+    )
 
 
 def _route_named_speech(intent: Intent, question: str) -> Intent:

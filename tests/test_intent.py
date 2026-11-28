@@ -988,3 +988,119 @@ def test_bank_holiday_counts_as_naming_the_banking_sector():
         sector=None,
     )
     assert intent.sector == "Banking"
+
+
+# --- Task 10: suffixed company names and relative periods -----------------------------
+LIVE_TODAY = "2026-11-28"
+
+
+def ask_on(question, today=LIVE_TODAY, **over):
+    over = {"language": _guess_language(question), **over}
+    return parse_intent(question, FakeClient(payload(**over)), today=today)
+
+
+@pytest.mark.parametrize(
+    ("question", "ticker"),
+    [
+        ("aselsanın yıllık yükseliş oranı kaçtır", "ASELS"),
+        ("Aselsan'ın yıllık yükseliş oranı kaçtır", "ASELS"),
+        ("pegasusun son 6 ay getirisi nedir", "PGSUS"),
+        ("Türk Hava Yolları'nın son 1 yıl fiyatı", "THYAO"),
+        ("Türk Hava Yollarının son 1 yıl fiyatı", "THYAO"),
+        ("aselsana ne oldu geçen yıl", "ASELS"),
+    ],
+)
+def test_a_suffixed_company_name_keeps_the_model_ticker(question, ticker):
+    intent = ask_on(question, ticker=ticker)
+    assert intent.ticker == ticker
+    assert "ticker" not in intent.grounded
+
+
+def test_a_suffixed_company_name_fills_a_missing_ticker():
+    assert ask_on("aselsanın son 3 ay getirisi nedir", ticker=None).ticker == "ASELS"
+
+
+@pytest.mark.parametrize("word", ["aselsanlastirilmis", "aselsanxyzabcd", "aselsanimsiler"])
+def test_a_longer_unrelated_word_is_not_the_company(word):
+    intent = ask_on(f"{word} getirisi nedir", ticker="ASELS")
+    assert intent.ticker is None
+
+
+def test_a_short_name_takes_only_inflection_endings():
+    assert ask_on("enkaz sonrası getiri nedir", ticker="ENKAI").ticker is None
+    assert ask_on("enkanın getirisi nedir", ticker="ENKAI").ticker == "ENKAI"
+
+
+def test_the_live_question_keeps_asels_and_reads_annual_as_a_year():
+    intent = ask_on("aselsanın yıllık yükseliş oranı kaçtır", ticker="ASELS")
+    assert intent.ticker == "ASELS"
+    assert (intent.start, intent.end) == ("2025-11-28", "2026-11-28")
+    assert intent.defaulted_period is False and intent.defaulted_bound is None
+    assert intent.grounded["period"] == [None, ["2025-11-28", "2026-11-28"]]
+    assert check_intent(intent, today=LIVE_TODAY) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "start"),
+    [
+        ("ASELS return over the last year", "2025-11-28"),
+        ("ASELS return in the past year", "2025-11-28"),
+        ("ASELS annual return", "2025-11-28"),
+        ("ASELS last 12 months return", "2025-11-28"),
+        ("ASELS son 1 yıl getirisi", "2025-11-28"),
+        ("ASELS son bir yıl getirisi", "2025-11-28"),
+        ("ASELS geçen yıl boyunca nasıl gitti", "2025-11-28"),
+        ("ASELS son 6 ay nasıl gitti", "2026-05-28"),
+        ("ASELS last 6 months", "2026-05-28"),
+        ("ASELS son 3 ay", "2026-08-28"),
+        ("ASELS son 2 yıl", "2024-11-28"),
+        ("ASELS last 2 years", "2024-11-28"),
+        ("ASELS bu yıl nasıl gitti", "2026-01-01"),
+        ("ASELS this year", "2026-01-01"),
+        ("ASELS year to date", "2026-01-01"),
+    ],
+)
+def test_a_relative_phrase_sets_an_explicit_period(question, start):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end) == (start, LIVE_TODAY)
+    assert not intent.defaulted_period and intent.defaulted_bound is None
+
+
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("ASELS 2025'te nasıl gitti", "2025-01-01", "2025-12-31"),
+        ("ASELS in 2025", "2025-01-01", "2025-12-31"),
+        ("ASELS 2026'da nasıl gitti", "2026-01-01", "2026-11-28"),
+    ],
+)
+def test_a_bare_year_is_that_calendar_year_capped_at_today(question, start, end):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, end, False)
+
+
+def test_explicit_dates_win_over_a_relative_phrase():
+    intent = ask_on(
+        "ASELS yıllık getiri 2025-03-01 ile 2025-06-30 arası",
+        ticker="ASELS",
+        start="2025-03-01",
+        end="2025-06-30",
+    )
+    assert (intent.start, intent.end) == ("2025-03-01", "2025-06-30")
+    assert not intent.defaulted_period
+    assert "period" not in intent.grounded
+
+
+def test_a_question_without_a_phrase_keeps_the_default():
+    intent = ask_on("ASELS nasıl gitti", ticker="ASELS")
+    assert intent.defaulted_period and "period" not in intent.grounded
+
+
+def test_a_relative_period_makes_the_sector_horizon_explicit():
+    from bist_harness.harness.machine import sector_horizon
+
+    intent = ask_on(
+        "bankacılık sektörü son 6 ay", scenario="SECTOR_LAGGARD", ticker=None, sector="BANKA"
+    )
+    assert not intent.defaulted_period
+    assert sector_horizon(intent) == 60

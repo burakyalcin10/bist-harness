@@ -500,7 +500,10 @@ def raw_intent(record: dict) -> dict | None:
     if not intent:
         return None
     grounded = intent.get("grounded") or {}
-    changed = {k: pair[0] for k, pair in grounded.items() if k != SECTOR_UNWORDED}
+    changed = {k: pair[0] for k, pair in grounded.items() if k not in (SECTOR_UNWORDED, "period")}
+    if "period" in grounded:  # a relative period replaced the model's (defaulted) bounds
+        start, end = grounded["period"][0] or (None, None)
+        changed = {"start": start, "end": end} | changed
     return {**intent, **changed}
 
 
@@ -509,7 +512,7 @@ def invented_fields(record: dict) -> int:
     ``sector_unworded`` and ``language``: a wrong language label is not an invented field,
     it is counted as ``language_grounded``)."""
     grounded = (record.get("intent") or {}).get("grounded") or {}
-    return sum(1 for key in grounded if key not in (SECTOR_UNWORDED, "language"))
+    return sum(1 for key in grounded if key not in (SECTOR_UNWORDED, "language", "period"))
 
 
 def _intent_matches(records: list[dict], key: str, *, raw: bool = False) -> float | None:
