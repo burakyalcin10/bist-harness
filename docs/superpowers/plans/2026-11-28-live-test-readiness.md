@@ -1,0 +1,135 @@
+# Live-Test Readiness Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Get the system ready for the instructor's presentation format announced on 28 Nov 2026: traced example runs for every scenario, a `submission.json` package, answers that address the question, robust name and sector handling, and an English UI.
+
+**Architecture:** All changes go into the existing harness and UI on `sprint-8-dev`. Tracing wraps the chat client and the harness observer, so prompts and harness behaviour stay frozen. The examples and the submission are produced by scripts from real model runs only.
+
+**Tech Stack:** Python 3.12 (uv), stdlib HTTP UI, Ollama through the device-filtered gateway (`BIST_LLM_API=openai`), pytest, ruff.
+
+**Spec:** the instructor's announcement (memory `cse481-presentation-format`, summarised under Global Constraints), the project PDF (§5 study universe, §11–14 scenarios), and Burak's decisions of 28 Nov 2026 (this file, Decisions).
+
+## Decisions (Burak, 28 Nov 2026)
+- Examples and the live demo use 2025–2026 dates (`--today 2026-11-28`). They are labelled "descriptive demonstration, not the pre-registered test result" (K-064 still governs the report's test numbers).
+- The UI language is English. Answers follow the question's language.
+- Work order: (1) names and sectors, (2) a focused answer, (3) traces and `submission.json`, (4) WSP in the picker (done: `bist-0p8b-defect-w3` in local Ollama), (5) English UI.
+- Ruling (controller): the study universe stays the PDF's 30 stocks (§5). The 54 reference peers become visible inside **sector rankings only**, because the PDF's banking illustration names GARAN, ISCTR and YKBNK as peers. They are never single-stock analysis targets. A question about a stock outside the 30 gets a clear "outside the 30-stock study universe" answer.
+- Ruling: the "5 scenarios" are not defined in the PDF, so the examples cover all of these: the four mandatory scenarios (§11–14), the strategy backtest, and macro/news context.
+
+## Global Constraints
+- No cloud AI calls. Never write the remote address, tailnet name, IP or device name to any file, commit, log or trace.
+- The prompts, TOOL_SCHEMAS, `machine._state_prompt`, TOOL_STATE_PROMPT, `INTENT_SYSTEM_PROMPT`, the explanation prompts (`validator.py:647-674`) and the training data are frozen.
+- Test-first for every change. Run ruff check and format. `git add <paths>` explicitly. Commits end with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>".
+- No hard-coded answers. Every shown number must come from tool output. TeacherClient or preview output is never presented as model output.
+- Diagnosis reruns use dates on or before 2024-06-28. Only the example runs (Task 4) use `--today 2026-11-28`.
+
+## Review Focus
+1. A company short name ("THY", "Garanti") or a Turkish sector word ("Bankacılık") in the question must resolve to the right ticker or group. A wrong match is worse than no match.
+2. A reordered evidence list must keep labels, committed flags and validator checks consistent. The explanation retry must still pass.
+3. A trace must contain no address, even where the client error text includes one.
+4. A trace must hold the exact messages sent and the parameters used, with timestamps, for every model call, including the intent call.
+5. English UI: nothing Turkish may remain in the chrome, while Turkish questions still get Turkish answers and Turkish number format.
+
+---
+
+### Task 1: Names, sectors and scope
+**Files:**
+- Modify: `src/bist_harness/harness/validator.py` (`COMPANY_NAMES` aliases)
+- Modify: `src/bist_harness/harness/intent.py` (`_written_codes` / `_names_ticker` accept known 3-letter aliases)
+- Modify: `src/bist_harness/data/peers.py` (`sector_group` also resolves `SECTOR_WORDS` stems in Turkish and English)
+- Modify: `src/bist_harness/tools/sector.py` and `evidence.py:394-396` (reference peers appear in `leaders`/`laggards` with `role`; leaders/laggards stay sorted across all members)
+- Modify: `src/bist_harness/harness/machine.py` (UNKNOWN_TICKER answer text names the 30-stock universe)
+- Test: `tests/test_intent*.py`, `tests/test_peers.py`, `tests/test_sector*.py`, `tests/test_evidence*.py`
+
+Steps (TDD for each):
+- **Short-name aliases.** "THY ne durumda?" grounds THYAO. "Garanti" grounds GARAN, which then gets UNKNOWN_TICKER with the universe message. "Pegasus" grounds PGSUS. A 3-letter alias only counts as a whole word.
+- **Sector names.** `peers.sector_group("Bankacılık") == "Banking"`, "bankalar" resolves to Banking, and "çelik" resolves to Steel. A stem table built from `SECTOR_WORDS` is the single resolver.
+- **Bank ranking.** A SECTOR_LAGGARD question with sector Banking ranks all six banks. Laggards may include GARAN/YKBNK marked `role: reference`, and evidence sentences name them.
+- **Out-of-universe text.** The UNKNOWN_TICKER answer says the stock is outside the 30-stock study universe.
+- **Downstream.** Update tests that pinned the old behaviour: TP-16 still gives UNKNOWN_TICKER for a GARAN single-stock question.
+
+### Task 2: Focused answer
+**Files:**
+- Modify: `src/bist_harness/harness/evidence.py` (`build_evidence` label order: scenario-specific items first)
+- Modify: the canonical calls in `src/bist_harness/harness/machine.py` (a SECTOR_LAGGARD question naming two stocks keeps the second stock's return in the committed evidence via the sector ranking members)
+- Test: `tests/test_evidence*.py`, `tests/test_machine*.py`
+
+Steps:
+- **Scenario order** (a table in `evidence.py`):
+  - SECTOR_LAGGARD: sector items, then price, then technicals
+  - CALENDAR_PATTERN: weekday pattern, then price
+  - TECHNICAL_REVERSAL: reversal events, then technicals
+  - FUNDAMENTAL_REACTION: fundamental change and reaction, then price
+  - BACKTEST: backtest items first
+  - Labels are renumbered after sorting; the committed rules (`MINIMUM`) are unchanged.
+- **Tests:**
+  - For a SECTOR_LAGGARD analysis, E1 is a sector item. Committed labels and `committed_set` stay consistent. The validator accepts an answer citing the new labels.
+  - A "PGSUS behind THYAO?" analysis has THYAO's `return_pct` in the committed evidence.
+- **Measure.** Rerun `data/rehearsal/set-c-diagnosis.jsonl` (`--today 2024-06-28`) and compare with `runs/rehearsal-20261128T161715Z`: how many answers open with a scenario-specific sentence, plus classes and outcomes. Write the comparison into the task report.
+
+### Task 3: Trace recorder
+**Files:**
+- Create: `src/bist_harness/harness/trace.py` (`TracingClient` wrapper and `TraceRecorder`)
+- Modify: `src/bist_harness/demo.py` / `ui/__main__.py` (wrap the client; observer timestamps)
+- Modify: `storage/db.py` + `session.py` (new `traces` table: `analysis_id`, `trace_json`)
+- Create: `src/bist_harness/trace_export.py` (`python -m bist_harness.trace_export --analysis ID --out FILE` and `--all-since`)
+- Test: `tests/test_trace.py`
+
+Interfaces:
+- `TracingClient(inner, recorder)` has the same `chat(...)` and `list_models()` signatures as `OllamaClient` and a `.model` attribute. For each call it records `{t_start, t_end, model, api, params: {temperature, seed, think, response_format, num_ctx}, messages (exact list), tools (names only), response: {content, tool_calls}, tokens}`.
+- `TraceRecorder.on_event(kind, payload)` is chained into the harness observer and timestamps each state and each tool call (`tool`, `arguments`, `output`, `allowed`).
+- The export JSON has these fields:
+  - `trace_version`, `analysis_id`, `question`
+  - `model: {tag, base_model, base_revision, adapter_sha256, source}` (static manifest from Task 5's facts)
+  - `system_prompts` / `calls[]`, `tool_calls[]`, `final_answer`, `outcome`
+  - `timestamps`, `temperature`, `seed`, `today`, `snapshot_id`
+  - `label: "descriptive demonstration"`
+- **Address scrubbing.** Before anything is written, every string is passed through a scrubber that removes the configured base URL and host.
+
+### Task 4: Scenario example runs
+**Files:**
+- Create: `data/examples/scenarios.jsonl` (6 questions, one per scenario, English and Turkish mixed, stocks from the 30, 2025–2026 dates)
+- Create: `scripts/run_examples.py` (real model with tracing through the same path as the UI; `--today 2026-11-28`; writes `runs/examples-<ts>/<id>.trace.json` and `summary.md`)
+- Test: `tests/test_run_examples.py` (offline with a fake client: files written, no address, label present)
+
+Steps:
+- Run the script against the real gateway model.
+- Check each answer opens on the question's point.
+- If an example fails (a crash or wrong scenario), record it. Do not swap in another model's output.
+
+### Task 5: submission.json
+**Files:**
+- Create: `scripts/build_submission.py`
+- Create: `submission/` (gitignored large files; only the manifest template and README are committed)
+- Test: `tests/test_build_submission.py`
+
+Manifest fields:
+- `code`: file list with SHA-256
+- `finetune`:
+  - files: sprint-5 `data/finetune/{train,val,test}.jsonl` and `manifest.json`
+  - config: `configs/qlora/r16-e2.toml` plus `run.json` hyperparameters
+  - record counts
+- `adapter`:
+  - files: `runs/finetune-r16-e2/adapter/adapter_model.safetensors` and `adapter_config.json`
+  - SHA-256
+  - base model `Qwen/Qwen3.5-9B` at revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a`, from `https://huggingface.co/Qwen/Qwen3.5-9B`
+- `rag`:
+  - `data/speech` transcripts and manifest
+  - `data/reference/approved_videos.csv` as JSON
+  - KAP disclosure metadata as JSON (no article text beyond `subject`/`summary`)
+- `traces`: the Task 4 files
+- `wsp`: the edit SHA-256s, marked as a side experiment
+- **Copying.** The script copies files into `submission/` and computes hashes. It refuses to run if any copied text contains the configured base URL or host.
+
+### Task 6: English UI
+**Files:**
+- Modify: `src/bist_harness/ui/labels.py`, `view.py`, `charts.py`, `server.py`, `static/index.html`, `static/app.js`, `static/charts.js`
+- Test: the `tests/test_ui_*.py` expectations move to English
+
+Steps:
+- **Chrome in English.** Every chrome string goes into English: band, steps, notices, chips, review, replay, tooltips and chart captions.
+- **Answers keep their language.** The answer and the evidence sentences stay in the question's language, because the harness builds them.
+- **Number format follows the language.** Chart numbers and tile numbers use the analysis language: `en` gives "-12.06%", `tr` gives "%-12,06". Dates in the chrome are English ("28 June 2024").
+- **Chips.** Seven English chips; their questions use 2025–2026 dates after this change, per the decisions above.
+- **Visual check.** Look at 1366, 1280 and 700 px. The network check must find no non-local requests.
