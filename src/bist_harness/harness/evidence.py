@@ -114,7 +114,7 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
     # --- sector ---
     ("rank_sector_relative_strength", "sector_median_return_pct"): _t(
         "{sector} sektörünün {as_of} tarihine kadarki {horizon_days} işlem günlük medyan getirisi %{sector_median_return_pct}.",
-        "The median return of the {sector} sector over {horizon_days} trading days to {as_of} was {sector_median_return_pct}%.",
+        "The median return of the {sector} sector over the {horizon_days} trading days to {as_of} was {sector_median_return_pct}%.",
     ),
     ("rank_sector_relative_strength", "benchmark_return_pct"): _t(
         "{benchmark} endeksinin aynı {horizon_days} işlem gününde getirisi %{benchmark_return_pct}.",
@@ -125,12 +125,12 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "Whether the {sector} sector median return was above the {benchmark} index return: {sector_strong}.",
     ),
     ("rank_sector_relative_strength", "members.return_pct"): _t(
-        "{ticker} hissesinin {horizon_days} işlem günlük getirisi %{return_pct}.",
-        "The return of {ticker} over {horizon_days} trading days was {return_pct}%.",
+        "{ticker} hissesinin {as_of} tarihine kadarki {horizon_days} işlem günlük getirisi %{return_pct}.",
+        "The return of {ticker} over the {horizon_days} trading days to {as_of} was {return_pct}%.",
     ),
     ("rank_sector_relative_strength", "members.lag_score_pct"): _t(
-        "{ticker} için {sector} sektörüne göre {horizon_days} işlem günlük gecikme skoru {lag_score_pct} puan (getiri eksi sektör medyanı; negatif geride kalmayı gösterir).",
-        "The lag score of {ticker} against the {sector} sector over {horizon_days} trading days was {lag_score_pct} points (return minus sector median; negative means lagging).",
+        "{ticker} için {sector} sektörüne göre {as_of} tarihine kadarki {horizon_days} işlem günlük gecikme skoru {lag_score_pct} puan (getiri eksi sektör medyanı; negatif geride kalmayı gösterir).",
+        "The lag score of {ticker} against the {sector} sector over the {horizon_days} trading days to {as_of} was {lag_score_pct} points (return minus sector median; negative means lagging).",
     ),
     # --- technical reversal and calendar pattern ---
     ("detect_reversal_events", "successful_events"): _t(

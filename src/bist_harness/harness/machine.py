@@ -23,15 +23,16 @@ import dataclasses
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
+import numpy as np
 
 from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.backtest.strategies import FEATURE_FILTERS
-from bist_harness.data import peers
-from bist_harness.errors import LLMUnavailableError
+from bist_harness.data import peers, snapshot
+from bist_harness.errors import DataUnavailableError, LLMUnavailableError
 from bist_harness.harness import memory as episodic
 from bist_harness.harness import session, trace
 from bist_harness.harness.constrain import (
@@ -539,7 +540,8 @@ def check_call(
 
 # --- canonical calls: what the harness calls when the model gives no valid call -------
 BENCHMARK_INDEX = "XU100"
-SECTOR_HORIZON_DAYS = 20
+SECTOR_HORIZON_DAYS = 20  # the window of a defaulted period
+SECTOR_HORIZONS = (5, 10, 20, 60)  # the horizons ``rank_sector_relative_strength`` accepts
 REVERSAL_EVENT = "BOLLINGER_LOWER_TOUCH"
 # Canonical event when the question names a direction but no family: the first that fits.
 _EVENT_PREFERENCE = (
@@ -575,6 +577,26 @@ def _grounded_event(question: str) -> dict:
     return {"event_type": event_type}
 
 
+def _trading_days(start: str, end: str) -> int:
+    """Trading days in ``[start, end]`` on the calendar the tools read (the index history of
+    the active snapshot); weekdays when no snapshot is readable."""
+    try:
+        calendar = snapshot.load_history(BENCHMARK_INDEX).index
+        return int(((calendar >= start) & (calendar <= end)).sum())
+    except (DataUnavailableError, ValueError, OSError):
+        return int(np.busday_count(start, (date.fromisoformat(end) + timedelta(days=1))))
+
+
+def sector_horizon(intent: Intent) -> int:
+    """Window of the canonical sector ranking: for an explicit period, the largest allowed
+    horizon that fits in its trading days (60 from 60 days up, 5 below 5); a defaulted
+    period (or a defaulted bound) keeps ``SECTOR_HORIZON_DAYS``."""
+    if intent.defaulted_period or intent.defaulted_bound or not (intent.start and intent.end):
+        return SECTOR_HORIZON_DAYS
+    days = _trading_days(intent.start, intent.end)
+    return max((h for h in SECTOR_HORIZONS if h <= days), default=SECTOR_HORIZONS[0])
+
+
 def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[tuple[str, dict]]:
     """The calls a tool state makes for this intent, every one valid under ``check_call``
     (with the same ``question``: the reversal event follows what the question names).
@@ -594,7 +616,7 @@ def canonical_calls(state: str, intent: Intent, *, question: str = "") -> list[t
             ("find_support_resistance", {"ticker": ticker, **period}),
         ]
     if state == "RUN_SECTOR_RELATIVE_ANALYSIS" and group:
-        arguments = {"sector": group, "horizon_days": SECTOR_HORIZON_DAYS, "as_of": as_of}
+        arguments = {"sector": group, "horizon_days": sector_horizon(intent), "as_of": as_of}
         return [("rank_sector_relative_strength", arguments)]
     if state == "RUN_PATTERN_AND_REVERSAL_ANALYSIS" and ticker:
         if intent.scenario == "CALENDAR_PATTERN":

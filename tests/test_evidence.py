@@ -828,3 +828,19 @@ def test_the_in_call_reorder_leaves_the_committed_flags_unchanged():
         chosen = {(i.tool, i.field) for i in committed_set(items, scenario)}
         assert {(i.tool, i.field) for i in items if i.committed} == chosen
         assert chosen  # the committed set is not empty
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_sector_sentences_name_their_window(language):
+    from bist_harness.harness.evidence import TEMPLATES
+
+    for field in (
+        "sector_median_return_pct",
+        "benchmark_return_pct",
+        "members.return_pct",
+        "members.lag_score_pct",
+    ):
+        template = TEMPLATES[("rank_sector_relative_strength", field)][language]
+        assert "{horizon_days}" in template, field
+        if field != "benchmark_return_pct":
+            assert "{as_of}" in template, field

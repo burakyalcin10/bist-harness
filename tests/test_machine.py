@@ -4,6 +4,7 @@ The model is a scripted fake client and the tools are a fake ``call_tool``; no r
 model, network or data download is involved.
 """
 
+import dataclasses
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -733,7 +734,7 @@ def test_canonical_calls_follow_the_intent():
     assert machine.canonical_calls("RUN_SECTOR_RELATIVE_ANALYSIS", sector) == [
         (
             "rank_sector_relative_strength",
-            {"sector": "Airlines / Transport", "horizon_days": 20, "as_of": "2025-06-30"},
+            {"sector": "Airlines / Transport", "horizon_days": 60, "as_of": "2025-06-30"},
         )
     ]
     assert machine.canonical_calls("RUN_BACKTEST", sector) == [
@@ -1439,3 +1440,34 @@ def test_a_stock_outside_the_universe_is_told_why(question, language, needle, co
     assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_TICKER"
     assert needle in analysis.answer and "GARAN" in analysis.answer
     assert "UNKNOWN_TICKER" in analysis.answer
+
+
+# --- Task 9: the sector window follows the asked period ---------------------------------
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ("2025-03-03", "2025-09-30", 60),  # seven months: the largest allowed horizon
+        ("2025-03-03", "2025-03-21", 10),  # three weeks: 15 trading days
+        ("2025-03-03", "2025-03-14", 10),  # two weeks: exactly 10 trading days
+        ("2025-03-03", "2025-03-07", 5),  # one week
+        ("2025-03-03", "2025-03-04", 5),  # fewer than 5 days: the smallest horizon
+    ],
+)
+def test_sector_horizon_follows_an_explicit_period(start, end, expected):
+    intent_ = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking", start=start, end=end)
+    assert machine.sector_horizon(intent_) == expected
+    ((name, arguments),) = machine.canonical_calls("RUN_SECTOR_RELATIVE_ANALYSIS", intent_)
+    assert arguments["horizon_days"] == expected
+    assert (
+        machine.check_call(
+            "RUN_SECTOR_RELATIVE_ANALYSIS", name, arguments, intent_, analysis_id="AN-1"
+        )
+        is None
+    )
+
+
+def test_sector_horizon_keeps_twenty_for_a_defaulted_period():
+    intent_ = make_intent("SECTOR_LAGGARD", ticker=None, sector="Banking", defaulted_period=True)
+    assert machine.sector_horizon(intent_) == 20
+    one_bound = dataclasses.replace(intent_, defaulted_bound="start")
+    assert machine.sector_horizon(one_bound) == 20
