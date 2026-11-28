@@ -781,8 +781,31 @@ def committed_set(evidence: Sequence[Evidence], scenario: str) -> list[Evidence]
 
 
 # --- building ----------------------------------------------------------------------------
+# Tools whose items come first, per scenario (the scenario-specific evidence, then the price
+# and technical context). Tools not listed keep their call order after the listed ones.
+_PRICE = ("get_stock_history", "get_index_history")
+_TECHNICAL = ("calculate_indicators", "find_support_resistance")
+SCENARIO_ORDER: dict[str, tuple[str, ...]] = {
+    "SECTOR_LAGGARD": ("rank_sector_relative_strength", *_PRICE, *_TECHNICAL),
+    "CALENDAR_PATTERN": ("test_weekday_pattern", *_PRICE),
+    "TECHNICAL_REVERSAL": ("detect_reversal_events", *_TECHNICAL),
+    "FUNDAMENTAL_REACTION": ("calculate_fundamental_change", *_PRICE),
+    "BACKTEST": ("run_backtest",),
+}
+
+
+def _call_rank(scenario: str | None):
+    order = SCENARIO_ORDER.get(scenario or "", ())
+
+    def rank(call) -> tuple[int, int]:
+        speech = call.tool != "get_speech_features"
+        return (speech, order.index(call.tool) if call.tool in order else len(order))
+
+    return rank
+
+
 def build_evidence(analysis, *, language: str) -> list[Evidence]:
-    """Every templated sentence of the analysis, labelled E1..En in tool-call order.
+    """Every templated sentence of the analysis, labelled E1..En: the scenario's own evidence first, then the rest in tool-call order.
 
     ``committed`` marks the items of the scenario's committed evidence set; the explanation
     may cite only those.
@@ -791,7 +814,8 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     items = []
     # The speech facts come before the rest (a stable order), so the shown answer and the
     # explanation turn read them ahead of the KAP line.
-    calls = sorted(_usable_calls(analysis), key=lambda c: c.tool != "get_speech_features")
+    scenario = (analysis.intent or {}).get("scenario")
+    calls = sorted(_usable_calls(analysis), key=_call_rank(scenario))
     named_stock = (analysis.intent or {}).get("ticker") is not None
     for call in calls:
         if named_stock and call.tool == "rank_sector_relative_strength":
@@ -808,7 +832,6 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
                     committed=False,
                 )
             )
-    scenario = (analysis.intent or {}).get("scenario")
     chosen = {item.label for item in committed_set(items, scenario)} if scenario else set()
     return [dataclasses.replace(item, committed=item.label in chosen) for item in items]
 

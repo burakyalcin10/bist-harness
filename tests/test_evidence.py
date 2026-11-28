@@ -743,3 +743,59 @@ def test_reference_peers_of_a_sector_ranking_get_evidence_sentences():
     items = build_evidence(analysis, language="en")
     named = {t for t in tickers if any(f"{t} " in e.sentence for e in items)}
     assert named == tickers  # every member, reference peers too, is named in a sentence
+
+
+# --- focused answer: scenario-specific evidence comes first ------------------------------
+@pytest.mark.parametrize(
+    ("scenario", "first_tool", "before"),
+    [
+        ("SECTOR_LAGGARD", "rank_sector_relative_strength", "get_stock_history"),
+        ("CALENDAR_PATTERN", "test_weekday_pattern", "get_stock_history"),
+        ("TECHNICAL_REVERSAL", "detect_reversal_events", "calculate_indicators"),
+        ("FUNDAMENTAL_REACTION", "calculate_fundamental_change", "get_stock_history"),
+        ("BACKTEST", "run_backtest", "get_stock_history"),
+    ],
+)
+def test_the_scenario_specific_evidence_comes_first(scenario, first_tool, before):
+    tools = (
+        "get_stock_history",
+        "calculate_indicators",
+        "rank_sector_relative_strength",
+        "detect_reversal_events",
+        "test_weekday_pattern",
+        "calculate_fundamental_change",
+        "run_backtest",
+    )
+    items = build_evidence(make_analysis(tools, scenario=scenario), language="en")
+    order = [i.tool for i in items]
+    assert order[0] == first_tool
+    assert order.index(first_tool) < order.index(before)
+    assert [i.label for i in items] == [f"E{n}" for n in range(1, len(items) + 1)]
+
+
+def test_sector_order_is_sector_then_price_then_technicals_and_flags_follow_labels():
+    tools_used = tuple(t for t in EVIDENCE_TOOLS if t != "get_speech_features")
+    items = build_evidence(make_analysis(tools_used), language="en")
+    tools = [i.tool for i in items]
+    last_sector = max(n for n, t in enumerate(tools) if t == "rank_sector_relative_strength")
+    first_price = tools.index("get_stock_history")
+    first_tech = tools.index("calculate_indicators")
+    assert last_sector < first_price < first_tech
+    assert items[0].label == "E1" and items[0].tool == "rank_sector_relative_strength"
+    committed = committed_set(items, "SECTOR_LAGGARD")
+    assert [i.label for i in committed] == [i.label for i in items if i.committed]
+
+
+def test_a_two_stock_sector_question_commits_the_other_stocks_return():
+    output = copy.deepcopy(golden("rank_sector_relative_strength"))
+    members = output["members"]
+    for member in members:
+        member["role"] = "universe"
+    assert len(members) >= 2
+    analysis = make_analysis(
+        ("rank_sector_relative_strength",), outputs={"rank_sector_relative_strength": output}
+    )
+    analysis.intent["ticker"] = members[0]["ticker"]
+    other = members[1]["ticker"]
+    items = build_evidence(analysis, language="en")
+    assert any(i.committed and i.field == f"members[{other}].return_pct" for i in items)
