@@ -132,7 +132,7 @@ from bist_harness.eval.number_check import (
     numbers_match,
     question_numbers,
 )
-from bist_harness.harness import memory
+from bist_harness.harness import disclosures, memory
 from bist_harness.harness.evidence import DISCLAIMER, MINIMUM, Evidence, missing_requirements
 from bist_harness.harness.machine import HARNESS_STATES, REFUSAL_ANSWERS
 from bist_harness.harness.routes import ALLOWED_TOOLS, CANDIDATE_SCENARIOS, STATES
@@ -205,7 +205,11 @@ def _model_text(record: dict) -> str | None:
             answer = answer.replace(line, "\n")
     # the memory section the harness appended (rebuilt from the record's own trail) is not
     # model text; attempts are never stripped
-    answer = memory.strip_section(answer, record.get("trail"), record.get("language") or "en")
+    language = record.get("language") or "en"
+    answer = memory.strip_section(answer, record.get("trail"), language)
+    # nor is the KAP list appended before it (rebuilt from the record's news tool outputs)
+    outputs = disclosures.news_outputs(record.get("tool_calls") or [])
+    answer = disclosures.strip_section(answer, outputs, language)
     return _strip_fixed(answer)
 
 

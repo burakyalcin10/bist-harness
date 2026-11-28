@@ -33,8 +33,8 @@ from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.backtest.strategies import FEATURE_FILTERS
 from bist_harness.data import peers, snapshot
 from bist_harness.errors import DataUnavailableError, LLMUnavailableError
+from bist_harness.harness import disclosures, session, trace
 from bist_harness.harness import memory as episodic
-from bist_harness.harness import session, trace
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
     intent_group,
@@ -553,7 +553,7 @@ def run_analysis(
         if failure is None and not blocked and answer is not None:
             if fallback_shown:  # the templated fallback: evidence lines without its label line
                 answer = "\n".join(ln for ln in answer.split("\n") if ln != FALLBACK_ACTION)
-            shown = f"{shown}\n\n{answer}"
+            shown = _with_disclosures(f"{shown}\n\n{answer}", analysis, language)
         run.close(route, REFUSED_ADVICE, shown)
         return analysis
     if failure is not None:
@@ -563,6 +563,8 @@ def run_analysis(
         run.close(route, ANALYSIS_UNSAFE)
     else:
         if answer is not None:  # after validation: the model's text is already checked
+            if intent.scenario == "NEWS_CONTEXT":  # the KAP list, then the memory section
+                answer = _with_disclosures(answer, analysis, language)
             section = episodic.answer_section(
                 episodic.items_of(analysis, language=language), language=language
             )
@@ -570,6 +572,14 @@ def run_analysis(
                 answer = f"{answer}\n\n{section}"
         run.close(route, action or COMPLETED, answer)
     return analysis
+
+
+def _with_disclosures(text: str, analysis: session.Analysis, language: str) -> str:
+    """``text`` followed by the latest KAP disclosures of the run (dates and official
+    subjects copied from the news tool output; ``harness.disclosures``), when there are any."""
+    outputs = disclosures.news_outputs(analysis.tool_calls)
+    section = disclosures.answer_section(outputs, language=language)
+    return f"{text}\n\n{section}" if section else text
 
 
 def _failure(exc: BaseException) -> dict:

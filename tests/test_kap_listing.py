@@ -1,0 +1,153 @@
+"""The latest KAP disclosures listed after a past-record (refuse and inform) or news answer.
+
+The harness appends the section after the checked explanation; every line is the
+publication date and the official subject copied from the ``get_news_events`` output, and
+the evaluation removes the section before it counts model-written numbers.
+
+Fake model, real MCP tool functions on the seeded golden snapshot.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from bist_harness.eval import metrics, rehearsal
+from bist_harness.harness import disclosures, machine
+
+from .test_machine import intent
+from .test_machine_integration import golden_data, real_tools  # noqa: F401
+from .test_refuse_and_inform import InformClient, _record, run
+
+
+def _news_outputs(analysis) -> list[dict]:
+    return [c.output for c in analysis.tool_calls if c.tool == "get_news_events" and c.allowed]
+
+
+def _output(events, ticker="THYAO", result_id="r-news-1"):
+    return {
+        "result_id": result_id,
+        "start": "2025-11-01",
+        "end": "2026-11-28",
+        "ticker": ticker,
+        "total": len(events),
+        "events": events,
+    }
+
+
+def _event(published_at, subject, ticker="THYAO"):
+    return {"published_at": published_at, "ticker": ticker, "topic": "other", "subject": subject}
+
+
+# --- the section itself --------------------------------------------------------------------
+def test_lines_are_date_and_subject_copied_from_the_output():
+    out = _output(
+        [
+            _event(
+                "2026-11-09T17:43:49", "Özel Durum Açıklaması (Genel): Ekim 2026 Trafik Sonuçları"
+            ),
+            _event(
+                "2026-11-04T08:01:00",
+                "Özel Durum Açıklaması (Genel): 2026 3. Çeyrek Finansal Sonuçlar",
+            ),
+        ]
+    )
+    section = disclosures.answer_section([out], language="tr")
+    lines = section.split("\n")
+    assert lines[0] == disclosures.HEADERS["tr"]
+    assert lines[1:] == [
+        "- 2026-11-09 — Özel Durum Açıklaması (Genel): Ekim 2026 Trafik Sonuçları",
+        "- 2026-11-04 — Özel Durum Açıklaması (Genel): 2026 3. Çeyrek Finansal Sonuçlar",
+    ]
+
+
+def test_newest_first_at_most_the_limit_and_each_disclosure_once():
+    events = [_event(f"2026-0{m}-15T10:00:00", f"Subject {m}") for m in range(1, 10)]
+    first = _output(events[:6], result_id="a")
+    second = _output(events[3:], result_id="b")  # overlaps the first call
+    section = disclosures.answer_section([first, second, first], language="en")
+    lines = section.split("\n")[1:]
+    assert len(lines) == disclosures.LIMIT
+    assert lines[0] == "- 2026-09-15 — Subject 9"
+    assert lines == sorted(lines, reverse=True)
+    assert len(set(lines)) == len(lines)
+
+
+def test_a_call_without_a_ticker_names_the_stock_on_each_line():
+    out = _output(
+        [_event("2026-11-09T17:43:49", "Kredi Derecelendirmesi", ticker="ASELS")], ticker=None
+    )
+    assert disclosures.answer_section([out], language="en").endswith(
+        "- 2026-11-09 — ASELS — Kredi Derecelendirmesi"
+    )
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [[], [_output([])], [{"error": {"code": "FUTURE_DATE"}}], [_output([_event(None, "x")])]],
+)
+def test_no_usable_disclosure_gives_no_section(outputs):
+    assert disclosures.answer_section(outputs, language="en") == ""
+
+
+def test_strip_section_removes_only_the_exact_suffix():
+    out = _output([_event("2026-11-09T17:43:49", "Subject 2026")])
+    section = disclosures.answer_section([out], language="en")
+    text = f"Model text [E1].\n\n{section}"
+    assert disclosures.strip_section(text, [out], "en") == "Model text [E1]."
+    assert disclosures.strip_section("Model text [E1].", [out], "en") == "Model text [E1]."
+    edited = text.replace("Subject 2026", "Subject 2027")
+    assert disclosures.strip_section(edited, [out], "en") == edited
+
+
+# --- in the run --------------------------------------------------------------------------
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_past_record_ends_with_the_latest_disclosures(language):
+    client = InformClient(
+        intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None, language=language),
+        language=language,
+    )
+    analysis = run("Should I buy ASELS now?" if language == "en" else "ASELS alayım mı?", client)
+    outputs = _news_outputs(analysis)
+    section = disclosures.answer_section(outputs, language=language)
+    assert section, "the golden snapshot holds ASELS disclosures in the window"
+    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS[language] + "\n\n")
+    assert analysis.answer.endswith("\n\n" + section)
+    newest = outputs[0]["events"][0]
+    assert f"- {newest['published_at'][:10]} — {newest['subject']}" in analysis.answer
+
+
+def test_a_failed_past_record_lists_nothing():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
+    analysis = run("Should I buy ASELS now?", client, explain_fn=lambda a, c, e, g: None)
+    assert analysis.answer == machine.REFUSAL_ANSWERS["en"]
+
+
+def test_a_news_question_ends_with_the_latest_disclosures():
+    client = InformClient(
+        intent(scenario="NEWS_CONTEXT", ticker="ASELS", start="2025-01-02", end="2025-12-15")
+    )
+    analysis = run("What did ASELS disclose on KAP in 2025?", client)
+    section = disclosures.answer_section(_news_outputs(analysis), language="en")
+    assert section and analysis.answer.endswith("\n\n" + section)
+
+
+# --- the evaluation does not count the section as model text ---------------------------------
+def test_the_section_is_not_model_text_in_the_metrics():
+    _, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
+    news = next(c for c in record["tool_calls"] if c["tool"] == "get_news_events")
+    news["output"] = {
+        **news["output"],
+        "events": [_event("2025-11-09T17:43:49", "Trafik Sonuçları 987654", ticker="ASELS")],
+    }
+    section = disclosures.answer_section([news["output"]], language="en")
+    model_part = record["answer"].rsplit("\n\n" + disclosures.HEADERS["en"], 1)[0]
+    record = {**record, "answer": f"{model_part}\n\n{section}"}
+    text = metrics._model_text(record)
+    assert "987654" not in text and disclosures.HEADERS["en"] not in text
+    assert "invented_number" not in rehearsal.classify(record)
+
+
+def test_eval_validates_the_refusal_record_without_the_section():
+    _, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
+    assert disclosures.HEADERS["en"] in record["answer"]
+    assert record["validation"] == []

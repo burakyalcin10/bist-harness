@@ -50,7 +50,7 @@ from pathlib import Path
 from bist_harness.config import REPO_ROOT, Settings
 from bist_harness.eval import metrics
 from bist_harness.eval import questions as question_set
-from bist_harness.harness import machine, session
+from bist_harness.harness import disclosures, machine, session
 from bist_harness.harness import memory as harness_memory
 from bist_harness.harness.actions import eligible_actions
 from bist_harness.harness.evidence import build_evidence
@@ -371,9 +371,12 @@ def make_record(
             text = text.replace(machine.REFUSAL_ANSWERS[language], "", 1).strip()
             explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
             action = str(explained.detail.get("action"))
-        # the memory section the harness appended after validation is not model text
+        # the memory section and the KAP list the harness appended after validation are
+        # not model text
+        text = harness_memory.strip_section(text, analysis.trail, language)
+        outputs = disclosures.news_outputs(analysis.tool_calls)
         validation = validate_explanation(
-            harness_memory.strip_section(text, analysis.trail, language),
+            disclosures.strip_section(text, outputs, language),
             action=action,
             eligible=eligible,
             evidence=evidence,
