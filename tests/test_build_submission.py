@@ -57,10 +57,36 @@ def inputs(tmp_path):
     _w(ad / "adapter_config.json", "{}")
     _w(ad / "tokenizer.json", "{}")
     speech = root / "speech"
-    _w(speech / "manifest.json", "{}")
-    _w(speech / "transcripts/A.json", "{}")
-    _w(speech / "reference/A.txt", "words")
-    csv = _w(root / "approved.csv", "source_id,title\nA,Talk\n")
+    manifest = {
+        "asr": {"model": "small"},
+        "sources": {
+            "A": {
+                "media": {"sha256": "m", "url": "https://media.example.test/a.mp3"},
+                "transcript": {"sha256": "t", "url": "https://pub.example.test/a"},
+            }
+        },
+    }
+    _w(speech / "manifest.json", json.dumps(manifest))
+    transcript = {
+        "source_id": "A",
+        "language": "en",
+        "wer": 0.05,
+        "low_quality": False,
+        "segment_start_s": 1.0,
+        "segment_end_s": 9.0,
+        "segments": [
+            {"start_s": 1.0, "end_s": 4.0, "text": "Inflation fell."},
+            {"start_s": 4.0, "end_s": 9.0, "text": "Rates stay."},
+        ],
+    }
+    _w(speech / "transcripts/A.json", json.dumps(transcript))
+    _w(speech / "reference/A.txt", "Reference words.")
+    csv = _w(
+        root / "approved.csv",
+        "source_id,title,speaker,channel,page_url,published_at,meeting_date,language,rate_series\n"
+        "A,Talk,Jane Doe,Some Podcast,https://pub.example.test/a,2024-05-22T09:31:00-04:00,"
+        "2024-05-22,en,fed_target\n",
+    )
     ds = _w(root / "data_sources.md", "# sources\n")
     traces = root / "traces"
     _w(traces / "E-01.trace.json", "{}")
@@ -79,7 +105,18 @@ def inputs(tmp_path):
         adapter_dir=ad,
         speech_dir=speech,
         approved_csv=csv,
-        kap_records=[{"ticker": "AAA", "subject": "s"}],
+        kap_records=[
+            {
+                "ticker": "AAA",
+                "subject": "s",
+                "summary": "sum",
+                "disclosure_index": "7",
+                "url": "https://kap.example.test/7",
+                "published_at": "2024-01-02",
+                "category": "c",
+                "topic": "t",
+            }
+        ],
         data_sources_md=ds,
         traces_dir=traces,
         wsp_dir=wsp,
@@ -108,13 +145,14 @@ def test_layout_and_hashes(inputs, tmp_path):
         "rag/approved_videos.json",
         "rag/kap_disclosures.json",
         "traces/E-01.trace.json",
-        "wsp/arm-a/edits.safetensors",
+        "rag/knowledge_base.json",
         "submission.json",
     ):
         assert (out / rel).is_file(), rel
+    assert not (out / "wsp").exists()
     assert not (out / "adapter/tokenizer.json").exists()
     assert not (out / "traces/store.sqlite").exists()
-    for section in ("code", "finetune", "adapter", "rag", "traces", "wsp"):
+    for section in ("code", "finetune", "adapter", "rag", "traces"):
         for entry in manifest[section]["files"]:
             copied = out / entry["path"]
             assert entry["sha256"] == _sha(copied)
@@ -141,9 +179,60 @@ def test_manifest_fields(inputs, tmp_path, monkeypatch):
     assert m["adapter"]["large_files"]
     assert "descriptive demonstration" in m["traces"]["label"]
     assert "side experiment" in m["wsp"]["label"]
+    assert "on request" in m["wsp"]["note"]
     assert "30" in m["universe_note"]
     assert m["built_at"]
     assert m["rag"]["kap_records"] == 1
+
+
+def test_wsp_is_listed_with_hashes_and_not_copied(inputs, tmp_path):
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    edits = inputs.wsp_dir / "arm-a" / "edits.safetensors"
+    assert m["wsp"]["arms"] == [
+        {
+            "arm": "arm-a",
+            "file": "edits.safetensors",
+            "sha256": _sha(edits),
+            "size": edits.stat().st_size,
+        }
+    ]
+    assert "files" not in m["wsp"]
+    assert not list(out.rglob("edits.safetensors")) and not (out / "wsp").exists()
+
+
+def test_knowledge_base_json_has_documents_and_sources(inputs, tmp_path):
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    kb = json.loads((out / "rag/knowledge_base.json").read_text(encoding="utf-8"))
+    docs = {d["doc_id"]: d for d in kb["documents"]}
+    assert set(docs) == {"A:transcript", "A:reference", "KAP:AAA:7"}
+    talk = docs["A:transcript"]
+    assert talk["kind"] == "speech_transcript" and talk["text"] == "Inflation fell. Rates stay."
+    assert talk["speaker"] == "Jane Doe" and talk["channel"] == "Some Podcast"
+    assert talk["source_url"] == "https://pub.example.test/a" and talk["language"] == "en"
+    assert talk["published_at"].startswith("2024-05-22")
+    ref = docs["A:reference"]
+    assert ref["kind"] == "speech_reference" and ref["text"] == "Reference words."
+    kap = docs["KAP:AAA:7"]
+    assert kap["kind"] == "kap_disclosure" and kap["text"] == "s\nsum"
+    assert kap["source_url"] == "https://kap.example.test/7"
+    assert kap["published_at"] == "2024-01-02"
+    assert kb["sources"]["speech"]["asr"] == {"model": "small"}
+    assert kb["sources"]["speech"]["recordings"]["A"]["media"]["sha256"] == "m"
+    assert kb["sources"]["kap"]["records"] == 1
+    entry = next(f for f in m["rag"]["files"] if f["path"] == "rag/knowledge_base.json")
+    assert entry["sha256"] == _sha(out / "rag/knowledge_base.json")
+    assert (out / "rag/kap_disclosures.json").is_file()  # the older files stay
+
+
+def test_newest_examples_picks_the_latest_folder_by_name(tmp_path):
+    runs = tmp_path / "runs"
+    assert bs.newest_examples(runs) is None
+    for name in ("examples-20261128T184221Z", "examples-20261129T010101Z", "other-1"):
+        (runs / name).mkdir(parents=True)
+    (runs / "examples-20261130T000000Z").write_text("a file, not a folder")
+    assert bs.newest_examples(runs).name == "examples-20261129T010101Z"
 
 
 def test_refuses_planted_address(inputs, tmp_path):

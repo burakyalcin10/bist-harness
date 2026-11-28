@@ -5,7 +5,8 @@
 
 Layout: code/ (tracked source only), finetune/ (training data, config, hyperparameters),
 adapter/ (the LoRA adapter only, no base weights), rag/ (knowledge-base documents and source
-metadata), traces/ (the scenario Q&A records), wsp/ (side experiment). Every file is copied
+metadata), traces/ (the scenario Q&A records); the WSP side experiment is listed in submission.json
+(arms with SHA-256 and size) and not shipped. Every file is copied
 and hashed (SHA-256). The build is staged and scanned first; it refuses (non-zero exit, no
 address printed) if a copied text file holds the configured model address, a tailnet name or
 an IPv4 in 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16
@@ -57,6 +58,10 @@ TRACES_LABEL = (
     "(examples run with --today 2026-11-28)"
 )
 WSP_LABEL = "side experiment (weight-space programming), not the delivered model"
+WSP_NOTE = (
+    "side experiment (weight-space programming), not shipped; the edit files are not part "
+    "of this package and are available on request. Listed with their SHA-256 and size."
+)
 ADAPTER_NOTE = (
     "Only the LoRA adapter is shipped (adapter_model.safetensors, plus its config). No base "
     "model weights are included: download the base model from the source and revision below."
@@ -234,6 +239,104 @@ def _scan(stage: Path, secrets: list[str]) -> None:
             )
 
 
+def _segments_text(segments: list[dict]) -> str:
+    return " ".join(str(s.get("text", "")).strip() for s in segments if s.get("text")).strip()
+
+
+def knowledge_base(inp: Inputs) -> dict:
+    """The one RAG file: every knowledge-base document with its source metadata.
+
+    ``documents``: speech transcripts (the ASR text of the approved segment), the reference
+    texts they were checked against, and the KAP disclosures (subject and summary; no article
+    bodies). ``sources``: where each kind comes from (ASR settings and media hashes of the
+    speeches, the approved video list, the KAP origin).
+    """
+    with inp.approved_csv.open(encoding="utf-8", newline="") as handle:
+        approved = {row["source_id"]: row for row in csv.DictReader(handle)}
+    manifest = json.loads((inp.speech_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest_sources = manifest.get("sources") or {}
+
+    def speech_meta(source_id: str) -> dict:
+        row = approved.get(source_id, {})
+        return {
+            "source_id": source_id,
+            "title": row.get("title"),
+            "speaker": row.get("speaker"),
+            "channel": row.get("channel"),
+            "source_url": row.get("page_url"),
+            "published_at": row.get("published_at"),
+            "meeting_date": row.get("meeting_date"),
+            "language": row.get("language"),
+            "rate_series": row.get("rate_series"),
+        }
+
+    documents: list[dict] = []
+    for path in sorted((inp.speech_dir / "transcripts").glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        source_id = data.get("source_id") or path.stem
+        meta = speech_meta(source_id)
+        documents.append(
+            {
+                "doc_id": f"{source_id}:transcript",
+                "kind": "speech_transcript",
+                **meta,
+                "language": data.get("language") or meta["language"],
+                "text": _segments_text(data.get("segments") or []),
+                "segment_start_s": data.get("segment_start_s"),
+                "segment_end_s": data.get("segment_end_s"),
+                "word_error_rate": data.get("wer"),
+                "low_quality": data.get("low_quality"),
+                "transcript_source": "automatic speech recognition (faster-whisper)",
+            }
+        )
+    for path in sorted((inp.speech_dir / "reference").glob("*.txt")):
+        source_id = path.stem
+        meta = speech_meta(source_id)
+        transcript_url = (manifest_sources.get(source_id, {}).get("transcript") or {}).get("url")
+        documents.append(
+            {
+                "doc_id": f"{source_id}:reference",
+                "kind": "speech_reference",
+                **meta,
+                "source_url": transcript_url or meta["source_url"],
+                "text": path.read_text(encoding="utf-8").strip(),
+                "transcript_source": "the publisher's own transcript",
+            }
+        )
+    for record in inp.kap_records:
+        subject, summary = record.get("subject") or "", record.get("summary") or ""
+        documents.append(
+            {
+                "doc_id": f"KAP:{record.get('ticker')}:{record.get('disclosure_index')}",
+                "kind": "kap_disclosure",
+                "title": subject,
+                "text": "\n".join(part for part in (subject, summary) if part),
+                "source_url": record.get("url"),
+                "published_at": record.get("published_at"),
+                "ticker": record.get("ticker"),
+                "category": record.get("category"),
+                "topic": record.get("topic"),
+                "language": "tr",
+            }
+        )
+    return {
+        "description": "Knowledge-base documents of the harness with their source metadata.",
+        "documents": documents,
+        "sources": {
+            "speech": {
+                "asr": manifest.get("asr"),
+                "recordings": manifest_sources,
+                "approved_videos": list(approved.values()),
+            },
+            "kap": {
+                "records": len(inp.kap_records),
+                "origin": "KAP public disclosure metadata (subject and summary, no bodies)",
+            },
+            "notes": "rag/data_sources.md",
+        },
+    }
+
+
 def _stage(stage: Path, inp: Inputs) -> dict:
     def copy(src: Path, _stage: Path, rel: str) -> None:
         # a check-only run scans text only: binaries are neither copied nor hashed
@@ -272,19 +375,25 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     with inp.approved_csv.open(encoding="utf-8", newline="") as handle:
         _write_json(stage, "rag/approved_videos.json", list(csv.DictReader(handle)))
     _write_json(stage, "rag/kap_disclosures.json", inp.kap_records)
+    _write_json(stage, "rag/knowledge_base.json", knowledge_base(inp))
     copy(inp.data_sources_md, stage, "rag/data_sources.md")
     # traces
     for path in sorted(inp.traces_dir.glob("*")):
         if path.suffix == ".json" or path.name in ("summary.md", "README.md"):
             copy(path, stage, f"traces/{path.name}")
-    # wsp
-    for arm in sorted(p for p in inp.wsp_dir.iterdir() if p.is_dir()):
-        for name in ("edits.safetensors", "session.md"):
-            if (arm / name).is_file():
-                copy(arm / name, stage, f"wsp/{arm.name}/{name}")
-
     if inp.check_only:
         return {}
+    # wsp: listed with hashes only; the edit files are not part of the package
+    wsp_arms = [
+        {
+            "arm": arm.name,
+            "file": "edits.safetensors",
+            "sha256": _sha256(arm / "edits.safetensors"),
+            "size": (arm / "edits.safetensors").stat().st_size,
+        }
+        for arm in sorted(p for p in inp.wsp_dir.iterdir() if p.is_dir())
+        if (arm / "edits.safetensors").is_file()
+    ]
     files = {s: _entries(stage, _section_files(stage, s)) for s in _SECTIONS}
     adapter_sha = next(
         f["sha256"] for f in files["adapter"] if f["path"].endswith("adapter_model.safetensors")
@@ -330,7 +439,8 @@ def _stage(stage: Path, inp: Inputs) -> dict:
             "description": (
                 "Knowledge-base documents and source metadata: speech transcripts and "
                 "reference texts, the approved video list, KAP disclosure metadata "
-                "(no article bodies), and the data-source notes."
+                "(no article bodies), and the data-source notes. rag/knowledge_base.json is "
+                "the one file with every document and its source metadata."
             ),
             "kap_records": len(inp.kap_records),
             "files": files["rag"],
@@ -344,9 +454,9 @@ def _stage(stage: Path, inp: Inputs) -> dict:
         },
         "wsp": {
             "label": WSP_LABEL,
-            "description": "Weight-space-programming edit files, one per arm.",
-            "files": files["wsp"],
-            "large_files": large("wsp"),
+            "description": "Weight-space-programming arms of the side experiment.",
+            "note": WSP_NOTE,
+            "arms": wsp_arms,
         },
         "large_files": sorted(
             f["path"] for section in _SECTIONS for f in files[section] if f["size"] >= LARGE_BYTES
@@ -354,7 +464,7 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     }
 
 
-_SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "wsp")
+_SECTIONS = ("code", "finetune", "adapter", "rag", "traces")
 
 
 def build(out: Path, inp: Inputs) -> dict:
@@ -394,6 +504,12 @@ def build(out: Path, inp: Inputs) -> dict:
     return manifest
 
 
+def newest_examples(runs: Path) -> Path | None:
+    """The newest ``examples-<timestamp>`` folder under ``runs`` (the names sort by time)."""
+    found = sorted(p for p in runs.glob("examples-*") if p.is_dir())
+    return found[-1] if found else None
+
+
 def _secrets() -> list[str]:
     from bist_harness.harness.trace import configured_secrets
 
@@ -409,7 +525,12 @@ def main(argv: list[str] | None = None) -> int:
     sprint5 = ROOT.parent / "sprint-5"
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "submission")
-    parser.add_argument("--traces", type=Path, default=ROOT / "runs" / "examples-20261128T184221Z")
+    parser.add_argument(
+        "--traces",
+        type=Path,
+        default=None,
+        help="example run folder (default: the newest runs/examples-* folder)",
+    )
     parser.add_argument("--finetune-data", type=Path, default=sprint5 / "data" / "finetune")
     parser.add_argument("--run-dir", type=Path, default=sprint5 / "runs" / "finetune-r16-e2")
     parser.add_argument("--adapter-dir", type=Path, default=None)
@@ -424,6 +545,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    traces_dir = args.traces or newest_examples(ROOT / "runs")
+    if traces_dir is None:
+        print("error: no runs/examples-* folder; run scripts/run_examples.py", file=sys.stderr)
+        return 2
     settings = Settings.from_env()
     adapter_dir = args.adapter_dir or (
         Path(settings.adapter_dir) if settings.adapter_dir else args.run_dir / "adapter"
@@ -457,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         approved_csv=ROOT / "data" / "reference" / "approved_videos.csv",
         kap_records=records,
         data_sources_md=ROOT / "docs" / "data_sources.md",
-        traces_dir=args.traces,
+        traces_dir=traces_dir,
         wsp_dir=args.wsp_dir,
         card=model_card.model_card(model_card.DEPLOYED_TAG, adapter_dir),
         commit=_git_commit(ROOT),
