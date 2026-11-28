@@ -935,3 +935,35 @@ def test_a_null_model_ticker_is_filled_from_the_one_stock_the_question_names(
     assert intent.ticker == expected
     if expected:
         assert intent.grounded["ticker"] == [None, expected]
+
+
+@pytest.mark.parametrize(
+    ("question", "ticker", "expected"),
+    [
+        (
+            "Which banks lagged the banking sector between 2025-07-01 and 2025-09-30?",
+            None,
+            "Banking",
+        ),
+        ("Bankacılık sektöründe geride kalan hisseler", None, "Banking"),
+        ("Banks and airlines: which lagged their sector?", None, None),  # two sectors
+        ("Which stocks lagged the sector?", None, None),  # none named
+        ("Did THYAO lag the airline sector?", "THYAO", None),  # a named ticker
+    ],
+)
+def test_a_null_model_sector_is_filled_from_the_one_sector_the_question_names(
+    question, ticker, expected
+):
+    intent, _ = ask(question, scenario="SECTOR_LAGGARD", ticker=ticker, sector=None)
+    assert intent.sector == expected
+    if expected:
+        assert intent.grounded["sector"] == [None, expected]
+    else:
+        assert "sector" not in (intent.grounded or {})
+
+
+def test_the_sector_fill_applies_to_sector_laggard_only():
+    intent, _ = ask(
+        "Banks lagged the banking sector", scenario="PRICE_SUMMARY", ticker=None, sector=None
+    )
+    assert intent.sector is None

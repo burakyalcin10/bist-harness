@@ -603,6 +603,17 @@ def _sector_grounding(codes: set[str], folded: str, sector: str) -> str | None:
     return None
 
 
+def _named_sector(folded: str) -> str | None:
+    """The one peer group whose Turkish/English sector words the question uses; None for
+    none or several."""
+    found = [
+        group
+        for group, words in SECTOR_WORDS.items()
+        if any(f" {word}" in folded for word in words)
+    ]
+    return found[0] if len(found) == 1 else None
+
+
 def ground_intent(intent: Intent, question: str) -> Intent:
     """Keep only the ticker, sector and dates the question names.
 
@@ -631,6 +642,13 @@ def ground_intent(intent: Intent, question: str) -> Intent:
         named = _named_ticker(codes, folded)
         if named is not None:
             values["ticker"] = named
+    if intent.sector is None and intent.scenario == "SECTOR_LAGGARD":
+        # The model left the sector out and no stock is named (neither by it nor by the
+        # question): the one sector the question words fills it; none or several do not.
+        if values.get("ticker", intent.ticker) is None:
+            named_sector = _named_sector(folded)
+            if named_sector is not None:
+                values["sector"] = named_sector
     if intent.sector is not None:
         how = _sector_grounding(codes, folded, intent.sector)
         if how is None:

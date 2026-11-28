@@ -116,6 +116,15 @@ def run_one(row, make_client, conn, call_tool, today, bad):
     }
 
 
+def notes_md(rows: list[dict]) -> str:
+    """One line per question that carries a note (a rephrase after an earlier run); empty
+    when none does."""
+    lines = [f"- {r['id']}: {r['note']}" for r in rows if r.get("note")]
+    if not lines:
+        return ""
+    return chr(10).join(["", "## Question notes", "", *lines]) + chr(10)
+
+
 def summary_md(results: list[dict]) -> str:
     lines = [
         "# Scenario example runs",
@@ -135,7 +144,7 @@ def summary_md(results: list[dict]) -> str:
             f"| {row['id']} | {row['scenario']} | {row['lang']} | {outcome} | "
             f"{r['latency']:.1f}s | {r['tag'] or '-'} | {sha} | {first} |"
         )
-    return "\n".join(lines) + "\n"
+    return chr(10).join(lines) + chr(10) + notes_md([r["row"] for r in results])
 
 
 def run_examples(questions, *, out_dir: Path, make_client, call_tool, today: str) -> Path:
@@ -149,11 +158,14 @@ def run_examples(questions, *, out_dir: Path, make_client, call_tool, today: str
         for r in results
     }
     files["summary.md"] = summary_md(results)
-    files["README.md"] = README
+    files["README.md"] = README + notes_md([r["row"] for r in results])
+    conn.close()
+    # The store is binary: scan its bytes too (the address could sit in a stored question).
+    files["store.sqlite"] = (out_dir / "store.sqlite").read_bytes().decode("utf-8", "ignore")
     assert_clean(files, bad)
     for name, text in files.items():
-        (out_dir / name).write_text(text, encoding="utf-8")
-    conn.close()
+        if name != "store.sqlite":
+            (out_dir / name).write_text(text, encoding="utf-8")
     return out_dir
 
 

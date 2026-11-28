@@ -794,6 +794,20 @@ SCENARIO_ORDER: dict[str, tuple[str, ...]] = {
 }
 
 
+# Fields that open a call's items, per (scenario, tool): the comparison or the edge and its
+# significance come before the count or the best day. The rest keep template order.
+ITEM_LEAD: dict[tuple[str, str], tuple[str, ...]] = {
+    ("BACKTEST", "run_backtest"): ("excess_vs_buy_and_hold_pct", "excess_vs_xu100_pct"),
+    ("CALENDAR_PATTERN", "test_weekday_pattern"): ("spread_pct", "p_value", "p_value_bonferroni"),
+}
+
+
+def _lead_items(items: list, scenario: str | None, tool: str) -> list:
+    lead = ITEM_LEAD.get((scenario or "", tool), ())
+    rank = {name: n for n, name in enumerate(lead)}
+    return sorted(items, key=lambda item: rank.get(item[0], len(lead)))
+
+
 def _call_rank(scenario: str | None):
     order = SCENARIO_ORDER.get(scenario or "", ())
 
@@ -820,7 +834,9 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     for call in calls:
         if named_stock and call.tool == "rank_sector_relative_strength":
             call = _study_stocks_only(call)  # a stock question: its peers' rows add nothing
-        for field, value, sentence in _items_of_call(call, language):
+        for field, value, sentence in _lead_items(
+            _items_of_call(call, language), scenario, call.tool
+        ):
             items.append(
                 Evidence(
                     label=f"E{len(items) + 1}",

@@ -44,7 +44,7 @@ QUESTIONS = [
 
 
 class Flaky:
-    """First call: error text that carries the address; later calls delegate."""
+    """Fails the first calls with an unavailable-model error; later calls delegate."""
 
     def __init__(self, inner, fails):
         self.inner, self.fails, self.model = inner, fails, inner.model
@@ -52,7 +52,9 @@ class Flaky:
     def chat(self, *a, **k):
         if self.fails:
             self.fails -= 1
-            raise LLMUnavailableError(f"cannot reach {BASE}/api/chat on {HOST}")
+            raise LLMUnavailableError(
+                "cannot reach the LLM endpoint (the real client never puts the address in the error)"
+            )
         return self.inner.chat(*a, **k)
 
 
@@ -85,3 +87,33 @@ def test_address_in_content_fails_loudly(tmp_path):
     mod = _load()
     with pytest.raises(RuntimeError):
         mod.assert_clean({"x.md": f"see {HOST}"}, [BASE, HOST])
+
+
+def test_address_in_the_store_fails_loudly(tmp_path):
+    mod = _load()
+    row = {**QUESTIONS[0], "question": f"How did THYAO do? ({HOST})"}
+    with pytest.raises(RuntimeError, match="store.sqlite") as caught:
+        mod.run_examples(
+            [row],
+            out_dir=tmp_path / "ex",
+            make_client=lambda: ScriptedClient(*price_summary_script()),
+            call_tool=FakeTools(),
+            today="2026-11-28",
+        )
+    assert HOST not in str(caught.value)
+
+
+def test_question_notes_are_disclosed_in_summary_and_readme(tmp_path):
+    mod = _load()
+    note = "Rephrased once after an earlier run."
+    rows = [{**QUESTIONS[0], "note": note}, QUESTIONS[1]]
+    out = mod.run_examples(
+        rows,
+        out_dir=tmp_path / "ex",
+        make_client=lambda: ScriptedClient(*price_summary_script()),
+        call_tool=FakeTools(),
+        today="2026-11-28",
+    )
+    for name in ("summary.md", "README.md"):
+        text = (out / name).read_text(encoding="utf-8")
+        assert f"- T-1: {note}" in text and "T-2:" not in text.split("Question notes")[1]

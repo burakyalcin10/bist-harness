@@ -799,3 +799,21 @@ def test_a_two_stock_sector_question_commits_the_other_stocks_return():
     other = members[1]["ticker"]
     items = build_evidence(analysis, language="en")
     assert any(i.committed and i.field == f"members[{other}].return_pct" for i in items)
+
+
+def test_a_backtest_answer_opens_with_the_comparisons_not_the_trade_count():
+    items = build_evidence(make_analysis(("run_backtest",), scenario="BACKTEST"), language="en")
+    fields = [i.field for i in items]
+    assert fields[:2] == ["excess_vs_buy_and_hold_pct", "excess_vs_xu100_pct"]
+    assert fields.index("trades") > 1
+    assert [i.label for i in items] == [f"E{n}" for n in range(1, len(items) + 1)]
+
+
+def test_a_weekday_answer_opens_with_the_edge_and_its_significance_before_the_best_day():
+    items = build_evidence(
+        make_analysis(("test_weekday_pattern",), scenario="CALENDAR_PATTERN"), language="en"
+    )
+    fields = [i.field for i in items]
+    assert fields.index("best_day") > max(fields.index(f) for f in ("spread_pct", "p_value"))
+    assert fields[0] == "spread_pct"
+    assert [i.label for i in items] == [f"E{n}" for n in range(1, len(items) + 1)]
