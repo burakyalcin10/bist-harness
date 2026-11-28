@@ -253,7 +253,7 @@
       setModel(s.model_state);
       refreshDownNote();
       ui.modelLabel.textContent = s.model || "";
-      ui.dataUntil.textContent = s.data_until_tr || "";
+      ui.dataUntil.textContent = s.band_tr || "";
       if (!ui.chips.childElementCount) renderChips(s.chips || []);
       if (st.mode === "welcome") renderFacts();
     } catch (e) {

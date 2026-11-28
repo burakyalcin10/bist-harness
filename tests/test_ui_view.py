@@ -229,10 +229,14 @@ def test_view_future_date_reason():
     v = view.build_view(a, today=TODAY)
     text = _notice(v, "guarded")["text"]
     assert labels.REASON_TR["FUTURE_DATE"] in text
-    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in text
+    assert "Referans tarihi 28 Haziran 2024." in text
+    assert "bitiyor" not in text
     assert _notice(v, "hard_block") is None
     v2 = view.build_view(a, today="2024-12-31", data_until="2024-06-28")
-    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in _notice(v2, "guarded")["text"]
+    assert (
+        "Referans tarihi 31 Aralık 2024, veri 28 Haziran 2024'e kadar."
+        in _notice(v2, "guarded")["text"]
+    )
 
 
 def test_view_future_date_never_names_a_snapshot_end_after_today():
@@ -243,7 +247,7 @@ def test_view_future_date_never_names_a_snapshot_end_after_today():
     )
     v = view.build_view(a, today=TODAY, data_until="2026-11-16")
     text = _notice(v, "guarded")["text"]
-    assert "Sistem verisi 28 Haziran 2024 tarihinde bitiyor." in text
+    assert "Referans tarihi 28 Haziran 2024." in text
     assert "2026" not in json.dumps(v, ensure_ascii=False)
 
 

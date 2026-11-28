@@ -167,10 +167,19 @@ def _year_dative(year: int) -> str:
     return _TENS_DATIVE[(year // 10) % 10]
 
 
-def data_until_tr(today: str) -> str:
-    """The header note, e.g. ``"Veri 28 Haziran 2024'e kadar"``."""
-    year = date.fromisoformat(today).year
-    return f"Veri {month_tr(today)}{_year_dative(year)} kadar"
+def band_tr(today: str, last_price_date: str | None) -> str:
+    """The header note on dates.
+
+    Analyses never look past ``today`` (the reference date). When the data runs past it, only
+    the reference date is named ("Referans tarihi 28 Haziran 2024"), so the band never reads as
+    "the data ends here"; when the data ends first, its end is named too
+    ("Referans tarihi 28 Kasım 2026, veri 16 Kasım 2026'ya kadar").
+    """
+    text = f"Referans tarihi {month_tr(today)}"
+    if last_price_date is not None and last_price_date < today:
+        year = date.fromisoformat(last_price_date).year
+        text += f", veri {month_tr(last_price_date)}{_year_dative(year)} kadar"
+    return text
 
 
 def data_until(today: str, last_price_date: str | None) -> str:
@@ -196,7 +205,7 @@ def number_tr(
 
 
 REASON_TR: dict[str, str] = {
-    "FUTURE_DATE": "Soru, sistem verisinin bittiği tarihten sonrasına bakıyor; araçlar yalnız "
+    "FUTURE_DATE": "Soru, referans tarihinden sonrasına bakıyor; araçlar yalnız o güne kadarki "
     "geçmişi raporlar.",
     "INVALID_DATE": "Sorudaki tarih okunamadı.",
     "INVALID_DATE_RANGE": "Dönemin başlangıcı bitişinden sonra.",

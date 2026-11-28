@@ -25,8 +25,8 @@ from bist_harness.ui.labels import (
     STEPS,
     TOOL_TR,
     VERDICT_TR,
+    band_tr,
     block_line,
-    month_tr,
     outcome_tr,
     problem_tr,
     reason_tr,
@@ -341,7 +341,7 @@ def _notices(
     warnings: tuple[str, ...],
     blocks: tuple[str, ...],
     validator: dict,
-    until: str,
+    band: str,
 ) -> list[dict]:
     notices: list[dict] = []
     outcome = analysis.outcome
@@ -373,7 +373,7 @@ def _notices(
     elif outcome == "ANALYSIS_UNSAFE" and not ran and start_reason:
         text = f"Analiz yapılmadı: {reason_tr(str(start_reason))}"
         if start_reason == "FUTURE_DATE":
-            text += f" Sistem verisi {month_tr(until)} tarihinde bitiyor."
+            text += f" {band}."
         notices.append({"kind": "guarded", "text": text})
     if ran and gate_status in BLOCKING_STATUSES:
         lines = ["Kalite kapısı analizi durdurdu."]
@@ -481,7 +481,7 @@ def build_view(
             warnings=warnings,
             blocks=blocks,
             validator=validator,
-            until=until,
+            band=band_tr(today, data_until),
         ),
         "reviewable": reviewable,
         "replayable": reviewable and any(c.allowed for c in analysis.tool_calls),

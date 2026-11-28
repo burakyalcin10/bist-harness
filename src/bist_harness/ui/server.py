@@ -265,9 +265,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "model": srv.model_label,
                 "model_state": srv.model_state(),
                 "today": srv.today,
-                "data_until_tr": labels.data_until_tr(
-                    labels.data_until(srv.today, srv.runner.data_until)
-                ),
+                "band_tr": labels.band_tr(srv.today, srv.runner.data_until),
                 "constrained_tools": srv.constrained_tools,
                 "busy": srv.runner.busy,
                 "chips": [list(chip) for chip in labels.CHIPS],

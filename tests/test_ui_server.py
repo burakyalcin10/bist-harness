@@ -154,7 +154,8 @@ def test_status_has_no_address(live):
     assert data["model_state"] == "ready"
     assert data["model"] == "m:1"
     assert data["today"] == TODAY
-    assert data["data_until_tr"] == "Veri 28 Haziran 2024'e kadar"
+    assert data["band_tr"] == "Referans tarihi 28 Haziran 2024"
+    assert "data_until_tr" not in data
     assert len(data["chips"]) == 7
     assert data["busy"] is False
     assert data["constrained_tools"] is False

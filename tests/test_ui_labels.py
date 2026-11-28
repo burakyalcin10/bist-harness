@@ -110,9 +110,33 @@ def test_number_tr_non_finite_and_rounded_zero():
         (2000, "'e"),
     ],
 )
-def test_data_until_tr(year, suffix):
-    assert labels.data_until_tr(f"{year}-06-28") == f"Veri 28 Haziran {year}{suffix} kadar"
+def test_band_tr_dative_suffix(year, suffix):
+    # Data ends before the reference date: the band names both, the data end with its suffix.
+    text = labels.band_tr(f"{year}-07-01", f"{year}-06-28")
+    assert text == f"Referans tarihi 1 Temmuz {year}, veri 28 Haziran {year}{suffix} kadar"
     assert labels.month_tr("2024-06-28") == "28 Haziran 2024"
+
+
+def test_band_tr_reference_date_only_when_data_runs_past_it():
+    # Default UI: the data runs to 2026 but analyses stop at the reference date. The band must
+    # not read as "the data ends in 2024".
+    assert labels.band_tr("2024-06-28", "2026-11-16") == "Referans tarihi 28 Haziran 2024"
+    assert labels.band_tr("2026-11-16", "2026-11-16") == "Referans tarihi 16 Kasım 2026"
+    assert labels.band_tr("2024-06-28", None) == "Referans tarihi 28 Haziran 2024"
+    assert "Veri" not in labels.band_tr("2024-06-28", "2026-11-16")
+
+
+def test_future_date_reason_names_the_reference_date_not_a_data_end():
+    text = labels.REASON_TR["FUTURE_DATE"]
+    assert "referans tarihinden sonrasına" in text
+    assert "bittiği" not in text
+
+
+def test_band_tr_live_date():
+    assert (
+        labels.band_tr("2026-11-28", "2026-11-16")
+        == "Referans tarihi 28 Kasım 2026, veri 16 Kasım 2026'ya kadar"
+    )
 
 
 def test_reason_gate_verdict_tables():
