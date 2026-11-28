@@ -46,13 +46,15 @@ def test_index_loads_only_local_assets():
     source = (STATIC / "index.html").read_text(encoding="utf-8")
     refs = re.findall(r"""\b(?:src|href)\s*=\s*["']([^"']*)["']""", source)
     for ref in refs:
-        assert ref.startswith("/static/") or ref.startswith("#"), ref
+        # "data:," is the empty favicon (CSP img-src allows data:), so no /favicon.ico 404
+        assert ref.startswith("/static/") or ref.startswith("#") or ref == "data:,", ref
         if ref.startswith("/static/"):
             assert (STATIC / ref[len("/static/") :]).is_file(), ref
     for needed in ("app.css", "charts.css", "charts.js", "app.js"):
         assert f"/static/{needed}" in refs, needed
     assert not re.search(r"""\bstyle\s*=""", source)  # CSP style-src 'self'
     assert "<script>" not in source and "onsubmit" not in source  # no inline script
+    assert '<link rel="icon" href="data:,">' in source
 
 
 def test_font_faces_point_to_bundled_files():
@@ -70,6 +72,9 @@ def test_font_faces_point_to_bundled_files():
 def test_text_is_never_inserted_as_html():
     source = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "textContent" in source
+    assert "innerHTML" not in source and "insertAdjacentHTML" not in source
+    assert "outerHTML" not in source and "document.write" not in source
+    assert "tool_tr" in source  # live step tools use the Turkish name (call event)
     for line in source.splitlines():
         if "innerHTML" in line or "insertAdjacentHTML" in line or "outerHTML" in line:
             for name in ("question", "answer", "sentence", "message", "reason"):

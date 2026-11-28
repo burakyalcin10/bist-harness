@@ -52,6 +52,32 @@
   const PCT = /%[+-]?\d[\d.]*(?:,\d+)?/g;
   const COMMAND = "python -m ";
   const STORE_KEY = "bist-harness-job";
+  const REPLAY_KEY = "bist-harness-replay:"; // + analysis_id
+  const REVIEW_KEY = "bist-harness-review:"; // + analysis_id
+  const MAX_STREAM_ERRORS = 5; // consecutive reconnects without a new event, then give up
+  // server error codes (raw code shown when unknown)
+  const ERROR_TR = {
+    empty_question: "Soru boş olamaz.",
+    question_too_long: "Soru en çok 500 karakter olabilir.",
+    bad_json: "İstek okunamadı.",
+    json_only: "İstek biçimi desteklenmiyor.",
+    bad_length: "İstek boyu okunamadı.",
+    too_large: "İstek çok büyük.",
+    bad_review: "Karar ve gerekçe gerekli.",
+    bad_analysis_id: "Analiz kimliği eksik.",
+    unknown_analysis: "Bu analiz kayıtlarda bulunamadı.",
+    unknown_job: "Bu iş sunucuda bulunamadı.",
+    not_found: "Adres bulunamadı.",
+    internal: "Sunucuda beklenmeyen bir hata oldu.",
+    bad_host: "İstek bu sunucuya ait değil.",
+    bad_origin: "İstek başka bir sayfadan geldi.",
+  };
+  // replay Difference.reason values
+  const DIFF_REASON_TR = {
+    "snapshot verify failed": "Anlık görüntü doğrulanamadı",
+    "different snapshot": "Etkin anlık görüntü değişti",
+    "changed output": "Araç çıktısı değişti",
+  };
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -96,6 +122,32 @@
     } catch (e) {
       return null;
     }
+  }
+
+  // Small per-analysis memory (replay result, saved decision) for a page refresh.
+  function remember(key, value) {
+    try { window.sessionStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* optional */ }
+  }
+
+  function recall(key) {
+    try {
+      const raw = window.sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function errorTr(code, status) {
+    if (code && Object.prototype.hasOwnProperty.call(ERROR_TR, code)) return ERROR_TR[code];
+    return String(code || status);
+  }
+
+  function diffReasonTr(reason) {
+    const text = String(reason || "");
+    if (Object.prototype.hasOwnProperty.call(DIFF_REASON_TR, text)) return DIFF_REASON_TR[text];
+    if (text.indexOf("tool failed: ") === 0) return "Araç çalışmadı: " + text.slice("tool failed: ".length);
+    return text;
   }
 
   // Text with "%-12,06"-style numbers set in bold, red or green by sign (Draft 7 .n).
@@ -310,18 +362,17 @@
     if (r.status !== 202 || !r.data.job_id) {
       lock(false);
       const code = r.data.error;
-      const text = code === "empty_question" ? "Soru boş olamaz."
-        : code === "question_too_long" ? "Soru en çok 500 karakter olabilir."
-        : "Soru gönderilemedi (" + (code || r.status) + ").";
+      const text = code === "empty_question" || code === "question_too_long" ? errorTr(code, r.status)
+        : "Soru gönderilemedi: " + errorTr(code, r.status);
       askNote(text);
       announce(text);
       return;
     }
     st.lastQuestion = question;
-    startJob(r.data.job_id, question, false);
+    startJob(r.data.job_id, question, false, Date.now());
   }
 
-  function startJob(jobId, question, resumed) {
+  function startJob(jobId, question, resumed, started) {
     closeStream();
     st.job = jobId;
     st.finished = false;
@@ -333,23 +384,27 @@
     st.gate = null;
     st.view = null;
     st.mode = "running";
-    store({ job: jobId, question: question });
+    st.streamErrors = 0;
+    st.started = Number(started) > 0 ? Number(started) : Date.now();
+    store({ job: jobId, question: question, started: st.started });
     lock(true);
     renderRunning(question);
-    announce("Analiz başladı");
+    announce(resumed ? "Analiz yeniden bağlandı" : "Analiz başladı");
 
     const es = new EventSource("/api/stream?job=" + encodeURIComponent(jobId));
     st.es = es;
-    es.addEventListener("state", function (e) { onState(parse(e.data)); });
-    es.addEventListener("call", function (e) { onCall(parse(e.data)); });
+    es.addEventListener("state", function (e) { st.streamErrors = 0; onState(parse(e.data)); });
+    es.addEventListener("call", function (e) { st.streamErrors = 0; onCall(parse(e.data)); });
     es.addEventListener("done", function (e) { onDone(parse(e.data)); });
     es.addEventListener("error", function (e) {
       if (typeof e.data === "string" && e.data) {
         onFailed(parse(e.data));
       } else if (es.readyState === EventSource.CLOSED) {
         onLost();
+      } else if (++st.streamErrors >= MAX_STREAM_ERRORS) {
+        onLost(); // the browser would retry forever; give up after a few silent reconnects
       }
-      // readyState CONNECTING: the browser reconnects; the server replays every event from the
+      // otherwise (CONNECTING) the browser reconnects; the server replays every event from the
       // start, calls are de-duplicated by seq and state events are idempotent.
     });
   }
@@ -363,12 +418,12 @@
     st.es = null;
   }
 
-  function finish() {
+  function finish(keepLocked) {
     st.finished = true;
     closeStream();
     clearInterval(st.timer);
     st.timer = null;
-    lock(false);
+    if (!keepLocked) lock(false);
   }
 
   function renderRunning(question) {
@@ -376,13 +431,13 @@
     show(ui.asked, !!question);
     ui.label.className = "label working";
     ui.label.textContent = "Çalışıyor";
-    st.started = Date.now();
-    ui.code.textContent = "Geçen süre 0 sn";
+    const tick = function () {
+      ui.code.textContent = "Geçen süre " + elapsedTr(Math.max(0, Math.round((Date.now() - st.started) / 1000)));
+    };
+    tick();
     show(ui.code, true);
     clearInterval(st.timer);
-    st.timer = setInterval(function () {
-      ui.code.textContent = "Geçen süre " + elapsedTr(Math.round((Date.now() - st.started) / 1000));
-    }, 1000);
+    st.timer = setInterval(tick, 1000);
     ui.answer.replaceChildren();
     ui.answer.classList.remove("open");
     ui.stage.classList.remove("tall");
@@ -429,21 +484,31 @@
     }
     const i = Number(d.step) - 1;
     if (i < 0 || i >= st.steps.length) return;
-    st.steps[i].tools.push({ name: d.tool, allowed: d.allowed !== false, error: d.error || null });
+    st.steps[i].tools.push({ name: d.tool_tr || d.tool, allowed: d.allowed !== false, error: d.error || null });
     renderSteps();
   }
 
   function onDone(d) {
-    finish();
     const v = d.view;
     if (!v || typeof v !== "object") {
+      finish();
       showError("Görünüm yok", "Analiz bitti ama sonuç görünümü gelmedi.", st.lastQuestion);
       return;
     }
+    const earlier = v.replayable ? recall(REPLAY_KEY + v.analysis_id) : null;
+    const replayNow = v.replayable && !earlier;
+    // The automatic replay takes the harness lock: the ask controls stay locked until it ends,
+    // so a chip click right after `done` does not meet a 409.
+    finish(replayNow);
     renderView(v);
     announce("Analiz bitti");
-    if (v.replayable) runReplay(v.analysis_id);
-    else if (v.reviewable) ui.replay.textContent = NO_REPLAY;
+    if (replayNow) {
+      runReplay(v.analysis_id).finally(function () { if (st.finished) lock(false); });
+    } else if (earlier) {
+      showReplay(earlier, false); // already replayed before a refresh: no second run
+    } else if (v.reviewable) {
+      ui.replay.textContent = NO_REPLAY;
+    }
   }
 
   function onFailed(d) {
@@ -481,14 +546,14 @@
       li.append(node, el("div", "t", s.name));
       const d = el("div", "d");
       if (n === 3 && st.gate && s.detail) {
-        // Draft 7: the gate code as a coloured tag; the Turkish word ("Geçti") after it.
-        const tag = el("span", "tag");
-        breakable(tag, st.gate);
+        // Draft 7's coloured tag, in Turkish ("Uyarıyla geçti"); the code follows in small type
+        // and never breaks inside.
+        const word = s.detail.replace(" (" + st.gate + ")", "");
+        const tag = el("span", "tag", word || st.gate);
         if (st.gate === "PASS_WITH_WARNINGS") tag.classList.add("warn");
         else if (st.gate !== "PASS") tag.classList.add("bad");
-        const word = s.detail.replace(" (" + st.gate + ")", "");
         d.append(tag);
-        if (word && word !== st.gate) d.append(el("span", "tagword", word));
+        if (word && word !== st.gate) d.append(el("span", "tagcode", st.gate));
       } else {
         d.textContent = s.detail || STEP_DEFAULT_DETAIL[key] || "";
       }
@@ -543,12 +608,6 @@
         labels: s.labels || [],
       };
     });
-    // No review panel (MODEL_UNAVAILABLE): step 8 does not wait for a decision that cannot be made.
-    const last = st.steps[7];
-    if (!v.reviewable && last && last.status === "waiting") {
-      last.status = "absent";
-      last.detail = "";
-    }
     show(ui.trace, true);
     renderSteps();
     renderCards(v);
@@ -843,6 +902,19 @@
     ui.replay.replaceChildren();
     ui.diffs.replaceChildren();
     show(ui.diffs, false);
+    st.saved = null;
+    if (!v.reviewable) return;
+    // A refresh: the server puts the latest decision into step 8 (spec 10.2); this tab may also
+    // remember the full confirmation (log fields) of a decision it saved itself.
+    const step8 = (v.steps || [])[7] || {};
+    if (step8.status !== "reviewed") return;
+    const mine = recall(REVIEW_KEY + v.analysis_id);
+    if (mine && mine.data && mine.data.verdict_tr === step8.detail) {
+      st.saved = { verdict: mine.verdict, reason: mine.reason, data: mine.data };
+    } else {
+      st.saved = { verdict: null, reason: "", data: { verdict_tr: step8.detail || "", log: null } };
+    }
+    renderSaved(st.saved.data, true);
   }
 
   function openForm(verdict) {
@@ -873,22 +945,39 @@
     ui.save.disabled = true;
     ui.save.textContent = "Kaydediliyor…";
     const id = st.view.analysis_id;
+    const verdict = st.verdict; // the choice at the moment of saving
+    savingReview(true);
     let r;
     try {
-      r = await postRetrying("/api/review", { analysis_id: id, verdict: st.verdict, reason: reason });
+      r = await postRetrying("/api/review", { analysis_id: id, verdict: verdict, reason: reason });
     } catch (err) {
       r = null;
     }
-    ui.save.disabled = false;
-    ui.save.textContent = "Kaydet";
-    if (!st.view || st.view.analysis_id !== id) return;
+    savingReview(false);
+    if (r && r.status === 200) {
+      remember(REVIEW_KEY + id, { verdict: verdict, reason: reason, data: r.data });
+    }
+    if (!st.view || st.view.analysis_id !== id) {
+      // A new question started meanwhile; say what happened to the earlier decision.
+      const note = r && r.status === 200 ? "Önceki analizin kararı kaydedildi." : "Önceki analizin kararı kaydedilemedi.";
+      askNote(note);
+      announce(note);
+      return;
+    }
     if (!r) return reviewError("Arayüz sunucusuna ulaşılamadı; karar kaydedilmedi.");
     if (r.status === 409) return reviewError(BUSY_LATER);
     if (r.status === 503) return reviewError(r.data.message || DB_BUSY);
     if (r.status === 404) return reviewError("Bu analiz kayıtlarda bulunamadı; karar kaydedilmedi.");
-    if (r.status !== 200) return reviewError("Karar kaydedilemedi (" + (r.data.error || r.status) + ").");
-    st.saved = { verdict: st.verdict, reason: reason };
-    renderSaved(r.data);
+    if (r.status !== 200) return reviewError("Karar kaydedilemedi: " + errorTr(r.data.error, r.status));
+    st.saved = { verdict: verdict, reason: reason, data: r.data };
+    renderSaved(r.data, false);
+  }
+
+  function savingReview(on) {
+    ui.save.disabled = on;
+    ui.save.textContent = on ? "Kaydediliyor…" : "Kaydet";
+    ui.cancel.disabled = on;
+    verdictButtons().forEach(function (b) { b.disabled = on; });
   }
 
   function logValue(value) {
@@ -897,7 +986,8 @@
     return String(value);
   }
 
-  function renderSaved(data) {
+  // quiet: a restored decision (page refresh) moves no focus and announces nothing
+  function renderSaved(data, quiet) {
     const verdictTr = data.verdict_tr || "";
     ui.review.classList.add("saved");
     ui.reviewTitle.textContent = "Kararınız kaydedildi";
@@ -910,13 +1000,14 @@
     Object.keys(log).forEach(function (name) {
       ui.log.append(el("dt", null, LOG_TR[name] || name), el("dd", null, logValue(log[name])));
     });
-    show(ui.reviewDone, true);
+    show(ui.reviewDone, ui.log.childElementCount > 0);
     const last = st.steps[7];
-    if (last) {
+    if (last && (last.status !== "reviewed" || last.detail !== verdictTr)) {
       last.status = "reviewed";
       last.detail = verdictTr;
       renderSteps();
     }
+    if (quiet) return;
     announce("Karar kaydedildi: " + verdictTr);
     ui.change.focus();
   }
@@ -928,8 +1019,14 @@
     show(ui.reviewDone, false);
     show(ui.change, false);
     show(ui.verdicts, true);
-    if (st.saved) ui.reason.value = st.saved.reason;
-    openForm(st.saved ? st.saved.verdict : "ACCEPT");
+    if (st.saved && st.saved.reason) ui.reason.value = st.saved.reason;
+    if (st.saved && st.saved.verdict) {
+      openForm(st.saved.verdict);
+    } else {
+      pressVerdict(null); // a decision restored from the server: choose again
+      const first = verdictButtons()[0];
+      if (first) first.focus();
+    }
   }
 
   function cancelForm() {
@@ -937,12 +1034,7 @@
     show(ui.reasonForm, false);
     if (st.saved) {
       pressVerdict(null);
-      ui.review.classList.add("saved");
-      ui.reviewTitle.textContent = "Kararınız kaydedildi";
-      show(ui.verdicts, false);
-      show(ui.change, true);
-      show(ui.reviewDone, true);
-      ui.reviewSub.replaceChildren("Verilen karar: ", el("b", null, st.steps[7] ? st.steps[7].detail : ""), ". Karar günlüğü son kaydı esas alır.");
+      renderSaved(st.saved.data, true);
       ui.change.focus();
     } else {
       pressVerdict(null);
@@ -970,16 +1062,21 @@
     if (!r) return replayText(["Tekrar oynatma isteği gönderilemedi."], "err");
     if (r.status === 409) return replayText([BUSY_LATER], "err");
     if (r.status === 503) return replayText([r.data.message || DB_BUSY], "err");
-    if (r.status !== 200) return replayText(["Tekrar oynatma yapılamadı (" + (r.data.error || r.status) + ")."], "err");
-    const d = r.data;
+    if (r.status !== 200) return replayText(["Tekrar oynatma yapılamadı: " + errorTr(r.data.error, r.status)], "err");
+    // a refresh shows this result instead of replaying again (an ERROR may be retried)
+    if (r.data.status !== "ERROR") remember(REPLAY_KEY + id, r.data);
+    showReplay(r.data, true);
+  }
+
+  function showReplay(d, speak) {
     const n = Number(d.replayed) || 0;
     if (d.status === "MATCH") {
       replayText(["Tekrar oynatma ", el("b", null, "eşleşti"), " (" + n + " çağrı)"]);
-      announce("Tekrar oynatma eşleşti, " + n + " çağrı");
+      if (speak) announce("Tekrar oynatma eşleşti, " + n + " çağrı");
     } else if (d.status === "MISMATCH") {
       replayText(["Tekrar oynatma ", el("b", "bad", "eşleşmedi"), " (" + n + " çağrı)"]);
       renderDiffs(d.differences || [], d.snapshot_problems || []);
-      announce("Tekrar oynatma eşleşmedi");
+      if (speak) announce("Tekrar oynatma eşleşmedi");
     } else if (d.status === "SKIPPED") {
       replayText([NO_REPLAY]);
     } else {
@@ -992,7 +1089,7 @@
     differences.forEach(function (x) {
       ui.diffs.append(el("li", null,
         "Çağrı " + x.seq + ", " + x.tool + ": kayıtlı kimlik " + (x.recorded || "yok") +
-        ", yeni kimlik " + (x.new || "yok") + ". Neden: " + x.reason));
+        ", yeni kimlik " + (x.new || "yok") + ". Neden: " + diffReasonTr(x.reason)));
     });
     problems.forEach(function (p) { ui.diffs.append(el("li", null, "Anlık görüntü denetimi: " + p)); });
     show(ui.diffs, ui.diffs.childElementCount > 0);
@@ -1033,6 +1130,6 @@
   if (resume && typeof resume.job === "string" && resume.job) {
     st.lastQuestion = String(resume.question || "");
     if (st.lastQuestion) ui.input.value = st.lastQuestion;
-    startJob(resume.job, st.lastQuestion, true);
+    startJob(resume.job, st.lastQuestion, true, resume.started);
   }
 })();

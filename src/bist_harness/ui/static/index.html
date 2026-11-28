@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BIST Harness</title>
 <!-- CSE-481 Engineering Economics — Educational use only. Not investment advice. -->
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/charts.css">
 <script src="/static/charts.js" defer></script>
@@ -17,9 +18,9 @@
   <header>
     <div class="brand">BIST Harness</div>
     <div class="nav">
-      <span class="modelstate"><span class="led unknown" id="led" aria-hidden="true"></span><span id="modeltext">Model durumu bilinmiyor</span></span>
-      <span id="modellabel"></span>
-      <span id="datauntil"></span>
+      <span class="modelstate"><span class="led unknown" id="led" aria-hidden="true"></span><span class="modeltext" id="modeltext">Model durumu bilinmiyor</span></span>
+      <span class="navextra" id="modellabel"></span>
+      <span class="navextra" id="datauntil"></span>
     </div>
   </header>
   <section class="dock" aria-label="Soru sor">
@@ -52,7 +53,7 @@
       <p class="hsub" id="hsub" hidden></p>
       <div class="hchart" id="hchart"></div>
     </figure>
-    <aside class="panel" id="panel" aria-label="Bu oturum">
+    <aside class="panel" id="panel" aria-labelledby="ptitle">
       <p class="ptitle" id="ptitle">Bu oturum</p>
       <dl class="facts" id="facts"></dl>
       <p class="ptext" id="ptext" hidden></p>

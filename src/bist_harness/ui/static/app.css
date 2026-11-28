@@ -100,7 +100,7 @@ header { display: flex; align-items: center; gap: 28px; padding: 20px 48px 18px;
 .send:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--navy), inset 0 0 0 5px #F7F5F2; }
 .chip:focus-visible { clip-path: none; outline-offset: 2px; }
 .send:disabled { cursor: progress; filter: saturate(.35) brightness(.85); }
-.asknote { max-width: 1100px; margin-top: 10px; font-size: 14.5px; color: var(--on-navy); padding-left: 12px; border-left: 3px solid var(--gold); }
+.asknote { max-width: 1100px; margin-top: 10px; font-size: 14.5px; color: var(--on-navy); padding-left: 12px; border-left: 3px solid var(--petrol); }
 .chips { display: flex; gap: 8px; margin: 8px 0 0 -6px; overflow-x: auto; scrollbar-width: none; padding: 6px; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; font: 500 14.5px var(--text); color: var(--on-navy); background: var(--navy-chip); border: 0; padding: 8px 14px; cursor: pointer; transition: background .2s; }
@@ -137,6 +137,7 @@ header { display: flex; align-items: center; gap: 28px; padding: 20px 48px 18px;
 .ref.obs { background: var(--slate); }
 .keep { white-space: nowrap; }
 a.ref:hover { filter: brightness(1.12); }
+span.ref { cursor: default; }
 a.ref:focus-visible { outline-offset: 2px; clip-path: none; }
 .ref.none { cursor: default; background: transparent; color: var(--slate-ink); box-shadow: inset 0 0 0 1px var(--slate); clip-path: none; }
 .more { margin-top: 14px; border: 0; background: none; color: var(--petrol); font-weight: 600; font-size: 15px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -209,7 +210,7 @@ h2 { font: 600 22px/1.2 var(--display); margin-bottom: 18px; }
 .step.hl .t { color: var(--petrol); }
 .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; background: var(--green-tint); color: var(--green-ink); }
 .step .d .tag { overflow-wrap: normal; }
-.tagword { display: block; margin-top: 3px; }
+.tagcode { display: block; margin-top: 3px; font-size: 11.5px; color: var(--slate-ink); white-space: nowrap; overflow-wrap: normal; }
 .tag.warn { background: var(--gold-tint); color: var(--gold-ink); }
 .tag.bad { background: var(--red-tint); color: var(--red-ink); }
 @keyframes pulse { 0%, 100% { background: var(--petrol); } 50% { background: #5C9AA2; } }
@@ -304,7 +305,10 @@ svg text { font-family: var(--text); }
 @media (max-width: 700px) {
   header, .stage, .trace, .evidence, .dock, .foot, .live { padding-left: 18px; padding-right: 18px; }
   .review { margin-inline: 18px; }
-  .nav { display: none; }
+  /* the model state stays visible as a dot; its words remain for screen readers */
+  .nav { gap: 0; }
+  .navextra { display: none; }
+  .modeltext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .figs { grid-template-columns: 1fr; }
   .steps { grid-template-columns: 1fr 1fr; }
   .facts, .log { grid-template-columns: 1fr; gap: 2px; }
