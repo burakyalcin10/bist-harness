@@ -1112,11 +1112,10 @@ def test_a_relative_period_makes_the_sector_horizon_explicit():
     [
         "ASELS 2000 TL ile kaç lot alınır",
         "ASELS 2024 adet hisse",
-        "ASELS 2024 sonrası getirisi",
         "ASELS 1.2000 TL",
         "ASELS 2025 lot",
         "ASELS %2025 arttı",
-        "ASELS since 2024",
+        "ASELS %2025'te arttı",
         "ASELS nasıl gitti 2024",
     ],
 )
@@ -1126,17 +1125,61 @@ def test_a_number_that_is_not_a_cued_year_is_no_period(question):
 
 
 @pytest.mark.parametrize(
-    "question",
+    ("question", "start", "end"),
     [
-        "2025 yılının son 3 ayında ASELS",
-        "ASELS in the last 5 days of 2025",
-        "ASELS last 3 months of 2024",
-        "ASELS 2025'te son 3 ay",
+        ("2025 yılının son 3 ayında ASELS", "2025-10-01", "2025-12-31"),
+        ("ASELS in the last 5 days of 2025", "2025-12-27", "2025-12-31"),
+        ("ASELS last 3 months of 2024", "2024-10-01", "2024-12-31"),
+        ("ASELS son 6 ay 2025'te", "2025-07-01", "2025-12-31"),
+        ("ASELS son 6 ay 2024", "2024-07-01", "2024-12-31"),
+        ("ASELS 2026'da son 3 ay", "2026-08-28", "2026-11-28"),
+        ("ASELS last 2 years of 2025", "2024-01-01", "2025-12-31"),
+        ("ASELS 2025'te son 2 hafta", "2025-12-18", "2025-12-31"),
     ],
 )
-def test_a_counted_phrase_with_a_year_keeps_the_default(question):
+def test_a_counted_phrase_with_a_year_is_the_final_units_of_that_year(question, start, end):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, end, False)
+
+
+@pytest.mark.parametrize(
+    ("question", "start"),
+    [
+        ("ASELS 2025'ten beri", "2025-01-01"),
+        ("ASELS 2025'ten itibaren", "2025-01-01"),
+        ("ASELS since 2025", "2025-01-01"),
+        ("ASELS 2025'ten sonra", "2026-01-01"),
+        ("ASELS 2025 sonrası getirisi", "2026-01-01"),
+        ("ASELS after 2025", "2026-01-01"),
+        ("ASELS 2024 sonrası getirisi", "2025-01-01"),
+    ],
+)
+def test_since_and_after_a_year_run_to_today(question, start):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, LIVE_TODAY, False)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["ASELS 2025'ten önce", "ASELS before 2025", "ASELS 2025 öncesi", "ASELS after 2026"],
+)
+def test_before_a_year_or_after_the_running_year_names_no_window(question):
     intent = ask_on(question, ticker="ASELS")
     assert intent.defaulted_period and "period" not in intent.grounded
+
+
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("ASELS 2025-2026 arası", "2025-01-01", "2026-11-28"),
+        ("ASELS 2024 ve 2025 arası", "2024-01-01", "2025-12-31"),
+        ("ASELS between 2024 and 2025", "2024-01-01", "2025-12-31"),
+        ("ASELS from 2024 to 2025", "2024-01-01", "2025-12-31"),
+    ],
+)
+def test_year_ranges(question, start, end):
+    intent = ask_on(question, ticker="ASELS")
+    assert (intent.start, intent.end, intent.defaulted_period) == (start, end, False)
 
 
 @pytest.mark.parametrize(

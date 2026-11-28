@@ -924,19 +924,36 @@ _YEAR_TOKEN = re.compile(r"(?<![0-9.,])((?:19|20)[0-9]{2})(?![0-9]|[.,][0-9])")
 _NOT_YEAR_NEXT = frozenset(
     "tl lira try adet lot hisse sonra sonrasi oncesi once since after before usd dolar".split()
 )
+_CASE_WORDS = frozenset("te de da ta ten den dan tan nin nun in un".split())
 _YEAR_WORD_NEXT = frozenset("yil yili yilinda yilinin yilini yilina yilindan".split())
 _CASE_AFTER_YEAR = re.compile(r"['’](?:te|de|da|ta|ten|den|dan|tan|nin|nun|in|un)(?![a-z])", re.I)
 
 
+def _year_tokens(question: str, today_year: int) -> list[re.Match[str]]:
+    """The plausible years (2020..this year) the question writes as a number, not glued to
+    digits, "." or ",", and not after a "%" ("%2025")."""
+    return [
+        m
+        for m in _YEAR_TOKEN.finditer(question)
+        if 2020 <= int(m[1]) <= today_year and question[m.start() - 1 : m.start()] != "%"
+    ]
+
+
+def _after_year(question: str, m: re.Match[str]) -> list[str]:
+    """The folded words after a year token, without a Turkish case suffix ("2025'ten")."""
+    raw = question[m.end() :]
+    words = fold_text(raw).split()
+    if words and _CASE_AFTER_YEAR.match(raw) and words[0] in _CASE_WORDS:
+        words = words[1:]
+    return words
+
+
 def _year_mentions(question: str, today_year: int, *, cued: bool) -> list[int]:
-    """The plausible years (2020..this year) the question writes. ``cued`` keeps only those
-    with a year cue: a Turkish case suffix ("2025'te"), "2025 yılında", or an English "in /
-    during / for 2025". A year before "TL", "adet", "sonrası", "%", "since"... never counts."""
+    """The plausible years the question writes. ``cued`` keeps only those with a year cue: a
+    Turkish case suffix ("2025'te"), "2025 yılında", or an English "in / during / for 2025".
+    A year before "TL", "adet", "lot", "%"... never counts."""
     years = []
-    for m in _YEAR_TOKEN.finditer(question):
-        year = int(m[1])
-        if not 2020 <= year <= today_year:
-            continue
+    for m in _year_tokens(question, today_year):
         after_raw = question[m.end() :]
         after = fold_text(after_raw).split()
         if after_raw.startswith("%") or (after and after[0] in _NOT_YEAR_NEXT):
@@ -950,7 +967,7 @@ def _year_mentions(question: str, today_year: int, *, cued: bool) -> list[int]:
             )
             if not has_cue:
                 continue
-        years.append(year)
+        years.append(int(m[1]))
     return years
 
 
@@ -962,38 +979,100 @@ def _shift_back(end: date, *, years: int = 0, months: int = 0) -> date:
     return date(year, month, day)
 
 
-def relative_period(question: str, today: str) -> tuple[str, str] | None:
-    """The (start, end) a relative phrase or a cued year of the question names, else None.
+_SINCE_WORDS = frozenset(("beri", "itibaren"))
+_AFTER_WORDS = frozenset(("sonra", "sonrasi", "sonrasinda"))
+_BEFORE_WORDS = frozenset(("once", "oncesi", "oncesinde"))
+_YEAR_RANGE = re.compile(
+    r" (?:(?:between|from) ([0-9]{4}) (?:and|to|through) ([0-9]{4})"
+    r"|([0-9]{4}) (?:(?:ile|ve|and|to) )?([0-9]{4}) (?:arasi|arasinda|arasindaki)) "
+)
 
-    A counted or relative phrase together with a year ("last 3 months of 2024") names no
-    window here: the model's period or the default stays.
+
+def _counted_window(n: int, unit: str, end: date) -> date:
+    """Start of the last ``n`` units ending ``end`` (today or a year's end)."""
+    if unit.startswith(("yil", "year")):
+        return end - timedelta(days=365) if n == 1 else _shift_back(end, years=n)
+    if unit.startswith(("ay", "month")):
+        return _shift_back(end, months=n)
+    if unit.startswith(("hafta", "week")):
+        return end - timedelta(weeks=n)
+    return end - timedelta(days=n)
+
+
+def _within_year(n: int, unit: str, year: int, today: date) -> tuple[date, date] | None:
+    """The final ``n`` units of ``year``, capped at today. A finished year counts calendar
+    boundaries: the last 3 months of 2025 are 2025-10-01..2025-12-31, the last 5 days
+    2025-12-27..2025-12-31. The running year ends today, with the usual counted window."""
+    first = date(year, 1, 1)
+    if first > today:
+        return None
+    if year >= today.year:
+        return max(_counted_window(n, unit, today), first), today
+    last = date(year, 12, 31)
+    if unit.startswith(("yil", "year")):
+        start = date(max(year - n + 1, 2000), 1, 1)
+    elif unit.startswith(("ay", "month")):
+        start = date(year, 13 - n, 1) if n < 12 else first
+    elif unit.startswith(("hafta", "week")):
+        start = last - timedelta(days=7 * n - 1)
+    else:
+        start = last - timedelta(days=n - 1)
+    return start, last
+
+
+def relative_period(question: str, today: str) -> tuple[str, str] | None:
+    """The (start, end) a relative phrase or a year phrase of the question names, else None.
+
+    Year phrases: a cued year ("2025'te", "in 2025") is that calendar year; "since 2025" /
+    "2025'ten beri" runs from 1 January of it, "after 2025" / "2025'ten sonra" from 1 January
+    of the next year, both to today; "before 2025" names no window; "2024 ve 2025 arası" /
+    "between 2024 and 2025" is 1 January of the first to 31 December of the second; a counted
+    phrase with a year ("last 3 months of 2024") is the final units of that year. Every end is
+    capped at today.
     """
     folded = fold_text(question)
     end = date.fromisoformat(today)
-    window = None
+    tokens = _year_tokens(question, end.year)
+    for m in tokens:  # since / after / before a year
+        words = _after_year(question, m)
+        nxt = words[0] if words else ""
+        prev = (fold_text(question[: m.start()]).split() or [""])[-1]
+        year = int(m[1])
+        if nxt in _BEFORE_WORDS or prev == "before":
+            return None
+        if nxt in _SINCE_WORDS or prev == "since":
+            start = date(year, 1, 1)
+        elif nxt in _AFTER_WORDS or prev == "after":
+            start = date(year + 1, 1, 1)
+        else:
+            continue
+        return (start.isoformat(), end.isoformat()) if start <= end else None
+    valid = {int(m[1]) for m in tokens}
+    ranged = _YEAR_RANGE.search(folded)
+    if ranged:
+        y1, y2 = (int(g) for g in ranged.groups() if g)
+        if y1 in valid and y2 in valid and y1 <= y2:
+            return date(y1, 1, 1).isoformat(), min(date(y2, 12, 31), end).isoformat()
+    mentioned = sorted(set(_year_mentions(question, end.year, cued=False)))
     counted = _REL_COUNTED.search(folded)
     if counted:
         raw, unit = counted.groups()
         n = int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
         if n < 1:
             return None
-        if unit.startswith(("yil", "year")):
-            start = end - timedelta(days=365) if n == 1 else _shift_back(end, years=n)
-        elif unit.startswith(("ay", "month")):
-            start = _shift_back(end, months=n)
-        elif unit.startswith(("hafta", "week")):
-            start = end - timedelta(weeks=n)
-        else:
-            start = end - timedelta(days=n)
-        window = (start, end)
-    elif _REL_YEAR.search(folded):
-        window = (end - timedelta(days=365), end)
+        if mentioned:
+            if len(mentioned) > 1:
+                return None
+            window = _within_year(n, unit, mentioned[0], end)
+            return (window[0].isoformat(), window[1].isoformat()) if window else None
+        return _counted_window(n, unit, end).isoformat(), end.isoformat()
+    window_start = None
+    if _REL_YEAR.search(folded):
+        window_start = end - timedelta(days=365)
     elif _REL_YTD.search(folded):
-        window = (date(end.year, 1, 1), end)
-    if window is not None:
-        if _year_mentions(question, end.year, cued=False):
-            return None
-        return window[0].isoformat(), window[1].isoformat()
+        window_start = date(end.year, 1, 1)
+    if window_start is not None:
+        return None if mentioned else (window_start.isoformat(), end.isoformat())
     years = sorted(set(_year_mentions(question, end.year, cued=True)))
     if years:
         return date(years[0], 1, 1).isoformat(), min(date(years[-1], 12, 31), end).isoformat()
