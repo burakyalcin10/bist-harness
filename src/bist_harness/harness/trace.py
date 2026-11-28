@@ -13,6 +13,7 @@ import dataclasses
 import json
 import re
 import sqlite3
+import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -43,15 +44,28 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
-def configured_secrets() -> list[str]:
-    """The configured base URL and its host (and host:port), longest first."""
-    url = Settings.from_env().llm_base_url.strip()
+def _address_forms(url: str) -> set[str]:
+    url = url.strip()
     found = {url, url.rstrip("/")}
     parts = urlsplit(url)
     if parts.hostname:
         found.add(parts.hostname)
     if parts.netloc:
         found.add(parts.netloc)
+    return found
+
+
+def client_secrets(client) -> list[str]:
+    """The wrapped client's own base URL (OllamaClient keeps it on its httpx client)."""
+    url = getattr(client, "base_url", None) or getattr(
+        getattr(client, "_http", None), "base_url", None
+    )
+    return sorted(_address_forms(str(url)) - {""}, key=len, reverse=True) if url else []
+
+
+def configured_secrets(extra: list[str] | None = None) -> list[str]:
+    """The configured base URL and its host (and host:port), plus ``extra``, longest first."""
+    found = _address_forms(Settings.from_env().llm_base_url) | set(extra or [])
     return sorted((s for s in found if s), key=len, reverse=True)
 
 
@@ -82,6 +96,7 @@ def _plain(value):
 class TraceRecorder:
     def __init__(self, secrets: list[str] | None = None):
         self.secrets = secrets
+        self.extra_secrets: list[str] = []  # e.g. the wrapped client's own address
         self.calls: list[dict] = []
         self.events: list[dict] = []
         self.t_start = now()
@@ -118,10 +133,14 @@ class TraceRecorder:
             "events": self.events,
         }
 
+    def _secrets(self) -> list[str]:
+        base = self.secrets if self.secrets is not None else configured_secrets()
+        return sorted(set(base) | set(self.extra_secrets), key=len, reverse=True)
+
     def save(self, analysis_id: str, conn: sqlite3.Connection) -> None:
         """Write the scrubbed trace row; never lets a storage problem touch the analysis."""
         try:
-            text = json.dumps(scrub(self.payload(), self.secrets), ensure_ascii=False)
+            text = json.dumps(scrub(self.payload(), self._secrets()), ensure_ascii=False)
             with conn:
                 conn.execute(TRACES_SQL)
                 conn.execute(
@@ -129,8 +148,8 @@ class TraceRecorder:
                     "ON CONFLICT(analysis_id) DO UPDATE SET trace_json = excluded.trace_json",
                     (analysis_id, text),
                 )
-        except Exception:  # noqa: BLE001 - tracing must never break an analysis
-            pass
+        except Exception as exc:  # noqa: BLE001 - tracing must never break an analysis
+            print(f"warning: trace not saved ({type(exc).__name__})", file=sys.stderr)
 
 
 class TracingClient:
@@ -139,6 +158,7 @@ class TracingClient:
     def __init__(self, inner, recorder: TraceRecorder):
         self._inner = inner
         self._recorder = recorder
+        recorder.extra_secrets = client_secrets(inner)
 
     def __getattr__(self, name):
         return getattr(self._inner, name)

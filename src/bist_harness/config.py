@@ -42,6 +42,7 @@ class Settings:
     temperature: float = 0.0
     seed: int = 42
     data_dir: Path = Path("data")
+    adapter_dir: str | None = None  # BIST_ADAPTER_DIR: the deployed LoRA adapter folder
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -61,4 +62,5 @@ class Settings:
             llm_model=get("BIST_LLM_MODEL") or DEFAULT_MODEL,
             llm_api=api,
             data_dir=Path(data_dir) if data_dir else REPO_ROOT / "data",
+            adapter_dir=get("BIST_ADAPTER_DIR"),
         )

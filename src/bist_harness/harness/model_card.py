@@ -8,8 +8,9 @@ base and adapter facts ``None`` rather than a claim copied from the deployed mod
 from __future__ import annotations
 
 import hashlib
-import os
 from pathlib import Path
+
+from bist_harness.config import Settings
 
 DEPLOYED_TAG = "bist-r16-e2"
 BASE_MODEL = "Qwen/Qwen3.5-9B"
@@ -18,21 +19,26 @@ SOURCE = "https://huggingface.co/Qwen/Qwen3.5-9B"
 # From runs/finetune-r16-e2/run.json (sprint-5 worktree).
 METHOD = {"name": "QLoRA", "rank": 16, "alpha": 32, "learning_rate": 2e-4, "epochs": 2}
 ADAPTER_FILE = "adapter_model.safetensors"
+_HASHES: dict[tuple[str, int, int], str] = {}  # (path, mtime, size) -> sha256
 
 
 def adapter_sha256(adapter_dir: str | Path | None = None) -> str | None:
     """SHA-256 of the adapter weights, or ``None`` if the file is not there."""
-    folder = adapter_dir if adapter_dir is not None else os.environ.get("BIST_ADAPTER_DIR")
+    folder = adapter_dir if adapter_dir is not None else Settings.from_env().adapter_dir
     if not folder:
         return None
     path = Path(folder) / ADAPTER_FILE
     if not path.is_file():
         return None
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    info = path.stat()
+    key = (str(path.resolve()), info.st_mtime_ns, info.st_size)
+    if key not in _HASHES:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        _HASHES[key] = digest.hexdigest()
+    return _HASHES[key]
 
 
 def model_card(tag: str | None, adapter_dir: str | Path | None = None) -> dict:

@@ -177,3 +177,56 @@ def test_model_card_default_and_other_tags(tmp_path, monkeypatch):
     other = model_card.model_card("bist-base-9b", adapter_dir=tmp_path)
     assert other["tag"] == "bist-base-9b"
     assert other["base_model"] is None and other["adapter_sha256"] is None
+
+
+def test_model_card_resolves_adapter_dir_from_dotenv_and_caches(tmp_path, monkeypatch):
+    adapter = tmp_path / "ad"
+    adapter.mkdir()
+    (adapter / "adapter_model.safetensors").write_bytes(b"abc")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".env").write_text(f"BIST_ADAPTER_DIR={adapter}\n", encoding="utf-8")
+    monkeypatch.delenv("BIST_ADAPTER_DIR", raising=False)
+    monkeypatch.chdir(work)
+    sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert model_card.model_card("bist-r16-e2")["adapter_sha256"] == sha
+    calls = []
+    real = model_card.hashlib.sha256
+    monkeypatch.setattr(model_card.hashlib, "sha256", lambda *a: calls.append(1) or real(*a))
+    assert model_card.model_card("bist-r16-e2")["adapter_sha256"] == sha
+    assert calls == []  # same path, mtime and size: not hashed again
+
+
+def test_failed_trace_save_warns_without_payload(capsys):
+    import sqlite3
+
+    rec = trace.TraceRecorder()
+    rec.record_call({"messages": [{"role": "user", "content": "SECRET QUESTION"}]})
+    conn = sqlite3.connect(":memory:")
+    conn.close()  # every write now fails
+    rec.save("AN-x", conn)
+    err = capsys.readouterr().err
+    assert err.startswith("warning: trace not saved") and "SECRET" not in err
+    assert err.count("\n") == 1
+
+
+def test_clients_own_address_is_scrubbed(tmp_path):
+    from bist_harness.llm.client import OllamaClient
+
+    other = "https://picker-source.example.test:9999"
+    inner = OllamaClient(other, "m")
+
+    def boom(*a, **k):
+        raise LLMUnavailableError(f"cannot reach {other}/api/chat")
+
+    inner.chat = boom
+    conn = db.connect(tmp_path / "s.sqlite")
+    demo.run_question(
+        "How did THYAO do?",
+        client=inner,
+        conn=conn,
+        call_tool=FakeTools(),
+        today=TODAY,
+    )
+    row = conn.execute("SELECT trace_json FROM traces").fetchone()[0]
+    assert "picker-source" not in row and "9999" not in row and "<model-endpoint>" in row
