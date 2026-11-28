@@ -133,3 +133,31 @@ Steps:
 - **Number format follows the language.** Chart numbers and tile numbers use the analysis language: `en` gives "-12.06%", `tr` gives "%-12,06". Dates in the chrome are English ("28 June 2024").
 - **Chips.** Seven English chips; their questions use 2025–2026 dates after this change, per the decisions above.
 - **Visual check.** Look at 1366, 1280 and 700 px. The network check must find no non-local requests.
+
+### Task 7: Price charts and readable dates (Burak, 28 Nov evening)
+Burak asked for real time-series charts like a Bollinger-band reversal chart (price line, upper/middle/lower band, reversal markers), not only bars drawn from summary numbers. He also flagged the dates.
+
+**Files:**
+- Create: `src/bist_harness/ui/series.py`, a display-only series builder. It reads adjusted closes from the active snapshot through the same data functions the tools use, and computes the bands and indicators with the same feature code the tools use.
+- Modify: `ui/server.py` (`GET /api/series?analysis=<id>`, built from the analysis's own ticker, period and scenario; no free-form ticker or date parameters), `static/charts.js`, `static/app.js`
+- Test: `tests/test_ui_series.py`, `tests/test_ui_server.py`
+
+**Charts by scenario:**
+| Scenario | Chart |
+| --- | --- |
+| TECHNICAL_REVERSAL | Close with Bollinger bands; markers on the detected reversal events with their dates; an optional RSI strip |
+| SECTOR_LAGGARD | The stock vs the sector median vs XU100, each indexed to 100 over the analysis period |
+| CALENDAR_PATTERN | The close line over the period, plus the existing weekday bars |
+| FUNDAMENTAL_REACTION | The close line with markers on the disclosure dates |
+| BACKTEST | The strategy equity curve vs buy-and-hold vs XU100 if the backtest output has it; otherwise the close line |
+| PRICE_SUMMARY | The close line with SMA 20/50 |
+
+**Rules:**
+- **Provenance label:** each chart says "data: price snapshot <id>". Chart numbers are display data and are never put into the model's answer.
+- **Time limit:** the series ends at the analysis's effective end date and never goes past `today`.
+
+**Dates:**
+- **Period:** every shown period uses the effective trading dates the tools report, the same in the chart caption and the evidence. The requested start (e.g. a Saturday) is never shown.
+- **Format:** dates in chrome and captions read "28 June 2024", following the UI language.
+- **Evidence sentences:** these come from the harness. If they carry ISO dates, the UI may render the date tokens readably, but the sentence text must not be changed. Rule on this inside the task: display formatting only, so the validator's committed text stays as it is.
+- **Today:** the UI runs with `--today 2026-11-28` (decision above), so the band reads "Reference date 28 November 2026, data to 13 November 2026".
