@@ -190,6 +190,38 @@ dışı, model ulaşılamadı) `/chart` tek satır yazar: "No chart for this ana
 karar günlüğüne yazılır. Terminal yalnız harness çıktısını gösterir; cevap metnini ya da sayıyı
 kendisi üretmez.
 
+## Ön kayıtlı çalışma sorusu (K-160)
+
+"Ön kayıtlı strateji sonuçlarını göster: test dönemi, evren, kıyas, işlem maliyeti, kümülatif
+getiri, en büyük düşüş, kazanma oranı; testi yeniden çalıştırma." gibi bir soru ("pre-registered",
+"preregistered", "ön kayıtlı", "registered strategy/experiment" geçen ve tavsiye korumasına
+takılmayan) model çağırmadan cevaplanır. Harness `get_preregistered_strategy_results` aracıyla
+depodaki `runs/study-test-20261117-211858.json` dosyasını salt okunur bir kez okur, hiçbir şey
+çalıştırmaz ve cevabı kendisi yazar: dosya adı ve SHA-256, test dönemi (2025-01-01 – 2026-11-13),
+30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı al-tut da), 10 günlük tutma, işlem başına
+%0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı sayıları. Çalışma sinyal sayısını değil
+işlemleri kaydeder ("Number of signals: not recorded in the study file (it records trades)");
+Sharpe da kayıtlı değildir ve bir kez öyle yazılır. Evren geneli sonuçlar ile hisseye özel satır
+ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç etiketi `PREREGISTERED_RESULTS` ("Pre-registered
+study results"); bu cevapta "Descriptive demonstration" etiketi yoktur. Çalışma dosyası
+okunamazsa `ANALYSIS_UNSAFE` çıkar. Aynı soruyu hisse adıyla (ör. THYAO) betimleyici backtest
+olarak sormak ayrı bir sorudur: bu yolu tetiklemez; yeni backtest'in işlem sayısı cümlesi etkin
+tarihleri kullanır ve işlemlerin hepsi test döneminin tarihlerine düşüyorsa cevaba "kayıtlı çalışma
+sonucu değil" notu eklenir. RSI durumu dönüş noktası etiketiyle gösterilir ("no turning point
+(Neutral)"); destek/direnç grafiği cümlelerde geçen en yakın destek ve direnci çizer ve adlandırır.
+
+## CLI cevap sayfası, `/open` ve tıklanabilir rozetler (K-159)
+
+Her cevaptan sonra CLI `runs/cli-pages/<analysis_id>.html` dosyasını yazar: web arayüzü sonuç
+aşamasının çevrimdışı kopyası (tıklanabilir `[E#]` atıflı cevap, ana grafik, grafikli ve cümleli
+bütün kanıt kartları, kartı olmayan kanıtlar, adımlar, uyarılar). Kart başına yönlendirme dosyaları
+`<id>.<card_id>.html` da yazılır (Windows `#kart` kısmını bu sayede korur). Renkli terminalde kartı
+olan her rozet ve `/evidence` etiketleri Ctrl+tık ile o karta gider; cevabın altındaki
+"↗ Open the full answer (N evidence · M cards)" bağlantısı sayfayı açar. Düz metin kipinde
+"Full answer: runs/cli-pages/<id>.html" satırı basılır. `/open` son analizin sayfasını varsayılan
+tarayıcıda açar; `--ask` aynı kuralı izler. Sayfa yazılamazsa tek soluk satır çıkar, cevap
+engellenmez. `runs/` git dışındadır; sayfalar silinebilir.
+
 ## Arayüz
 
 Terminal yerine yerel bir web sayfası da var; aynı harness'i çalıştırır, adımları canlı gösterir.

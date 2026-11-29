@@ -211,6 +211,7 @@ produced the signal.
 | `rule`, `execution` | Entry rule of the variant and the timing rules, in words | — |
 | `data_first_date` | First day of market data (backtest) or of held disclosures (news); a period that starts earlier gets a warning |
 | `effective_start` | First day from which signals were traded: the requested `start`, or 2025-01-01 for variants C to E, which need fundamentals | date |
+| `effective_end` | Last day of the traded period: the requested `end` (the `end` field of the same output); the trade-count sentence and the test-period note use it | date |
 | `holding_days` | Trading days from the signal to the exit close (10) | days |
 | `cost_per_side_pct` | Commission plus slippage, charged on entry and on exit (0.15) | % |
 | `signals` | Signal days in the period, over all stocks | count |
