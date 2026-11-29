@@ -1111,3 +1111,31 @@ def test_trace_text_round_trips(live, tmp_path):
     lv = live(store=lambda: db.connect(path))
     status, data = lv.json("GET", "/api/traces")
     assert status == 200 and data["traces"][0]["question"] == q
+
+
+@pytest.mark.parametrize("bad", ["[]", "5", '{"calls": 5}', '{"calls": [1]}'])
+def test_api_trace_wrong_shape_is_404(live, tmp_path, bad):
+    path, aid = _traced_store(tmp_path)
+    conn = db.connect(path)
+    conn.execute("UPDATE traces SET trace_json = ? WHERE analysis_id = ?", (bad, aid))
+    conn.commit()
+    conn.close()
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", f"/api/trace?id={aid}")
+    assert status == 404 and data["error"] == "no_trace"
+    assert lv.json("GET", "/api/traces")[0] == 200
+
+
+def test_api_traces_without_a_traces_table_is_empty_and_read_only(live, tmp_path):
+    path = tmp_path / "empty.sqlite"
+    raw = sqlite3.connect(path)  # not db.connect: that creates the traces table itself
+    raw.execute("CREATE TABLE analyses (analysis_id TEXT, created_at TEXT, question TEXT)")
+    raw.commit()
+    raw.close()
+    lv = live(store=lambda: sqlite3.connect(path))
+    status, data = lv.json("GET", "/api/traces")
+    assert (status, data) == (200, {"count": 0, "traces": []})
+    raw = sqlite3.connect(path)
+    tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master")}
+    raw.close()
+    assert "traces" not in tables

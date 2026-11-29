@@ -47,11 +47,18 @@ def informational_note(analysis) -> str:
 
 
 def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
-    conn.execute(trace.TRACES_SQL)
-    row = conn.execute(
-        "SELECT trace_json FROM traces WHERE analysis_id = ?", (analysis_id,)
-    ).fetchone()
-    return None if row is None else json.loads(row[0])
+    try:
+        row = conn.execute(
+            "SELECT trace_json FROM traces WHERE analysis_id = ?", (analysis_id,)
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return None  # a read never creates the table
+    if row is None:
+        return None
+    stored = json.loads(row[0])
+    return stored if isinstance(stored, dict) else None
 
 
 def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
@@ -149,12 +156,16 @@ def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
     ``count`` is the number of listable rows before the ``limit`` cap; a row whose trace JSON
     cannot be read is skipped. The result is scrubbed of the model endpoint address.
     """
-    conn.execute(trace.TRACES_SQL)
-    found = conn.execute(
-        "SELECT a.analysis_id, a.created_at, a.question, a.model, a.outcome, t.trace_json "
-        "FROM traces t JOIN analyses a ON a.analysis_id = t.analysis_id "
-        "ORDER BY a.created_at DESC, a.analysis_id DESC"
-    ).fetchall()
+    try:
+        found = conn.execute(
+            "SELECT a.analysis_id, a.created_at, a.question, a.model, a.outcome, t.trace_json "
+            "FROM traces t JOIN analyses a ON a.analysis_id = t.analysis_id "
+            "ORDER BY a.created_at DESC, a.analysis_id DESC"
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return {"count": 0, "traces": []}  # a read never creates the table
     rows: list[dict] = []
     for analysis_id, created_at, question, model, outcome, text in found:
         try:

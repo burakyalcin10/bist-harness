@@ -370,7 +370,12 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             try:
                 export = export_analysis(conn, ids[0])
-            except (KeyError, ValueError):  # unknown, untraced, or unreadable trace JSON
+            except (
+                KeyError,
+                ValueError,
+                AttributeError,
+                TypeError,
+            ):  # unknown, untraced, unreadable
                 self._error(404, "no_trace")
                 return
         finally:
