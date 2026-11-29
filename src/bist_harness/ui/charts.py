@@ -61,11 +61,11 @@ _WEEKDAY_TR = {
 _WEEKDAY_ORDER = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 _RSI_STATE_TR = {
-    "Local High": "at a local high",
-    "Local Low": "at a local low",
+    "Local High": "at a confirmed local high (turning point)",
+    "Local Low": "at a confirmed local low (turning point)",
     "Overbought": "in the overbought zone",
     "Oversold": "in the oversold zone",
-    "Neutral": "neutral",
+    "Neutral": "no turning point (Neutral)",
 }
 _MACD_STATE_TR = {"Bullish": "bullish", "Bearish": "bearish", "Neutral": "neutral"}
 _SMA_STATE_TR = {"Above": "above", "Below": "below", "At": "at"}
@@ -267,14 +267,31 @@ def _levels(out: dict, _subject: str | None) -> dict | None:
             "kind_tr": "support" if lv.get("kind") == "support" else "resistance",
             "strength": lv.get("strength"),
             "touches": lv.get("touches"),
+            "nearest": lv.get("level")
+            in (out.get("nearest_support"), out.get("nearest_resistance")),
         }
         for lv in levels
         if isinstance(lv, dict)
     ]
+    # The nearest levels the sentences cite are not always among the strongest ones; a row
+    # is added for each so the chart draws and marks the same numbers.
+    for key, kind in (("nearest_support", "support"), ("nearest_resistance", "resistance")):
+        price = out.get(key)
+        if isinstance(price, (int, float)) and not any(r["price"] == price for r in rows):
+            rows.append(
+                {
+                    "price": price,
+                    "kind_tr": kind,
+                    "strength": None,
+                    "touches": None,
+                    "nearest": True,
+                }
+            )
     return _base(
         "levels",
         "Support and resistance levels",
-        f"Last close {number_tr(out.get('last_close'))}; the thicker line is the stronger level.",
+        f"Last close {number_tr(out.get('last_close'))}; the thicker line is the stronger "
+        "level, and the nearest support and resistance are marked.",
         levels=rows,
         last_close=out.get("last_close"),
         nearest_support=out.get("nearest_support"),

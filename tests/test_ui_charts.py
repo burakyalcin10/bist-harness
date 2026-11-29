@@ -86,10 +86,38 @@ def test_levels_kinds_translated():
     out = _out("find_support_resistance")
     chart = charts.chart_for("find_support_resistance", out)
     assert {lv["kind_tr"] for lv in chart["levels"]} <= {"support", "resistance"}
-    assert len(chart["levels"]) == len(out["levels"])
     assert chart["last_close"] == out["last_close"]
     assert chart["nearest_support"] == out["nearest_support"]
     assert chart["nearest_resistance"] == out["nearest_resistance"]
+
+
+def test_levels_chart_carries_the_nearest_levels_as_rows():
+    out = _out("find_support_resistance")
+    chart = charts.chart_for("find_support_resistance", out)
+    prices = {lv["price"] for lv in chart["levels"]}
+    assert len(chart["levels"]) >= len(out["levels"])
+    for key, kind in (("nearest_support", "support"), ("nearest_resistance", "resistance")):
+        assert out[key] in prices
+        row = next(lv for lv in chart["levels"] if lv["price"] == out[key])
+        assert row["nearest"] is True and row["kind_tr"] == kind
+    assert "nearest" in chart["caption"]
+    once = dict(out, nearest_support=out["levels"][0]["level"])
+    rows = charts.chart_for("find_support_resistance", once)["levels"]
+    assert sum(1 for r in rows if r["price"] == once["nearest_support"]) == 1
+
+
+def test_a_nearest_level_outside_the_strongest_levels_gets_its_own_row():
+    out = dict(_out("find_support_resistance"), nearest_support=1.23, nearest_resistance=9.87)
+    rows = charts.chart_for("find_support_resistance", out)["levels"]
+    added = {r["price"]: r for r in rows if r["nearest"] and r["strength"] is None}
+    assert added[1.23]["kind_tr"] == "support" and added[9.87]["kind_tr"] == "resistance"
+
+
+def test_rsi_state_tile_and_gauge_say_turning_point():
+    out = {"ticker": "X", "as_of": "2026-01-02", "rsi": 71.32, "rsi_state": "Neutral"}
+    gauge = charts.chart_for("calculate_indicators", out)
+    assert "no turning point (Neutral)" in str(gauge)
+    assert charts._RSI_STATE_TR["Local High"].endswith("(turning point)")
 
 
 def test_quarter_reaction_old_to_new():
@@ -148,7 +176,7 @@ def test_rsi_gauge():
     assert chart["kind"] == "rsi_gauge"
     assert (chart["low"], chart["high"]) == (30, 70)
     assert chart["rsi"] == out["rsi"]
-    assert chart["state_tr"] == "at a local high"
+    assert chart["state_tr"] == "at a confirmed local high (turning point)"
     assert len(chart["notes"]) == 2
 
 

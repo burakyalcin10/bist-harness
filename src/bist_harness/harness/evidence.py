@@ -80,8 +80,8 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "The RSI of {ticker} on {as_of} was {rsi}.",
     ),
     ("calculate_indicators", "rsi_state"): _t(
-        "{ticker} için {as_of} tarihinde RSI durumu: {rsi_state}.",
-        "The RSI state of {ticker} on {as_of}: {rsi_state}.",
+        "{ticker} için {as_of} tarihinde RSI dönüş noktası durumu: {rsi_state:rsi}.",
+        "The RSI turning-point state of {ticker} on {as_of}: {rsi_state:rsi}.",
     ),
     ("calculate_indicators", "macd"): _t(
         "{ticker} için {as_of} tarihinde MACD değeri {macd}, sinyal çizgisi {macd_signal}.",
@@ -399,6 +399,19 @@ _EN_WORDS = {
     "neutral": "neutral",
 }
 WORDS = {"tr": _TR_WORDS, "en": _EN_WORDS}
+# The RSI state is a turning-point label (``tools.events``), so "Neutral" is not a zone.
+_RSI_WORDS = {
+    "tr": {
+        "Neutral": "dönüş noktası yok (Neutral)",
+        "Local Low": "onaylı yerel dipte (dönüş noktası)",
+        "Local High": "onaylı yerel tepede (dönüş noktası)",
+    },
+    "en": {
+        "Neutral": "no turning point (Neutral)",
+        "Local Low": "at a confirmed local low (turning point)",
+        "Local High": "at a confirmed local high (turning point)",
+    },
+}
 _YES_NO = {"tr": ("evet", "hayır"), "en": ("yes", "no")}
 
 
@@ -570,6 +583,8 @@ class _Formatter(string.Formatter):
             if float(text) == 0:
                 text = text.lstrip("-")  # never "-0.00"
             return text.replace(".", ",") if self.language == "tr" else text
+        if format_spec == "rsi":  # a turning-point label, not a zone (Neutral = no turning point)
+            return _RSI_WORDS[self.language].get(str(value), str(value))
         return WORDS[self.language].get(str(value), str(value))
 
 

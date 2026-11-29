@@ -902,3 +902,23 @@ def test_the_trade_count_sentence_falls_back_to_start_and_end():
     output.pop("effective_end", None)
     output |= {"start": "2024-01-02", "end": "2025-06-30"}
     assert "between 2024-01-02 and 2025-06-30" in _trades_sentence("en", output)
+
+
+# --- RSI turning-point wording -----------------------------------------------------------
+def _rsi_state_sentence(language: str, state: str) -> str:
+    output = dict(golden("calculate_indicators"), rsi=71.32, rsi_state=state)
+    items, outputs = items_of(
+        language, tools=("calculate_indicators",), outputs={"calculate_indicators": output}
+    )
+    assert outputs["calculate_indicators"]["rsi_state"] == state  # the tool value is untouched
+    return next(i for i in items if i.field == "rsi_state").sentence
+
+
+def test_rsi_neutral_reads_as_no_turning_point_not_a_zone():
+    assert "no turning point (Neutral)" in _rsi_state_sentence("en", "Neutral")
+    assert "dönüş noktası yok (Neutral)" in _rsi_state_sentence("tr", "Neutral")
+
+
+def test_rsi_local_states_read_as_turning_points():
+    assert "turning point" in _rsi_state_sentence("en", "Local High")
+    assert "dönüş noktası" in _rsi_state_sentence("tr", "Local Low")
