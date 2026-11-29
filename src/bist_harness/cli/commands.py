@@ -8,15 +8,26 @@ facts (``demo.facts_text``) and the model sources (``ui.models.ModelChoice``).
 
 Nothing here writes or changes answer text. Model sources are shown by label only; an error
 line goes through ``harness.machine._failure``, which takes any server address out. The only
-file written is ``/export``, and only inside the repository.
+files written are ``/export`` (only inside the repository) and the chart PNGs of ``/chart``
+(only under ``runs/cli-charts``).
+
+``/chart`` draws the web UI's own display data (``ui.series.build_series`` and the evidence
+cards' ``chart`` dicts) with ``cli.charts``; it adds nothing to the answer. The Sixel image is
+written straight to the terminal stream (Rich would wrap it), only when the terminal can show
+it; a piped or ``--no-color`` session gets the plain file path and no escape sequence at all.
+``cli.charts`` loads matplotlib, so it is imported only when a chart is needed.
 """
 
 from __future__ import annotations
 
 import difflib
 import json
+import os
+import re
 import sqlite3
+import sys
 import time
+import webbrowser
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +35,7 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion, ThreadedCompleter
 from prompt_toolkit.document import Document
+from rich.style import Style
 from rich.text import Text
 
 from bist_harness import demo, trace_export
@@ -34,10 +46,12 @@ from bist_harness.eval import benchmark
 from bist_harness.harness import model_card, replay
 from bist_harness.harness import session as harness_session
 from bist_harness.harness.machine import MODEL_UNAVAILABLE, _failure
+from bist_harness.ui import series as ui_series
 from bist_harness.ui.server import REPLAY_FAILED, _replay_payload
 
 if TYPE_CHECKING:
     from bist_harness.cli.app import CliSession
+    from bist_harness.harness.session import Analysis
 
 NO_ANALYSIS = "No analysis yet. Ask a question first."
 NO_RECORD = "This analysis has no stored record."
@@ -50,6 +64,10 @@ LOCKED = "Model is locked for the presentation."
 MODEL_USAGE = "Usage: /model <source> <model>  (type /model to see them)"
 EXPORT_DIR = ("runs", "cli-exports")  # the default /export folder, under the repository
 EXAMPLE_TITLE = "Recorded example (no model call)"
+CHART_DIR = ("runs", "cli-charts")  # chart PNGs, under the repository (runs/ is outside git)
+NO_CHART = "No chart for this analysis."
+CHART_LINK = "↗ Click to expand (full-size PNG)"
+CHART_WORDS = ("list", "open")  # /chart list, /chart open
 QUIT_NAMES = ("/quit", "/exit")
 LISTING_TTL_S = 30.0  # how long the completer reuses one model listing
 
@@ -345,6 +363,198 @@ def _export_cmd(session: CliSession, args: list[str]) -> None:
     _say(session, f"Trace written to {_shown_path(target)}", "ok")
 
 
+# --- /chart --------------------------------------------------------------------------------------
+def drawable_charts(view: dict | None) -> list[tuple[int, dict]]:
+    """The evidence card charts ``/chart <n>`` draws, numbered from 1: ``cli.charts``'s
+    drawable kinds, without a ``return_pair`` of fewer than two bars (the web page merges the
+    pair into the first card, so the second one is not a chart of its own)."""
+    if not view or not view.get("cards"):
+        return []
+    from bist_harness.cli import charts as cli_charts  # matplotlib: only when needed
+
+    kept = [
+        chart
+        for _, chart in cli_charts.drawable_cards(view)
+        if not (chart.get("kind") == "return_pair" and len(chart.get("bars") or []) < 2)
+    ]
+    return list(enumerate(kept, start=1))
+
+
+def _stored(session: CliSession, analysis_id: str) -> Analysis | None:
+    """The stored analysis, or None when it is not in the records."""
+    conn = session.store()
+    try:
+        return harness_session.load(analysis_id, conn)
+    except KeyError:
+        return None
+    finally:
+        conn.close()
+
+
+def _series(session: CliSession, analysis: Analysis | None) -> dict | None:
+    """The web UI's price chart of the analysis (``ui.series.build_series``), or None."""
+    if analysis is None:
+        return None
+    return ui_series.build_series(analysis, today=session.today)
+
+
+def has_chart(session: CliSession, view: dict | None) -> bool:
+    """True when ``/chart`` has something to draw for ``view`` (the hint under the answer)."""
+    if not view:
+        return False
+    if drawable_charts(view):
+        return True
+    analysis_id = view.get("analysis_id")
+    if not isinstance(analysis_id, str) or not analysis_id:
+        return False
+    return _series(session, _stored(session, analysis_id)) is not None
+
+
+def _chart_path(analysis_id: str, name: str) -> Path:
+    """``runs/cli-charts/<analysis_id>-<name>.png``; the id is reduced to safe file-name
+    characters, so the PNG never lands outside the chart folder."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", analysis_id) or "analysis"
+    return REPO_ROOT.joinpath(*CHART_DIR, f"{safe}-{name}.png")
+
+
+def _sixel_allowed(session: CliSession) -> bool:
+    """Sixel only in colour, and only with ``--images sixel`` or (``auto``) a terminal stream
+    in a Windows Terminal session (``WT_SESSION``). Piped and ``--no-color``: never."""
+    if session.plain:
+        return False
+    mode = getattr(session, "images", "auto")
+    if mode == "sixel":
+        return True
+    if mode != "auto":
+        return False
+    try:
+        tty = bool(session.console.file.isatty())
+    except (AttributeError, ValueError, OSError):
+        tty = False
+    return tty and bool(os.environ.get("WT_SESSION"))
+
+
+def _show(session: CliSession, path: Path) -> None:
+    """The drawn PNG in the terminal: Sixel when allowed, then the click-to-expand link and
+    the path; plain mode (and ``--images off``) prints the path only."""
+    session.last_chart = path
+    shown = _shown_path(path)
+    mode = getattr(session, "images", "auto")
+    if session.plain or mode == "off":
+        _say(session, f"Chart saved: {shown}")
+        return
+    if _sixel_allowed(session):
+        from bist_harness.cli import sixel
+
+        data = sixel.encode_png(path, width=sixel.clamp_width(session.console.width))
+        stream = session.console.file  # raw: Rich would wrap or escape the sequence
+        stream.write(data + "\n")
+        stream.flush()
+    link = Text.assemble(
+        (CHART_LINK, Style(link=path.resolve().as_uri())),
+        "  ",
+        (shown, "muted"),
+    )
+    session.console.print(link)
+
+
+def _draw(session: CliSession, draw: Callable[[], Path]) -> Path:
+    if session.plain:
+        return draw()
+    with session.console.status("Drawing the chart…"):
+        return draw()
+
+
+def _chart_list(session: CliSession, series: dict | None, cards: list[tuple[int, dict]]) -> None:
+    if series is None and not cards:
+        _say(session, NO_CHART, "muted")
+        return
+    table = render._table("Charts of the last analysis")
+    table.add_column("#", justify="right", no_wrap=True, style="accent")
+    table.add_column("Kind", no_wrap=True)
+    table.add_column("Title", ratio=1, overflow="fold")
+    if series is not None:
+        render._row(table, "main", "price_series", Text(str(series.get("title") or "")))
+    for n, chart in cards:
+        render._row(table, str(n), str(chart.get("kind")), Text(str(chart.get("title") or "")))
+    session.console.print(table)
+    hint = Text.assemble(
+        ("/chart", "accent"),
+        (" draws the main chart, ", "muted"),
+        ("/chart <n>", "accent"),
+        (" an evidence chart", "muted"),
+    )
+    session.console.print(hint)
+
+
+def _open_png(path: Path) -> None:
+    """Open the PNG in the default image viewer (Windows), else the default browser."""
+    if sys.platform == "win32":
+        os.startfile(str(path))  # noqa: S606 - a PNG this session wrote under runs/cli-charts
+    else:
+        webbrowser.open(path.resolve().as_uri())
+
+
+def _chart(session: CliSession, args: list[str]) -> None:
+    """``/chart`` the main chart, ``/chart <n>`` an evidence chart, ``/chart list``,
+    ``/chart open`` (the last drawn PNG in the default viewer)."""
+    view = session.last_view
+    if view is None:
+        _say(session, NO_ANALYSIS, "muted")
+        return
+    word = args[0].lower() if args else ""
+    if word == "open":
+        last = getattr(session, "last_chart", None)
+        if last is None or not Path(last).exists():
+            _say(session, "No chart drawn yet. Type /chart first.", "muted")
+            return
+        _open_png(Path(last))
+        _say(session, f"Opened {_shown_path(Path(last))}", "muted")
+        return
+    if word and word != "list" and not word.isdigit():
+        _say(session, "Usage: /chart, /chart <n>, /chart list or /chart open", "muted")
+        return
+    analysis_id = _last_id(session)
+    if analysis_id is None:
+        return
+    cards = drawable_charts(view)
+    if word.isdigit():
+        if not cards:
+            _say(session, "This analysis has no evidence charts.", "muted")
+            return
+        number = int(word)
+        found = dict(cards)
+        if number not in found:
+            numbers = ", ".join(str(n) for n, _ in cards)
+            _say(session, f"No chart {word}. Use /chart <n> with n in {numbers}.", "muted")
+            return
+        analysis = _stored(session, analysis_id)
+        snapshot = analysis.snapshot_id if analysis is not None else None
+        from bist_harness.cli import charts as cli_charts
+
+        path = _chart_path(analysis_id, str(number))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _draw(session, lambda: cli_charts.card_png(found[number], path, snapshot_id=snapshot))
+        _show(session, path)
+        return
+    series = _series(session, _stored(session, analysis_id))
+    if word == "list":
+        _chart_list(session, series, cards)
+        return
+    if series is None:
+        if cards:
+            _say(session, "This analysis has no price chart; see /chart list.", "muted")
+        else:
+            _say(session, NO_CHART, "muted")
+        return
+    from bist_harness.cli import charts as cli_charts
+
+    path = _chart_path(analysis_id, "main")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _draw(session, lambda: cli_charts.main_png(series, path))
+    _show(session, path)
+
+
 def _facts(session: CliSession, args: list[str]) -> None:
     session.console.print(render.facts_panel(demo.facts_text()))
 
@@ -370,6 +580,12 @@ COMMANDS: dict[str, Command] = {
         ),
         Command(
             "/evidence", "", "the evidence of the last answer: label, kind, sentence", _evidence
+        ),
+        Command(
+            "/chart",
+            "[n|list|open]",
+            "the last analysis's chart; n an evidence chart; list them; open the last PNG",
+            _chart,
         ),
         Command("/review", "", "accept, modify or reject the last analysis", _review),
         Command(
@@ -436,7 +652,8 @@ def dispatch(session: CliSession, line: str) -> bool:
 # --- completion ----------------------------------------------------------------------------------
 class BistCompleter(Completer):
     """Command names after ``/``; sources after ``/model ``; model tags after
-    ``/model <source> ``; example numbers after ``/examples ``."""
+    ``/model <source> ``; example numbers after ``/examples ``; ``list``, ``open`` and the
+    evidence chart numbers after ``/chart ``."""
 
     def __init__(self, session: CliSession, *, ttl_s: float = LISTING_TTL_S) -> None:
         self.session = session
@@ -490,6 +707,12 @@ class BistCompleter(Completer):
         elif head == "/examples" and len(words) == 1:
             _, files = _example_files()
             yield from self._matching(words[0], [str(n) for n in files])
+        elif head == "/chart" and len(words) == 1:
+            try:
+                numbers = [str(n) for n, _ in drawable_charts(self.session.last_view)]
+            except Exception:  # noqa: BLE001 - completion never fails the prompt
+                numbers = []
+            yield from self._matching(words[0], [*CHART_WORDS, *numbers])
 
 
 def make_completer(session: CliSession) -> Completer:

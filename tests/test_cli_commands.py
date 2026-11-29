@@ -221,6 +221,7 @@ def test_commands_table_has_every_command():
         "/help",
         "/trace",
         "/evidence",
+        "/chart",
         "/review",
         "/replay",
         "/model",

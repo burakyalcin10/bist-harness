@@ -174,6 +174,12 @@ def _main(argv: Sequence[str] | None) -> int:
     )
     parser.add_argument("--no-color", action="store_true", help="plain text, ASCII logo")
     parser.add_argument("--ask", metavar="QUESTION", help="ask one question, print the answer")
+    parser.add_argument(
+        "--images",
+        choices=("auto", "sixel", "link", "off"),
+        default="auto",
+        help="/chart: auto (Sixel image in Windows Terminal), sixel, link or off (path only)",
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if not _valid_date(args.today):
         print("error: --today must be a date as YYYY-MM-DD", file=sys.stderr)
@@ -252,6 +258,7 @@ def _main(argv: Sequence[str] | None) -> int:
         read_line=input,
         read_key=_piped_key,
         auto_review=_isatty(sys.stdin),  # piped: the next line is a question, not a key
+        images=args.images,
     )
     if args.ask is not None:
         return 0 if cli.ask(args.ask) is not None else 1

@@ -16,6 +16,7 @@ import importlib.util
 import sqlite3
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from rich.console import Console
 from rich.live import Live
@@ -45,6 +46,7 @@ BUSY = "An analysis is already running; wait for it to finish."
 DB_BUSY = "The database is busy, try again shortly."
 UNKNOWN_COMMAND = "Unknown command. Type /help."
 TOO_LONG = f"The question is too long: at most {MAX_QUESTION} characters, as on the web page."
+CHART_HINT = "/chart to see the chart"
 
 
 class CliSession:
@@ -64,6 +66,7 @@ class CliSession:
         now: Callable[[], float] = time.monotonic,
         read_reason: Callable[[str], str] | None = None,
         auto_review: bool = True,
+        images: str = "auto",
     ) -> None:
         self.console = console
         self.runner = runner
@@ -78,7 +81,10 @@ class CliSession:
         # piped input: no automatic review, the next line is a question, not a key
         self.auto_review = auto_review
         self.now = now
+        # ``--images``: auto (Sixel only in a Windows Terminal session), sixel, link or off
+        self.images = images
         self.last_view: dict | None = None
+        self.last_chart: Path | None = None  # the PNG ``/chart`` drew last (``/chart open``)
         self.history: list[dict] = []
 
     @property
@@ -166,6 +172,7 @@ class CliSession:
             self.console.print()
             self.console.print(render.answer_panel(view))
             self.last_view = view
+            self._chart_hint(view)
             self.history.append(
                 {
                     "question": question,
@@ -190,6 +197,17 @@ class CliSession:
             }
         )
         return None
+
+    def _chart_hint(self, view: dict) -> None:
+        """``/chart to see the chart`` under the answer when the analysis has a chart; decided
+        once per answer. Any failure only leaves the hint out."""
+        try:
+            commands = importlib.import_module("bist_harness.cli.commands")
+            shown = bool(commands.has_chart(self, view))
+        except (Exception, KeyboardInterrupt):  # noqa: BLE001 - a hint is never an error
+            return
+        if shown:
+            self._say(CHART_HINT, "muted")
 
     def _terminal(self, job_id: str) -> dict:
         """The finished job's terminal event, read again from the start (a safety net)."""
