@@ -12,7 +12,7 @@ import re
 import pytest
 
 from bist_harness.eval import metrics, rehearsal, run_eval
-from bist_harness.harness import machine
+from bist_harness.harness import machine, research
 from bist_harness.harness.validator import DISCLAIMER, advice_language
 from bist_harness.ui.view import build_view
 
@@ -72,9 +72,9 @@ def test_refusal_then_the_past_record(question, scenario):
     client = InformClient(intent(scenario=scenario, ticker="ASELS", start=None, end=None))
     analysis = run(question, client)
     assert analysis.outcome == machine.REFUSED_ADVICE
-    refusal = machine.REFUSAL_ANSWERS["en"]
-    assert analysis.answer.startswith(refusal + "\n\n")
-    explanation = analysis.answer[len(refusal) :]
+    # the research answer (2026-11-29): opening line, sections, then the interpretation
+    assert analysis.answer.startswith(research.opening(scenario, "ASELS", "en") + "\n\n")
+    explanation = research.model_part(analysis.answer, "en")
     assert "[E1]" in explanation and DISCLAIMER["en"] in explanation
     assert not advice_language(explanation)
     # the past record: price history and technicals of the last year, plus the disclosures
@@ -112,7 +112,7 @@ def test_turkish_question_gets_the_turkish_refusal():
         language="tr",
     )
     analysis = run("ASELS alayım mı?", client)
-    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS["tr"] + "\n\n")
+    assert analysis.answer.startswith(research.opening("ADVICE_REQUEST", "ASELS", "tr") + "\n\n")
     assert DISCLAIMER["tr"] in analysis.answer
 
 
@@ -130,7 +130,8 @@ def test_advice_words_in_the_model_reply_are_rejected_and_never_shown():
     assert "will rise" not in analysis.answer.casefold()
     explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
     assert explained.detail["fallback"] is True
-    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS["en"])
+    assert analysis.answer.startswith(research.opening("ADVICE_REQUEST", "ASELS", "en"))
+    assert research.model_part(analysis.answer, "en") == ""  # no interpretation shown
     assert machine.answer_by(analysis) == "harness"  # the templated fallback is the harness's
 
 
@@ -164,11 +165,13 @@ def test_no_study_stock_keeps_the_plain_answer(question, label, ticker):
     assert machine.answer_by(analysis) == "harness"
 
 
-def test_a_failed_past_record_leaves_the_plain_refusal():
+def test_a_failed_explanation_leaves_the_sections_without_interpretation():
+    # 2026-11-29: the sections are tool output and stay; only the interpretation is missing
     client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
     analysis = run("Should I buy ASELS now?", client, explain_fn=lambda a, c, e, g: None)
     assert analysis.outcome == machine.REFUSED_ADVICE
-    assert analysis.answer == machine.REFUSAL_ANSWERS["en"]
+    assert analysis.answer.startswith(research.opening("ADVICE_REQUEST", "ASELS", "en"))
+    assert analysis.answer.endswith("\n" + research.no_interpretation("en"))
     assert machine.answer_by(analysis) == "harness"
 
 

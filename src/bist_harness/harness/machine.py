@@ -33,7 +33,7 @@ from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.backtest.strategies import FEATURE_FILTERS
 from bist_harness.data import peers, snapshot
 from bist_harness.errors import DataUnavailableError, LLMUnavailableError
-from bist_harness.harness import disclosures, session, trace
+from bist_harness.harness import disclosures, research, session, trace
 from bist_harness.harness import memory as episodic
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
@@ -59,7 +59,7 @@ from bist_harness.harness.routes import (
     ROUTES,
     STATES,
 )
-from bist_harness.harness.validator import FALLBACK_ACTION, generate_explanation
+from bist_harness.harness.validator import generate_explanation
 from bist_harness.llm.client import ToolCall
 from bist_harness.speech import grounding as speech_grounding
 from bist_harness.tools.events import SINGLE_DIRECTION
@@ -220,7 +220,8 @@ def answer_by(analysis: session.Analysis, *, free_text: bool = False) -> str | N
     if analysis.outcome == MODEL_UNAVAILABLE:
         return "harness"
     if is_informational(analysis):
-        # a refusal (harness) followed by the model's checked explanation of the past record
+        # the research answer: opening line and sections (harness), then the model's checked
+        # interpretation when one is shown
         return "harness+model" if _explanation_shown(analysis) else "harness"
     if free_text:
         return "model"
@@ -581,13 +582,27 @@ def run_analysis(
 
     blocked = gate is not None and gate.status in BLOCKING_STATUSES
     if informational:
-        # the refusal line (harness) first; the checked explanation only when there is one
-        # (a failed, blocked or label-only run stays the plain refusal: nothing is invented)
-        shown = REFUSAL_ANSWERS[language]
-        if failure is None and not blocked and answer is not None:
-            if fallback_shown:  # the templated fallback: evidence lines without its label line
-                answer = "\n".join(ln for ln in answer.split("\n") if ln != FALLBACK_ACTION)
-            shown = _with_disclosures(f"{shown}\n\n{answer}", analysis, language)
+        # the research answer: the opening line and the sections (harness), then the
+        # model's checked interpretation only when there is one (a failed, fallback or
+        # label-only explanation leaves the no-interpretation note: nothing is invented)
+        scenario = question_scenario(analysis)
+        if blocked:  # nothing but the opening line and the gate's reason
+            reason = UNSAFE_ANSWERS[language].format(reason=gate.status)
+            shown = f"{research.opening(scenario, intent.ticker, language)}\n\n{reason}"
+        else:
+            passed = failure is None and answer is not None and not fallback_shown
+            shown = research.research_answer(
+                scenario=scenario,
+                ticker=intent.ticker,
+                language=language,
+                evidence=evidence,
+                outputs=[
+                    (c.tool, c.output)
+                    for c in analysis.tool_calls
+                    if c.allowed and isinstance(c.output, dict)
+                ],
+                interpretation=answer if passed else None,
+            )
         run.close(route, REFUSED_ADVICE, shown)
         return analysis
     if failure is not None:

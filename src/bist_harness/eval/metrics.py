@@ -132,7 +132,7 @@ from bist_harness.eval.number_check import (
     numbers_match,
     question_numbers,
 )
-from bist_harness.harness import disclosures, memory
+from bist_harness.harness import disclosures, memory, research
 from bist_harness.harness.evidence import DISCLAIMER, MINIMUM, Evidence, missing_requirements
 from bist_harness.harness.machine import HARNESS_STATES, REFUSAL_ANSWERS
 from bist_harness.harness.routes import ALLOWED_TOOLS, CANDIDATE_SCENARIOS, STATES
@@ -200,12 +200,17 @@ def _model_text(record: dict) -> str | None:
     answer = record.get("answer")
     if record.get("answer_by") not in ("model", "harness+model") or not isinstance(answer, str):
         return None
+    language = record.get("language") or "en"
+    # a research answer: only the interpretation under its heading is model text (the
+    # opening line, the sections and their KAP list are the harness's)
+    part = research.model_part(answer, language)
+    if part is not None:
+        return _strip_fixed(part)
     if record.get("answer_by") == "harness+model":  # the harness's refusal line is not model text
         for line in REFUSAL_ANSWERS.values():
             answer = answer.replace(line, "\n")
     # the memory section the harness appended (rebuilt from the record's own trail) is not
     # model text; attempts are never stripped
-    language = record.get("language") or "en"
     answer = memory.strip_section(answer, record.get("trail"), language)
     # nor is the KAP list appended before it (rebuilt from the record's news tool outputs)
     outputs = disclosures.news_outputs(record.get("tool_calls") or [])

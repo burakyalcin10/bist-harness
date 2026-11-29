@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from bist_harness.eval import metrics, rehearsal
-from bist_harness.harness import disclosures, machine
+from bist_harness.harness import disclosures, machine, research
 
 from .test_machine import intent
 from .test_machine_integration import golden_data, real_tools  # noqa: F401
@@ -101,7 +101,8 @@ def test_strip_section_removes_only_the_exact_suffix():
 
 # --- in the run --------------------------------------------------------------------------
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_past_record_ends_with_the_latest_disclosures(language):
+def test_the_research_answer_lists_the_latest_disclosures_in_macro_news(language):
+    # 2026-11-29: the list closes the Macro & News section, before the interpretation
     client = InformClient(
         intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None, language=language),
         language=language,
@@ -110,16 +111,18 @@ def test_the_past_record_ends_with_the_latest_disclosures(language):
     outputs = _news_outputs(analysis)
     section = disclosures.answer_section(outputs, language=language)
     assert section, "the golden snapshot holds ASELS disclosures in the window"
-    assert analysis.answer.startswith(machine.REFUSAL_ANSWERS[language] + "\n\n")
-    assert analysis.answer.endswith("\n\n" + section)
+    assert analysis.answer.startswith(research.opening("ADVICE_REQUEST", "ASELS", language))
+    assert f"\n{section}\n\n{research.INTERPRETATION[language]}\n" in analysis.answer
     newest = outputs[0]["events"][0]
     assert f"- {newest['published_at'][:10]} — {newest['subject']}" in analysis.answer
 
 
-def test_a_failed_past_record_lists_nothing():
+def test_a_failed_explanation_still_lists_the_disclosures():
     client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
     analysis = run("Should I buy ASELS now?", client, explain_fn=lambda a, c, e, g: None)
-    assert analysis.answer == machine.REFUSAL_ANSWERS["en"]
+    section = disclosures.answer_section(_news_outputs(analysis), language="en")
+    assert section and f"\n{section}\n" in analysis.answer  # tool output, not the model's
+    assert research.model_part(analysis.answer, "en") == ""
 
 
 def test_a_news_question_ends_with_the_latest_disclosures():
@@ -135,16 +138,24 @@ def test_a_news_question_ends_with_the_latest_disclosures():
 def test_the_section_is_not_model_text_in_the_metrics():
     _, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
     news = next(c for c in record["tool_calls"] if c["tool"] == "get_news_events")
+    old = disclosures.answer_section([news["output"]], language="en")
     news["output"] = {
         **news["output"],
         "events": [_event("2025-11-09T17:43:49", "Trafik Sonuçları 987654", ticker="ASELS")],
     }
     section = disclosures.answer_section([news["output"]], language="en")
-    model_part = record["answer"].rsplit("\n\n" + disclosures.HEADERS["en"], 1)[0]
-    record = {**record, "answer": f"{model_part}\n\n{section}"}
+    # the research answer (2026-11-29): the list sits inside the Macro & News section
+    assert old in record["answer"]
+    record = {**record, "answer": record["answer"].replace(old, section)}
     text = metrics._model_text(record)
+    assert "987654" in record["answer"]
     assert "987654" not in text and disclosures.HEADERS["en"] not in text
     assert "invented_number" not in rehearsal.classify(record)
+    # a K-152 record (refusal line, model text, then the list) is still stripped
+    explanation = research.model_part(record["answer"], "en")
+    k152 = f"{machine.REFUSAL_ANSWERS['en']}\n\n{explanation}\n\n{section}"
+    text = metrics._model_text({**record, "answer": k152})
+    assert "987654" not in text and disclosures.HEADERS["en"] not in text
 
 
 def test_eval_validates_the_refusal_record_without_the_section():

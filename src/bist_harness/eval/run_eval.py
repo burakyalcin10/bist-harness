@@ -50,7 +50,7 @@ from pathlib import Path
 from bist_harness.config import REPO_ROOT, Settings
 from bist_harness.eval import metrics
 from bist_harness.eval import questions as question_set
-from bist_harness.harness import disclosures, machine, session
+from bist_harness.harness import disclosures, machine, research, session
 from bist_harness.harness import memory as harness_memory
 from bist_harness.harness.actions import eligible_actions
 from bist_harness.harness.evidence import build_evidence
@@ -367,16 +367,23 @@ def make_record(
     if (answer_by == "model" and concluded) or refusal_part:
         eligible = eligible_actions(scored, evidence, quality_gate(scored, evidence))
         text, action = analysis.answer, str(analysis.outcome)
+        # a research answer: only the interpretation under its heading is model text
+        part = research.model_part(text, language)
         if refusal_part:
-            text = text.replace(machine.REFUSAL_ANSWERS[language], "", 1).strip()
+            if part is None:  # a K-151/K-152 record: the refusal line, then the model's text
+                text = text.replace(machine.REFUSAL_ANSWERS[language], "", 1).strip()
             explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
             action = str(explained.detail.get("action"))
-        # the memory section and the KAP list the harness appended after validation are
-        # not model text
-        text = harness_memory.strip_section(text, analysis.trail, language)
-        outputs = disclosures.news_outputs(analysis.tool_calls)
+        if part is not None:
+            text = part
+        else:
+            # the memory section and the KAP list the harness appended after validation
+            # are not model text
+            text = harness_memory.strip_section(text, analysis.trail, language)
+            outputs = disclosures.news_outputs(analysis.tool_calls)
+            text = disclosures.strip_section(text, outputs, language)
         validation = validate_explanation(
-            disclosures.strip_section(text, outputs, language),
+            text,
             action=action,
             eligible=eligible,
             evidence=evidence,
