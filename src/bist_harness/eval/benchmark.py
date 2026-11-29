@@ -113,16 +113,27 @@ def _config(run: Path) -> dict | None:
         return None
 
 
-def _runs(model_path: Path, sha256: str | None) -> tuple[list[dict], list[dict], Counter]:
-    """(records, configs of the runs read, runs left out or unsummarised by kind).
+def _runs(
+    model_path: Path,
+    sha256: str | None,
+    *,
+    questions: dict[str, dict] | None = None,
+    experiment: str | None = None,
+) -> tuple[list[dict], list[dict], Counter, Counter]:
+    """(records, configs of the runs read, runs left out or unsummarised by kind, records
+    left out by kind).
 
     With ``sha256``, a run whose summary names another question set is left out
-    (``"other_set"``); a run without a summary is read and counted (``"no_summary"``). A
-    later directory replaces the same (experiment, question_id, repeat).
+    (``"other_set"``); a run without a summary is read and counted (``"no_summary"``). With
+    ``experiment``, other experiments are skipped. With ``questions``, each record is checked
+    against the sealed set (``_mismatch``) *before* it may replace another, so a stale record
+    of a later run cannot push out a sealed one. A later directory replaces the same
+    (experiment, question_id, repeat).
     """
     latest: dict[tuple, dict] = {}
     configs: list[dict] = []
     skipped: Counter = Counter()
+    dropped: Counter = Counter()
     for path in sorted(Path(model_path).glob("eval-*/records.jsonl")):
         config = _config(path.parent)
         if config is None:
@@ -135,8 +146,14 @@ def _runs(model_path: Path, sha256: str | None) -> tuple[list[dict], list[dict],
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
+                if experiment is not None and r.get("experiment") != experiment:
+                    continue
+                reason = _mismatch(r, questions) if questions is not None else None
+                if reason:
+                    dropped[reason] += 1
+                    continue
                 latest[(r["experiment"], r["question_id"], r["repeat"])] = r
-    return list(latest.values()), configs, skipped
+    return list(latest.values()), configs, skipped, dropped
 
 
 def load_records(model_path: Path, *, sha256: str | None = None) -> list[dict]:
@@ -146,19 +163,15 @@ def load_records(model_path: Path, *, sha256: str | None = None) -> list[dict]:
     return _runs(model_path, sha256)[0]
 
 
-def _sealed(records: list[dict], questions: dict[str, dict]) -> tuple[list[dict], Counter]:
-    """The records of sealed questions whose text and expectation are the sealed ones."""
-    kept: list[dict] = []
-    dropped: Counter = Counter()
-    for r in records:
-        q = questions.get(r.get("question_id"))
-        if q is None:
-            dropped["outside"] += 1
-        elif r.get("question") != q["question"] or r.get("expected") != q["expected"]:
-            dropped["differs"] += 1
-        else:
-            kept.append(r)
-    return kept, dropped
+def _mismatch(record: dict, questions: dict[str, dict]) -> str | None:
+    """None for a record of a sealed question with its text and expectation; else why not
+    (``"outside"``: not a sealed question, ``"differs"``: another text or expectation)."""
+    q = questions.get(record.get("question_id"))
+    if q is None:
+        return "outside"
+    if record.get("question") != q["question"] or record.get("expected") != q["expected"]:
+        return "differs"
+    return None
 
 
 def _plural(n: int, word: str) -> str:
@@ -297,9 +310,8 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
         rows = []
         for entry in (m for m in benchmark_models.MODELS if m.group == gid):
             path = run_dir / benchmark_models.model_dir(entry.tag)
-            found, configs, skipped = _runs(path, benchmark_set.SEALED_SHA256)
-            records, dropped = _sealed(
-                [r for r in found if r.get("experiment") == EXPERIMENT], sealed
+            records, configs, skipped, dropped = _runs(
+                path, benchmark_set.SEALED_SHA256, questions=sealed, experiment=EXPERIMENT
             )
             todays.update(c["today"] for c in configs if isinstance(c.get("today"), str))
             repeats.update(str(c["repeats"]) for c in configs if c.get("repeats") is not None)

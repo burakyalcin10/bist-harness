@@ -185,6 +185,16 @@ def test_runs_of_another_question_set_are_left_out(tmp_path):
         assert "another question set left out" in text and "without a summary" in text
 
 
+def test_a_later_mismatched_record_does_not_replace_a_sealed_one(tmp_path):
+    write_run(tmp_path, "bist-r16-e2", full_set(outcome="WATCH"))
+    stale = record("BM-SL-01", outcome="HOLD")
+    stale["question"] = "an older wording of the question"
+    write_run(tmp_path, "bist-r16-e2", [stale], stamp="20261129T020000Z", summary=False)
+    m = model(benchmark.build(tmp_path), "bist-r16-e2")
+    assert m["status"] == "ok" and m["records"] == 36  # the sealed record was kept
+    assert "1 record whose question text or expectation differs" in m["note"]
+
+
 def test_records_outside_the_sealed_set_are_left_out(tmp_path):
     stray = record("BM-SL-01", outcome="WATCH")
     stray["question_id"] = "TP-02"  # a frozen-set id, not a benchmark question
