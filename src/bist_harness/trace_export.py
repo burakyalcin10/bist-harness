@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 from bist_harness.harness import machine, model_card, session, trace
+from bist_harness.harness.trace_tokens import token_summary
 from bist_harness.storage import db
 
 LABEL = "descriptive demonstration"
@@ -140,6 +141,46 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         "label": LABEL if today and today >= LABEL_FROM else None,
     }
     return trace.scrub(out)
+
+
+def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
+    """Stored traces joined to their analyses, newest first, with token totals per row.
+
+    ``count`` is the number of listable rows before the ``limit`` cap; a row whose trace JSON
+    cannot be read is skipped. The result is scrubbed of the model endpoint address.
+    """
+    conn.execute(trace.TRACES_SQL)
+    found = conn.execute(
+        "SELECT a.analysis_id, a.created_at, a.question, a.model, a.outcome, t.trace_json "
+        "FROM traces t JOIN analyses a ON a.analysis_id = t.analysis_id "
+        "ORDER BY a.created_at DESC, a.analysis_id DESC"
+    ).fetchall()
+    rows: list[dict] = []
+    for analysis_id, created_at, question, model, outcome, text in found:
+        try:
+            stored = json.loads(text)
+            summary = token_summary({"calls": stored["calls"]})
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if summary is None:
+            continue
+        totals = summary["totals"]
+        rows.append(
+            {
+                "analysis_id": analysis_id,
+                "created_at": created_at,
+                "question": question,
+                "surface": stored.get("surface"),
+                "model": model,
+                "outcome": outcome,
+                "calls": totals["calls"],
+                "prompt": totals["prompt"],
+                "completion": totals["completion"],
+                "total": totals["total"],
+                "complete": totals["complete"],
+            }
+        )
+    return trace.scrub({"count": len(rows), "traces": rows[: max(limit, 0)]})
 
 
 def _harness_version(analysis) -> str | None:

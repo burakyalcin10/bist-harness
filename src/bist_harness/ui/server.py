@@ -26,11 +26,13 @@ from ..config import REPO_ROOT
 from ..eval import benchmark
 from ..harness import model_card, replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
-from ..trace_export import LABEL_FROM
+from ..harness.trace_tokens import token_summary
+from ..trace_export import LABEL_FROM, export_analysis, list_traces
 from . import labels, series, view
 from .jobs import Busy, JobRunner
 from .models import ModelChoice
 
+_TRACE_ID = re.compile(r"AN-[0-9a-f]{12}")
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 16 * 1024
 MAX_QUESTION = 500
@@ -259,6 +261,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "/api/series": self._series,
                 "/api/benchmark": self._benchmark_api,
                 "/benchmark": self._benchmark_page,
+                "/api/traces": self._traces_api,
+                "/api/trace": self._trace_api,
+                "/trace": self._trace_page,
             }
         )
 
@@ -343,6 +348,34 @@ class _Handler(BaseHTTPRequestHandler):
         if not target.is_relative_to(STATIC) or target.suffix not in TYPES or not target.is_file():
             return None
         return lambda: self._send(200, target.read_bytes(), TYPES[target.suffix])
+
+    # --- traces (read-only) ---------------------------------------------------------------------
+    def _trace_page(self) -> None:
+        self._send(200, (STATIC / "trace.html").read_bytes(), TYPES[".html"], no_store=True)
+
+    def _traces_api(self) -> None:
+        conn = self.server.store()
+        try:
+            out = list_traces(conn)
+        finally:
+            conn.close()
+        self._json(200, out)
+
+    def _trace_api(self) -> None:
+        ids = parse_qs(urlsplit(self.path).query).get("id", [])
+        if len(ids) != 1 or not _TRACE_ID.fullmatch(ids[0]):
+            self._error(400, "bad_id")
+            return
+        conn = self.server.store()
+        try:
+            try:
+                export = export_analysis(conn, ids[0])
+            except (KeyError, ValueError):  # unknown, untraced, or unreadable trace JSON
+                self._error(404, "no_trace")
+                return
+        finally:
+            conn.close()
+        self._json(200, {**export, "tokens": token_summary(export)})
 
     # --- API ----------------------------------------------------------------------------------
     def _status(self) -> None:

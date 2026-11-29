@@ -1017,3 +1017,97 @@ def test_benchmark_works_with_locked_model(live, tmp_path, monkeypatch):
     assert lv.request("GET", "/benchmark")[0] == 200
     assert lv.json("GET", "/api/benchmark")[0] == 200
     assert lv.json("GET", "/api/status")[1]["model"] == before
+
+
+# --- trace page ---------------------------------------------------------------------------
+
+
+def _traced_store(tmp_path, question=None):
+    from .test_machine import TODAY as MTODAY
+    from .test_machine import FakeTools, ScriptedClient, price_summary_script
+
+    path = tmp_path / "t.sqlite"
+    conn = db.connect(path)
+    a = demo.run_question(
+        "How did THYAO do from 2025-01-02 to 2025-06-30?",
+        client=ScriptedClient(*price_summary_script()),
+        conn=conn,
+        call_tool=FakeTools(),
+        today=MTODAY,
+        surface="ui",
+    )
+    if question is not None:  # same stored run, a different stored question text
+        conn.execute(
+            "UPDATE analyses SET question = ? WHERE analysis_id = ?", (question, a.analysis_id)
+        )
+        conn.commit()
+    conn.close()
+    return path, a.analysis_id
+
+
+def test_api_traces_lists_the_store(live, tmp_path):
+    path, aid = _traced_store(tmp_path)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", "/api/traces")
+    assert status == 200 and data["count"] == 1
+    row = data["traces"][0]
+    assert row["analysis_id"] == aid and {"total", "surface", "model", "complete"} <= set(row)
+
+
+def test_api_trace_detail_has_tokens(live, tmp_path):
+    path, aid = _traced_store(tmp_path)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", f"/api/trace?id={aid}")
+    assert status == 200
+    assert "totals" in data["tokens"] and data["surface"] == "ui"
+
+
+def test_api_trace_bad_id_is_400(live):
+    lv = live()
+    for q in ("/api/trace?id=x", "/api/trace?id=AN-ZZ", "/api/trace"):
+        status, data = lv.json("GET", q)
+        assert status == 400 and data["error"] == "bad_id"
+
+
+def test_api_trace_unknown_is_404(live, tmp_path):
+    path, _ = _traced_store(tmp_path)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", "/api/trace?id=AN-000000000000")
+    assert status == 404 and data["error"] == "no_trace"
+
+
+def test_api_trace_corrupt_is_404(live, tmp_path):
+    path, aid = _traced_store(tmp_path)
+    conn = db.connect(path)
+    conn.execute("UPDATE traces SET trace_json = '{' WHERE analysis_id = ?", (aid,))
+    conn.commit()
+    conn.close()
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", f"/api/trace?id={aid}")
+    assert status == 404 and data["error"] == "no_trace"
+
+
+def test_trace_page_is_served(live):
+    lv = live()
+    status, headers, body = lv.request("GET", "/trace")
+    text = body.decode("utf-8")
+    assert status == 200 and "text/html" in headers["Content-Type"]
+    assert "trace.js" in text and "trace.css" in text
+    assert headers["Content-Security-Policy"] == server.CSP
+
+
+def test_traces_db_busy_is_503(live):
+    def store():
+        raise sqlite3.OperationalError("database is locked")
+
+    lv = live(store=store)
+    assert lv.json("GET", "/api/traces")[0] == 503
+    assert lv.json("GET", "/api/trace?id=AN-000000000000")[0] == 503
+
+
+def test_trace_text_round_trips(live, tmp_path):
+    q = "<b>THYAO</b> nasıl? </script>"
+    path, _ = _traced_store(tmp_path, question=q)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", "/api/traces")
+    assert status == 200 and data["traces"][0]["question"] == q

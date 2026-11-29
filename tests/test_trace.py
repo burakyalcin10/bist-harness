@@ -349,3 +349,71 @@ def test_old_trace_without_surface_exports_none(tmp_path):
 def test_unknown_surface_is_refused():
     with pytest.raises(ValueError):
         trace.TraceRecorder(surface="web")
+
+
+# --- list_traces -----------------------------------------------------------------------------
+
+
+def _two_runs(tmp_path):
+    first, conn, _ = _run(tmp_path)
+    conn.execute(
+        "UPDATE analyses SET created_at = '2026-01-01T00:00:00' WHERE analysis_id = ?",
+        (first.analysis_id,),
+    )
+    conn.commit()
+    conn.close()
+    second, conn, _ = _run(tmp_path, surface="ui")
+    conn.execute(
+        "UPDATE analyses SET created_at = '2026-01-02T00:00:00' WHERE analysis_id = ?",
+        (second.analysis_id,),
+    )
+    conn.commit()
+    return first, second, conn
+
+
+def test_list_traces_newest_first_with_totals(tmp_path):
+    from bist_harness.harness.trace_tokens import token_summary
+
+    first, second, conn = _two_runs(tmp_path)
+    out = trace_export.list_traces(conn)
+    assert out["count"] == 2
+    row = out["traces"][0]
+    assert row["analysis_id"] == second.analysis_id
+    assert out["traces"][1]["analysis_id"] == first.analysis_id
+    assert row["surface"] == "ui"
+    export = trace_export.export_analysis(conn, second.analysis_id)
+    assert row["total"] == token_summary(export)["totals"]["total"]
+    stored_model = conn.execute(
+        "SELECT model FROM analyses WHERE analysis_id = ?", (second.analysis_id,)
+    ).fetchone()[0]
+    assert row["model"] == stored_model
+    assert set(row) == {
+        "analysis_id", "created_at", "question", "surface", "model", "outcome",
+        "calls", "prompt", "completion", "total", "complete",
+    }  # fmt: skip
+
+
+def test_list_traces_caps_and_counts(tmp_path):
+    _, _, conn = _two_runs(tmp_path)
+    out = trace_export.list_traces(conn, limit=1)
+    assert len(out["traces"]) == 1 and out["count"] == 2
+
+
+def test_list_traces_skips_corrupt_rows(tmp_path):
+    first, second, conn = _two_runs(tmp_path)
+    conn.execute("UPDATE traces SET trace_json = '{' WHERE analysis_id = ?", (first.analysis_id,))
+    conn.commit()
+    out = trace_export.list_traces(conn)
+    ids = [r["analysis_id"] for r in out["traces"]]
+    assert ids == [second.analysis_id]
+
+
+def test_list_traces_scrubs_the_endpoint(tmp_path):
+    first, _, conn = _two_runs(tmp_path)
+    conn.execute(
+        "UPDATE analyses SET question = ? WHERE analysis_id = ?",
+        (f"why {BASE} and {HOST}?", first.analysis_id),
+    )
+    conn.commit()
+    text = json.dumps(trace_export.list_traces(conn))
+    assert BASE not in text and HOST not in text and "<model-endpoint>" in text
