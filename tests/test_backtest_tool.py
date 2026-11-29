@@ -271,3 +271,15 @@ def test_effective_end_is_the_last_data_date_when_the_data_stop_early():
     assert last < "2026-01-02"
     out = srv.run_backtest("A_TECHNICAL", ["ASELS"], PERIOD[0], "2026-01-02")
     assert out["end"] == "2026-01-02" and out["effective_end"] == last
+
+
+def test_effective_end_survives_an_empty_benchmark_slice(monkeypatch):
+    real = srv.load_history
+
+    def load(symbol):
+        frame = real(symbol)
+        return frame.iloc[:0] if symbol == srv.BENCHMARK else frame
+
+    monkeypatch.setattr(srv, "load_history", load)
+    out = srv.run_backtest("A_TECHNICAL", ["ASELS"], *PERIOD)
+    assert out.get("error") or out["effective_end"] in (PERIOD[1], None)

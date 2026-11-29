@@ -107,12 +107,20 @@ def period_notes(language: str) -> tuple[str, ...]:
 # Appended to the shown answer when a descriptive backtest's trades all fall in the
 # pre-registered test period (``by_period`` holds only "test"); the model's text is kept.
 OUT_OF_SAMPLE_NOTE = {
-    "tr": "{trades} işlemin tamamı {start}–{end} tarihleri arasındadır; bu tarihler "
-    "önceden kayıtlı test döneminin tarihleridir; bu, tek hisselik betimleyici bir "
-    "backtest'tir, kayıtlı sonuç değildir.",
+    "tr": "{trades} işlemin tamamı ön kayıtlı test döneminin tarihlerine ({start}–{end}) "
+    "düşüyor; bu, {scope} için betimleyici bir backtest, kayıtlı çalışma sonucu değil.",
     "en": "All {trades} trades fall in {start}–{end}, the dates of the pre-registered "
-    "test period; this is a descriptive single-stock backtest, not the registered result.",
+    "test period; this is a descriptive backtest of {scope}, not the registered result.",
 }
+_SCOPE_MANY = {"tr": "{n} hisse", "en": "{n} stocks"}
+
+
+def _scope_of(universe: object, language: str) -> str:
+    """The ticker of a one-stock backtest, else the number of stocks."""
+    tickers = universe if isinstance(universe, list) else []
+    if len(tickers) == 1:
+        return str(tickers[0])
+    return _SCOPE_MANY[language].format(n=len(tickers))
 
 
 def out_of_sample_note(analysis, language: str) -> str | None:
@@ -127,7 +135,10 @@ def out_of_sample_note(analysis, language: str) -> str | None:
         if not end or output.get("trades") is None:
             return None
         return OUT_OF_SAMPLE_NOTE[language].format(
-            trades=output["trades"], start=TEST_PERIOD[0], end=end
+            trades=output["trades"],
+            start=TEST_PERIOD[0],
+            end=end,
+            scope=_scope_of(output.get("universe"), language),
         )
     return None
 

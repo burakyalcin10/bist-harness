@@ -1029,7 +1029,9 @@ def test_the_system_refusal_sentence_still_passes():
 
 
 # --- the out-of-sample note on a descriptive backtest -------------------------------------
-def backtest_analysis(lang: str, by_period: dict, trades: int = 18) -> session.Analysis:
+def backtest_analysis(
+    lang: str, by_period: dict, trades: int = 18, universe=("THYAO",)
+) -> session.Analysis:
     analysis = analysis_for(lang)
     session.record_call(
         analysis,
@@ -1039,6 +1041,7 @@ def backtest_analysis(lang: str, by_period: dict, trades: int = 18) -> session.A
         output={
             "result_id": "rb0000000001",
             "trades": trades,
+            "universe": list(universe),
             "start": "2024-11-28",
             "end": "2026-11-28",
             "effective_end": "2026-11-13",
@@ -1049,12 +1052,12 @@ def backtest_analysis(lang: str, by_period: dict, trades: int = 18) -> session.A
 
 
 OUT_OF_SAMPLE = {
-    "en": "All 18 trades fall in 2025-01-01\u20132026-11-13, the dates of the pre-registered "
-    "test period; this is a descriptive single-stock backtest, not the registered result.",
-    "tr": "18 işlemin tamamı 2025-01-01\u20132026-11-13 tarihleri arasındadır; bu tarihler "
-    "önceden kayıtlı test döneminin tarihleridir; bu, tek hisselik betimleyici bir "
-    "backtest'tir, kayıtlı sonuç değildir.",
+    "en": "All 18 trades fall in 2025-01-01–2026-11-13, the dates of the pre-registered "
+    "test period; this is a descriptive backtest of {scope}, not the registered result.",
+    "tr": "18 işlemin tamamı ön kayıtlı test döneminin tarihlerine (2025-01-01–2026-11-13) "
+    "düşüyor; bu, {scope} için betimleyici bir backtest, kayıtlı çalışma sonucu değil.",
 }
+SCOPE = {"en": ("THYAO", "3 stocks"), "tr": ("THYAO", "3 hisse")}
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -1062,9 +1065,9 @@ def test_a_test_only_backtest_gets_the_out_of_sample_note_before_the_disclaimer(
     analysis = backtest_analysis(lang, {"test": {"trades": 18}})
     client = FakeClient(answer("WATCH", GOOD[lang]))
     result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
-    assert result.text.endswith(f"{OUT_OF_SAMPLE[lang]}\n{DISCLAIMER[lang]}")
+    assert result.text.endswith(f"{note(lang)}\n{DISCLAIMER[lang]}")
     assert result.text.startswith(BODY[lang])
-    assert OUT_OF_SAMPLE[lang] not in prompt_of(client.requests[0])
+    assert note(lang) not in prompt_of(client.requests[0])
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -1073,7 +1076,7 @@ def test_the_note_is_also_in_the_fallback_answer(lang):
     client = FakeClient(answer("BUY", GOOD[lang]), answer("BUY", GOOD[lang]))
     result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
     assert result.fallback
-    assert result.text.endswith(f"{OUT_OF_SAMPLE[lang]}\n{DISCLAIMER[lang]}")
+    assert result.text.endswith(f"{note(lang)}\n{DISCLAIMER[lang]}")
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -1083,3 +1086,17 @@ def test_no_note_when_other_periods_exist_or_there_is_no_backtest(lang):
         client = FakeClient(answer("WATCH", GOOD[lang]))
         result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
         assert result.text == GOOD[lang]
+
+
+def note(lang: str, many: bool = False) -> str:
+    return OUT_OF_SAMPLE[lang].format(scope=SCOPE[lang][many])
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_the_note_names_the_number_of_stocks_of_a_multi_stock_backtest(lang):
+    analysis = backtest_analysis(
+        lang, {"test": {"trades": 18}}, universe=("THYAO", "ASELS", "TUPRS")
+    )
+    client = FakeClient(answer("WATCH", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    assert result.text.endswith(f"{note(lang, True)}\n{DISCLAIMER[lang]}")

@@ -627,8 +627,8 @@ def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
     output = call.output
     top = {k: v for k, v in output.items() if not isinstance(v, dict | list)}
     if call.tool == "run_backtest":  # older recorded outputs have no effective dates
-        top.setdefault("effective_start", top.get("start"))
-        top.setdefault("effective_end", top.get("end"))
+        top["effective_start"] = top.get("effective_start") or top.get("start")
+        top["effective_end"] = top.get("effective_end") or top.get("end")
     found = []
     for key in TEMPLATES:
         if key[0] != call.tool:

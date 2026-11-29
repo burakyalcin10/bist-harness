@@ -801,9 +801,10 @@ def run_backtest(strategy: str, universe: list[str], start: str, end: str) -> di
     result = run_variant(strategy, context, start=effective_start, end=end)
     result["effective_start"] = effective_start
     # The window end when the data cover it, else the last data date inside the window.
-    result["effective_end"] = (
-        end if benchmark_all.index[-1] >= pd.Timestamp(end) else str(benchmark.index[-1].date())
-    )
+    if benchmark_all.index[-1] >= pd.Timestamp(end):
+        result["effective_end"] = end
+    else:
+        result["effective_end"] = str(benchmark.index[-1].date()) if len(benchmark) else None
     result["data_first_date"] = str(data_first.date())
     args = {"strategy": strategy, "universe": tickers, "start": start, "end": end}
     output = {**args, **result, "benchmark": BENCHMARK, "warnings": warnings, **versions}
