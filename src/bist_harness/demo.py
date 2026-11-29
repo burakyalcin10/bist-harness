@@ -248,6 +248,7 @@ def run_question(
     constrained_tools: bool = False,
     observer: Callable[[str, object], None] | None = None,
     trace: bool = True,
+    surface: str | None = None,
 ) -> session.Analysis:
     """Run one question through the harness; the analysis is saved in ``conn``.
 
@@ -257,7 +258,7 @@ def run_question(
     """
     recorder = None
     if trace and conn is not None:
-        recorder = harness_trace.TraceRecorder()
+        recorder = harness_trace.TraceRecorder(surface=surface)
         client = harness_trace.TracingClient(client, recorder)
         observer = recorder.chain(observer)
     analysis = machine.run_analysis(

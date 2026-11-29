@@ -94,9 +94,15 @@ def _plain(value):
     return json.loads(json.dumps(value, ensure_ascii=False, default=str))
 
 
+SURFACES = (None, "cli", "ui")  # who asked: the terminal app, the web page, or neither
+
+
 class TraceRecorder:
-    def __init__(self, secrets: list[str] | None = None):
+    def __init__(self, secrets: list[str] | None = None, *, surface: str | None = None):
+        if surface not in SURFACES:
+            raise ValueError(f"unknown surface {surface!r}; expected one of {SURFACES}")
         self.secrets = secrets
+        self.surface = surface
         self.extra_secrets: list[str] = []  # e.g. the wrapped client's own address
         self.calls: list[dict] = []
         self.events: list[dict] = []
@@ -128,6 +134,7 @@ class TraceRecorder:
     def payload(self) -> dict:
         return {
             "trace_version": TRACE_VERSION,
+            "surface": self.surface,
             "t_start": self.t_start,
             "t_end": now(),
             "calls": self.calls,

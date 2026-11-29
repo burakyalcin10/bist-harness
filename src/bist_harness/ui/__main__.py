@@ -111,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
                 today=args.today,
                 constrained_tools=constrained,
                 observer=observer,
+                surface="ui",
             )
         finally:
             conn.close()

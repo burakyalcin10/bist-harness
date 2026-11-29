@@ -231,6 +231,7 @@ def _main(argv: Sequence[str] | None) -> int:
                 today=args.today,
                 constrained_tools=constrained,
                 observer=observer,
+                surface="cli",
             )
         finally:
             conn.close()

@@ -313,11 +313,17 @@ def test_one_key_prompt_reads_a_single_allowed_key():
 
 
 # --- main --------------------------------------------------------------------------------------
-def _fake_run_question(question, *, client, conn, call_tool, today, constrained_tools, observer):
+def _fake_run_question(
+    question, *, client, conn, call_tool, today, constrained_tools, observer, surface=None
+):
+    SURFACES_SEEN.append(surface)
     _emit_steps(observer)
     a = _analysis("a1", "WATCH", question)
     session.save(a, conn)
     return a
+
+
+SURFACES_SEEN: list = []
 
 
 @pytest.fixture
@@ -336,6 +342,12 @@ def test_ask_flag_runs_one_question(offline_main, capsys):
     assert ANSWER.strip() in out and "[E1]" in out
     assert "Review" not in out  # --ask never asks for a review
     assert "\x1b[" not in out  # no ANSI codes in piped / --no-color output
+
+
+def test_cli_job_marks_the_surface_as_cli(offline_main, capsys):
+    SURFACES_SEEN.clear()
+    assert cli_main.main(["--ask", QUESTION, "--no-color"]) == 0
+    assert SURFACES_SEEN == ["cli"]
 
 
 def test_ask_mode_does_not_send_the_connection_chat(offline_main, capsys):
@@ -408,7 +420,9 @@ def test_bad_today_exits_2(capsys):
 def test_no_address_in_output(offline_main, capsys, url):
     offline_main.setenv("BIST_LLM_BASE_URL", url)
 
-    def down(question, *, client, conn, call_tool, today, constrained_tools, observer):
+    def down(
+        question, *, client, conn, call_tool, today, constrained_tools, observer, surface=None
+    ):
         _emit_steps(observer)
         raise LLMUnavailableError(f"cannot reach {url} (ConnectError)")
 

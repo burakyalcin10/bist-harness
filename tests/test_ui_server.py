@@ -496,6 +496,19 @@ def test_end_to_end_offline(live, tmp_path, no_network, snapshot_verifies):  # n
         assert status == 200 and data["status"] == "MATCH", data
 
 
+def test_ui_job_marks_the_surface_as_ui(monkeypatch, tmp_path):
+    monkeypatch.setenv("BIST_LLM_BASE_URL", "https://gateway.example.test")
+    monkeypatch.setenv("BIST_LLM_API", "openai")
+    monkeypatch.setattr(session, "_store_path", lambda: tmp_path / "store.sqlite")
+    seen = {}
+    monkeypatch.setattr(ui_main, "make_server", lambda **kw: seen.update(kw) or _FakeServer())
+    kwargs = {}
+    monkeypatch.setattr(demo, "run_question", lambda q, **kw: kwargs.update(kw, question=q))
+    assert ui_main.main(["--no-browser"]) == 0
+    seen["runner"]._run("a question", lambda *a: None)
+    assert kwargs["surface"] == "ui" and kwargs["question"] == "a question"
+
+
 def test_main_rejects_bad_today():
     assert ui_main.main(["--today", "28-06-2024"]) == 2
     assert ui_main.main(["--today", "2024-13-40"]) == 2

@@ -74,6 +74,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
     model_arguments = _model_arguments(analysis)
     out = {
         "trace_version": trace.TRACE_VERSION,
+        "surface": stored.get("surface"),
         "analysis_id": analysis.analysis_id,
         "question": analysis.question,
         "model": {

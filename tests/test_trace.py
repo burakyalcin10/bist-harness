@@ -318,3 +318,34 @@ def test_answer_by_is_harness_for_a_fixed_answer(tmp_path):
     )
     out = trace_export.export_analysis(conn, analysis.analysis_id)
     assert out["outcome"] == "OUT_OF_SCOPE" and out["answer_by"] == "harness"
+
+
+def test_surface_is_recorded_and_exported(tmp_path):
+    a, conn, _ = _run(tmp_path, surface="cli")
+    assert trace_export.export_analysis(conn, a.analysis_id)["surface"] == "cli"
+
+
+def test_surface_defaults_to_none(tmp_path):
+    a, conn, _ = _run(tmp_path)
+    out = trace_export.export_analysis(conn, a.analysis_id)
+    assert "surface" in out and out["surface"] is None
+
+
+def test_old_trace_without_surface_exports_none(tmp_path):
+    a, conn, _ = _run(tmp_path, surface="ui")
+    row = conn.execute(
+        "SELECT trace_json FROM traces WHERE analysis_id = ?", (a.analysis_id,)
+    ).fetchone()
+    stored = json.loads(row[0])
+    del stored["surface"]
+    conn.execute(
+        "UPDATE traces SET trace_json = ? WHERE analysis_id = ?",
+        (json.dumps(stored), a.analysis_id),
+    )
+    conn.commit()
+    assert trace_export.export_analysis(conn, a.analysis_id)["surface"] is None
+
+
+def test_unknown_surface_is_refused():
+    with pytest.raises(ValueError):
+        trace.TraceRecorder(surface="web")
