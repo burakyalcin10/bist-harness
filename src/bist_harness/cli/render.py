@@ -363,8 +363,21 @@ def _notice(notice: dict) -> RenderableType | None:
     return Group(*rows)
 
 
-def answer_panel(view: dict) -> RenderableType:
-    """The finished analysis: outcome label, answer paragraphs, code line and notices."""
+def _footer(view: dict) -> Text:
+    if view.get("analysis_id"):
+        return Text(f"{view['analysis_id']}  ·  {FOOTER}", style="muted")
+    return Text(FOOTER, style="muted")
+
+
+def _notices(view: dict) -> list[RenderableType]:
+    return [n for n in (_notice(x) for x in view.get("notices") or []) if n is not None]
+
+
+def answer_panel(view: dict, *, notices: bool = True) -> RenderableType:
+    """The finished analysis: outcome label, answer paragraphs, code line and notices.
+
+    ``notices=False`` (a chart follows the answer): the notices and the footer are left for
+    ``notes_panel``, printed under the chart; with no notices the footer stays here."""
     body: list[RenderableType] = []
     question = view.get("question")
     if question:
@@ -383,17 +396,38 @@ def answer_panel(view: dict) -> RenderableType:
         code = (code + " " if code else "") + f"Model: {view['model']}."
     if code:
         body += [Text(""), Text(code, style="muted")]
-    notices = [n for n in (_notice(x) for x in view.get("notices") or []) if n is not None]
-    for notice in notices:
-        body += [Text(""), notice]
-    footer = Text(FOOTER, style="muted")
-    if view.get("analysis_id"):
-        footer = Text(f"{view['analysis_id']}  ·  {FOOTER}", style="muted")
+    shown = _notices(view)
+    if notices:
+        for notice in shown:
+            body += [Text(""), notice]
+    footer = _footer(view) if notices or not shown else None
     panel = Panel(
         Group(*body) if body else Text("No answer.", style="muted"),
         title=Text(str(view.get("outcome_tr") or labels.outcome_tr(None)), style="brand"),
         title_align="left",
         subtitle=footer,
+        subtitle_align="right",
+        box=box.ROUNDED,
+        border_style="border",
+        padding=(1, 2),
+    )
+    return Constrain(panel, READ_WIDTH)
+
+
+def notes_panel(view: dict) -> RenderableType | None:
+    """The answer's notices and footer, under its chart; None when there are no notices."""
+    shown = _notices(view)
+    if not shown:
+        return None
+    body: list[RenderableType] = []
+    for i, notice in enumerate(shown):
+        body += [Text("")] if i else []
+        body.append(notice)
+    panel = Panel(
+        Group(*body),
+        title=Text("Notes", style="muted.bold"),
+        title_align="left",
+        subtitle=_footer(view),
         subtitle_align="right",
         box=box.ROUNDED,
         border_style="border",

@@ -302,6 +302,22 @@ def test_answer_panel_headings_groups_and_notices():
     assert "Attempt 1: x" in text and "raw words" in text
 
 
+def test_answer_panel_without_notices_leaves_them_for_the_notes_panel():
+    v = _hand_view()
+    top = _text(render.answer_panel(v, notices=False))
+    assert "Getiri %5 oldu [E1][E2]." in _flat(top)
+    assert "request for advice" not in top and "AN-1" not in top  # the footer moves down
+    notes = _text(render.notes_panel(v))
+    assert "request for advice" in notes and "raw words" in notes and "AN-1" in notes
+    assert "Kişisel öneri veremem." not in notes
+
+
+def test_no_notes_panel_without_notices_and_the_answer_keeps_its_footer():
+    v = _hand_view(notices=[])
+    assert render.notes_panel(v) is None
+    assert "AN-1" in _text(render.answer_panel(v, notices=False))
+
+
 def test_answer_panel_model_unavailable_and_empty_answer():
     v = _hand_view(
         outcome="MODEL_UNAVAILABLE",

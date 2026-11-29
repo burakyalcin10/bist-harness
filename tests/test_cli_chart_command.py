@@ -22,7 +22,7 @@ from prompt_toolkit.document import Document
 from rich.console import Console
 
 from bist_harness.cli import __main__ as cli_main
-from bist_harness.cli import app, commands, theme
+from bist_harness.cli import app, commands, render, theme
 from bist_harness.cli import charts as cli_charts
 from bist_harness.harness import session
 from bist_harness.storage import db
@@ -39,6 +39,7 @@ from .test_ui_series import bars as bars  # noqa: F401  (autouse fixture: synthe
 AID = "AN-chart00001"
 LINK = "↗ Click to expand (full-size PNG)"
 SIXEL = "\x1bPq"
+SIXEL_END = SIXEL[0] + chr(92)  # ESC + backslash: the end of the Sixel sequence
 SERIES = {"kind": "price_series", "title": "Close and averages", "ticker": "THYAO"}
 
 
@@ -286,6 +287,14 @@ def test_sixel_width_follows_the_terminal(tmp_path, repo, drawn, with_series, wt
     _store(path)
     commands.dispatch(s, "/chart")
     assert '"1;1;1000;' in _raw(console)  # 100 columns x 10 px (sixel.clamp_width)
+
+
+def test_sixel_is_no_wider_than_the_answer_panel(tmp_path, repo, drawn, with_series, wt):  # noqa: F811
+    s, console, path = _session(tmp_path, color=True, tty=True, view=_view())
+    console.width = 200
+    _store(path)
+    commands.dispatch(s, "/chart")
+    assert f'"1;1;{render.READ_WIDTH * 10};' in _raw(console)
 
 
 # --- what is drawn -------------------------------------------------------------------------------
@@ -539,7 +548,7 @@ def test_failed_redraw_leaves_no_stale_png(tmp_path, repo, drawn, with_series, m
 
 
 # --- the chart after the answer ------------------------------------------------------------------
-def _answer_view(cards):
+def _answer_view(cards, notices=()):
     def build(a, *, today, review=None, data_until=None):
         return {
             "analysis_id": a.analysis_id,
@@ -548,7 +557,7 @@ def _answer_view(cards):
             "outcome_tr": "Watch",
             "answer": [[{"t": "THYAO rose over the period "}]],
             "code_line": "",
-            "notices": [],
+            "notices": list(notices),
             "steps": [
                 {"n": n, "status": "done", "detail": ""} for n in range(1, len(labels.STEPS) + 1)
             ],
@@ -559,7 +568,17 @@ def _answer_view(cards):
     return build
 
 
-def _asking(tmp_path, monkeypatch, cards, *, color=False, tty=False, images="auto", reader=None):
+def _asking(
+    tmp_path,
+    monkeypatch,
+    cards,
+    *,
+    color=False,
+    tty=False,
+    images="auto",
+    reader=None,
+    notices=(),
+):
     path = tmp_path / "store.sqlite"
 
     def run(question, observer):
@@ -579,7 +598,7 @@ def _asking(tmp_path, monkeypatch, cards, *, color=False, tty=False, images="aut
             conn.close()
         return a
 
-    monkeypatch.setattr(jobs.view, "build_view", _answer_view(cards))
+    monkeypatch.setattr(jobs.view, "build_view", _answer_view(cards, notices))
     console = _console(color=color, tty=tty)
     s = app.CliSession(
         console,
@@ -608,6 +627,61 @@ def test_main_chart_is_drawn_after_the_answer(tmp_path, monkeypatch, repo, drawn
     assert with_series == [(AID, TODAY)]  # computed once
     assert app.CHART_HINT not in out
     assert s.last_chart == _png(repo)
+
+
+NOTICE = "Tool warning: the statement source restates earlier periods."
+
+
+def test_chart_sits_between_the_answer_and_its_notes(
+    tmp_path, monkeypatch, repo, drawn, with_series
+):  # noqa: F811
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _asking(tmp_path, monkeypatch, [], notices=notices)
+    s.ask("How did THYAO do?")
+    out = console.export_text()
+    assert out.index(ANSWER) < out.index("Chart saved") < out.index(NOTICE)
+    assert out.index("Chart saved") < out.index(AID)  # the analysis id closes the notes panel
+    assert out.count(NOTICE) == 1
+
+
+def test_inline_sixel_sits_between_the_answer_and_its_notes(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    wt,
+):
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _asking(tmp_path, monkeypatch, [], color=True, tty=True, notices=notices)
+    s.ask("How did THYAO do?")
+    raw = _raw(console)
+    assert raw.index(ANSWER) < raw.index(SIXEL) < raw.index(LINK) < raw.index(NOTICE)
+    # a blank line after the image: the link never lands on the image's last pixel rows
+    assert SIXEL_END + "\n\n" in raw
+
+
+def test_images_off_keeps_one_panel_and_the_hint_after_it(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _asking(tmp_path, monkeypatch, [], images="off", notices=notices)
+    s.ask("How did THYAO do?")
+    out = console.export_text()
+    assert out.index(ANSWER) < out.index(NOTICE) < out.index(app.CHART_HINT)
+
+
+def test_no_chart_keeps_one_panel(tmp_path, monkeypatch, repo, drawn, no_series):  # noqa: F811
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _asking(tmp_path, monkeypatch, [], notices=notices)
+    s.ask("How did THYAO do?")
+    out = console.export_text()
+    assert out.index(ANSWER) < out.index(NOTICE) < out.index(AID)
+    assert "Notes" not in out
 
 
 def test_auto_chart_in_windows_terminal_is_the_sixel_and_the_link(

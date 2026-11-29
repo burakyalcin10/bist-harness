@@ -157,9 +157,11 @@ Var olan bir dosyanın üzerine yazmaz; tek istisna `runs/cli-exports/` altında
 (aynı analizi yeniden dışa aktarmak onu değiştirebilir). Soru geçmişi (ok tuşları) `runs/cli-history`
 dosyasında tutulur; `runs/` git dışındadır.
 
-Grafikler (`/chart`, K-157): analizin ana (fiyat) grafiği varsa her cevaptan sonra cevap
-panelinin hemen altında kendiliğinden çizilir; `/chart` yazmaya gerek yoktur, çıktı `/chart`
-ile aynıdır. Önce cevap basılır, sonra grafik, en son inceleme sorusu; grafik çizilemezse tek
+Grafikler (`/chart`, K-157): analizin ana (fiyat) grafiği varsa cevabın içinde, cevap
+metninin hemen altında kendiliğinden çizilir; `/chart` yazmaya gerek yoktur, çıktı `/chart`
+ile aynıdır. Sıra: cevap metni, grafik, ardından cevabın uyarıları ("Notes" paneli, analiz
+kimliğiyle), en son inceleme sorusu. Grafik cevap paneliyle aynı genişliktedir. Grafik
+çizilmeyen cevaplar tek panel kalır; grafik çizilemezse tek
 soluk satır çıkar ("The chart could not be drawn (…)"), cevap etkilenmez. Kanıt grafikleri
 kendiliğinden çizilmez; varsa tek satır çıkar: "/chart list for N more charts". `--images off`
 ile kendiliğinden çizim yoktur, yerine "/chart to see the chart" ipucu çıkar. `--ask` kipinde

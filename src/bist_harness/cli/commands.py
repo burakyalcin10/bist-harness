@@ -474,9 +474,13 @@ def _show(session: CliSession, path: Path) -> None:
     if _sixel_allowed(session):
         from bist_harness.cli import sixel
 
-        data = sixel.encode_png(path, width=sixel.clamp_width(session.console.width))
+        # no wider than the answer panel above it (``render.READ_WIDTH`` columns)
+        cells = min(session.console.width, render.READ_WIDTH)
+        data = sixel.encode_png(path, width=sixel.clamp_width(cells))
         stream = session.console.file  # raw: Rich would wrap or escape the sequence
-        stream.write(data + "\n")
+        # the extra line: the terminal leaves the cursor on the image's last text row, which
+        # the image's bottom pixels still cover; the link goes one row lower
+        stream.write(data + "\n\n")
         stream.flush()
     link = Text.assemble(
         (CHART_LINK, Style(link=path.resolve().as_uri())),
@@ -512,7 +516,18 @@ def show_main(session: CliSession, analysis_id: str, series: dict) -> None:
     _show(session, _main_png(session, analysis_id, series))
 
 
-def chart_after_answer(session: CliSession, view: dict | None) -> None:
+_LOOK_UP = object()  # ``chart_after_answer``: find the main chart's series itself
+
+
+def main_series(session: CliSession, view: dict | None) -> dict | None:
+    """The main chart's display series of the answer's stored analysis, or None."""
+    analysis_id = (view or {}).get("analysis_id")
+    if isinstance(analysis_id, str) and analysis_id:
+        return _series(session, _stored(session, analysis_id))
+    return None
+
+
+def chart_after_answer(session: CliSession, view: dict | None, series=_LOOK_UP) -> None:
     """After an answer (``cli.app``): the main chart, drawn exactly as ``/chart`` draws it, when
     the analysis has one; with ``--images off`` the ``/chart`` hint instead. Evidence charts
     are never drawn here, only counted in one line. An answer without a chart prints nothing.
@@ -520,9 +535,8 @@ def chart_after_answer(session: CliSession, view: dict | None) -> None:
     if not view:
         return
     analysis_id = view.get("analysis_id")
-    series = None
-    if isinstance(analysis_id, str) and analysis_id:
-        series = _series(session, _stored(session, analysis_id))
+    if series is _LOOK_UP:  # ``cli.app`` passes the series it already looked up
+        series = main_series(session, view)
     if series is not None:
         if getattr(session, "images", "auto") == "off":
             _say(session, cli_app.CHART_HINT, "muted")

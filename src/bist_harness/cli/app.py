@@ -175,8 +175,6 @@ class CliSession:
         seconds = round(self.now() - started, 1)
         if final.get("type") == "done":
             view = final.get("view") or {}
-            self.console.print()
-            self.console.print(render.answer_panel(view))
             self.last_view = view
             self.last_chart = None  # ``/chart open`` never opens an earlier analysis's PNG
             self.history.append(
@@ -188,8 +186,8 @@ class CliSession:
                     "seconds": float(seconds),
                 }
             )
-            if charts:
-                self._chart_after(view)
+            self.console.print()
+            self._print_answer(view, charts)
             return view
         kind = str(final.get("error") or "Error")
         message = str(final.get("message") or "")
@@ -206,19 +204,52 @@ class CliSession:
         )
         return None
 
-    def _chart_after(self, view: dict) -> None:
-        """The main chart under the answer, as ``/chart`` draws it (``--images off``: the
-        ``/chart`` hint). Runs after the answer is printed and recorded; any failure is one
-        muted line, never a traceback."""
+    def _print_answer(self, view: dict, charts: bool) -> None:
+        """The answer, with its main chart inside the conversation: answer text, then the
+        chart, then the notices (``render.notes_panel``), so the chart sits next to the text it
+        illustrates rather than under a long list of warnings. Without a drawn chart (none,
+        ``--images off``, ``--ask``) the answer stays one panel and the hint or the evidence
+        chart count follows it."""
+        if not charts:
+            self.console.print(render.answer_panel(view))
+            return
         try:
-            commands = importlib.import_module("bist_harness.cli.commands")
-            commands.chart_after_answer(self, view)
-        except KeyboardInterrupt:
+            series = self._commands().main_series(self, view)
+        except BaseException as exc:  # noqa: BLE001 - the answer is printed whatever happens
+            self.console.print(render.answer_panel(view))
+            self._chart_failed(exc)
+            return
+        if series is None or self.images == "off":
+            self.console.print(render.answer_panel(view))
+            self._chart_after(view, series)
+            return
+        self.console.print(render.answer_panel(view, notices=False))
+        self._chart_after(view, series)
+        notes = render.notes_panel(view)
+        if notes is not None:
+            self.console.print(notes)
+
+    @staticmethod
+    def _commands():
+        return importlib.import_module("bist_harness.cli.commands")
+
+    def _chart_after(self, view: dict, series: dict | None) -> None:
+        """The main chart, as ``/chart`` draws it (``--images off``: the ``/chart`` hint), and
+        the evidence chart count. Any failure is one muted line, never a traceback."""
+        try:
+            self._commands().chart_after_answer(self, view, series)
+        except BaseException as exc:  # noqa: BLE001 - the chart never breaks the answer
+            self._chart_failed(exc)
+
+    def _chart_failed(self, exc: BaseException) -> None:
+        if isinstance(exc, KeyboardInterrupt):
             self._say(CHART_SKIPPED, "muted")
-        except Exception as exc:  # noqa: BLE001 - the chart never breaks the answer
-            failure = _failure(exc)  # any address taken out
-            detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
-            self._say(f"{CHART_FAILED} ({detail})", "muted")
+            return
+        if not isinstance(exc, Exception):  # SystemExit and the like are not ours to eat
+            raise exc
+        failure = _failure(exc)  # any address taken out
+        detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
+        self._say(f"{CHART_FAILED} ({detail})", "muted")
 
     def _terminal(self, job_id: str) -> dict:
         """The finished job's terminal event, read again from the start (a safety net)."""
