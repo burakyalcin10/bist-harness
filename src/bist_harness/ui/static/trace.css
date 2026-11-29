@@ -121,8 +121,10 @@ th[aria-sort="descending"] .sorti { border-top: 5px solid var(--petrol); }
   overflow-wrap: anywhere; text-wrap: pretty; max-width: 70em;
 }
 .tqtitle:focus { outline: none; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
-.chips:empty { display: none; }
+/* .rchips, .ntype, .tcode, .tstep, .ttool: not .chips/.chip/.code/.step/.tool, which app.css
+   (loaded first) styles for the main page */
+.rchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; padding: 0; }
+.rchips:empty { display: none; }
 .rchip {
   display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 9px; font-size: 13px;
   background: var(--t-panel); border: 1px solid var(--t-line); border-radius: 999px;
@@ -196,14 +198,16 @@ th[aria-sort="descending"] .sorti { border-top: 5px solid var(--petrol); }
 .tnode[aria-expanded="true"] .caret::before { transform: translate(-1px, -1px) rotate(45deg); }
 .caret.leaf::before { display: none; }
 
-/* type chips: one neutral system; LLM leans petrol, TOOL is grey, CHAIN is outlined */
-.chip {
+/* type chips: labels, not controls (no pointer of their own, no hover change); one neutral system:
+   CHAIN outlined on white, LLM navy on petrol tint, TOOL navy on grey — all ink at least 4.5:1 */
+.ntype {
   flex: none; display: inline-flex; align-items: center; padding: 0 5px; line-height: 18px; border-radius: 3px;
   font: 600 10.5px/18px var(--mono); letter-spacing: .03em; white-space: nowrap;
+  color: var(--slate-ink); background: var(--t-panel); border: 0; cursor: inherit; transition: none;
 }
-.chip.chain { color: var(--slate-ink); box-shadow: inset 0 0 0 1px var(--t-line-strong); }
-.chip.llm { color: var(--navy); background: var(--petrol-tint); box-shadow: inset 0 0 0 1px #BFD6D9; }
-.chip.tool { color: var(--navy); background: var(--t-track); }
+.ntype.t-chain { color: var(--slate-ink); background: var(--t-panel); box-shadow: inset 0 0 0 1px var(--t-line-strong); }
+.ntype.t-llm { color: var(--navy); background: var(--petrol-tint); box-shadow: inset 0 0 0 1px #BFD6D9; }
+.ntype.t-tool { color: var(--navy); background: var(--t-track); }
 .chipsub { font-weight: 500; color: var(--slate-ink); }
 
 /* waterfall: thin bars with rounded ends on one time axis; a tool call is a point */
@@ -225,14 +229,14 @@ th[aria-sort="descending"] .sorti { border-top: 5px solid var(--petrol); }
 .nmeta { width: 100%; color: var(--slate-ink); }
 @media (min-width: 560px) { .nmeta { width: auto; margin-left: auto; } }
 
-.tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--t-line); overflow-x: auto; }
+.tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--t-line); overflow-x: auto; overflow-y: hidden; }
 .tab {
   position: relative; min-height: 36px; padding: 0 12px; font-size: 13.5px; font-weight: 500; cursor: pointer;
   color: var(--slate-ink); background: none; border: 0;
 }
 .tab:hover { color: var(--navy); }
 .tab[aria-selected="true"] { color: var(--navy); font-weight: 600; }
-.tab[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--petrol); }
+.tab[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--petrol); }
 .tab:focus-visible { outline: 2px solid var(--petrol); outline-offset: -4px; }
 .tabpanel { padding: 14px 16px 18px; }
 .tabpanel:focus-visible { outline: 2px solid var(--petrol); outline-offset: -2px; }
@@ -240,11 +244,11 @@ th[aria-sort="descending"] .sorti { border-top: 5px solid var(--petrol); }
 
 .blabel { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--slate-ink); }
 .strongname { font-weight: 600; color: var(--navy); text-transform: none; letter-spacing: 0; }
-.code, .mtext {
-  font: 400 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--navy);
+.tcode, .mtext {
+  margin: 0; font: 400 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--navy);
   min-width: 0; padding: 8px 10px; background: #FAFAF8; border: 1px solid var(--t-line); border-radius: 6px;
 }
-.code.scroll { max-height: 28rem; overflow: auto; }
+.tcode.scroll { max-height: 28rem; overflow: auto; }
 .msg { border: 1px solid var(--t-line); border-radius: 6px; overflow: hidden; }
 .msg .mrole { padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--slate-ink); background: #FAFAF8; border-bottom: 1px solid var(--t-line); }
 .msg .mtext { max-height: 32rem; overflow: auto; border: 0; border-radius: 0; background: var(--t-panel); }
@@ -255,7 +259,7 @@ details.msg summary:hover { color: var(--navy); }
 details.msg:not([open]) summary { border-bottom: 0; }
 details.msg summary:focus-visible { outline: 2px solid var(--petrol); outline-offset: -2px; }
 .chosen > * + * { margin-top: 8px; }
-.errbox .code { color: var(--red-ink); background: var(--red-tint); border-color: #EBCFCB; }
+.errbox .tcode { color: var(--red-ink); background: var(--red-tint); border-color: #EBCFCB; }
 .flag { display: inline-block; padding: 1px 8px; font: 600 12.5px/20px var(--mono); color: var(--navy); background: var(--t-track); border-radius: 4px; }
 .flag.bad { color: var(--red-ink); background: var(--red-tint); }
 .prose { font-size: 15px; line-height: 1.6; max-width: 46em; overflow-wrap: break-word; white-space: pre-line; }
@@ -281,7 +285,7 @@ details.msg summary:focus-visible { outline: 2px solid var(--petrol); outline-of
 .ttable .num { text-align: right; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .ttable .muted { color: var(--slate-ink); }
 .ttable .strong { font-weight: 600; }
-.ttable .step, .ttable .tool { white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+.ttable .tstep, .ttable .ttool { white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .ttable .wrap { overflow-wrap: anywhere; min-width: 10ch; }
 .ttable .bad { color: var(--red-ink); font-weight: 600; }
 .ttable tfoot .calls { font-weight: 400; white-space: nowrap; }

@@ -212,12 +212,20 @@
     return isNaN(t) ? null : t;
   }
 
-  // Root "Analysis" -> one node per state in trail order (NOT_APPLICABLE only when asked) ->
-  // under each state its model calls (tokens.calls with that state, in order), then its tool
+  // the steps the tree always shows; every other status (NOT_APPLICABLE, SKIPPED, …) waits
+  // behind "Show skipped steps"
+  function isShownStatus(status) {
+    return status === "RAN" || status === "FAILED";
+  }
+
+  // Root "Analysis" -> one node per state in trail order (RAN/FAILED; the rest only when asked)
+  // -> under each state its model calls (tokens.calls with that state, in order), then its tool
   // calls (tool_calls with that state, by seq). A state runs from the previous state event (or
   // the trace start) to its own event; a model call from t_start to t_end; a tool call has only
-  // its time, so it is a point (`at`) and never a duration. Anything whose state is not in the
-  // tree hangs under the root. Node ids are stable, so a rebuild keeps selection and expansion.
+  // its time, so it is a point (`at`) and never a duration. When a state runs more than once, a
+  // call or tool joins the run whose time holds its t_start / t (else the first run). Anything
+  // whose state is not in the tree hangs under the root. Node ids are stable, so a rebuild keeps
+  // selection and expansion.
   function buildTree(data, showSkipped) {
     var counted = function (n) {
       return typeof n === "number" && isFinite(n);
@@ -247,17 +255,16 @@
       return e && e.kind === "state";
     });
     var used = Object.create(null); // state name -> events of it already matched
-    var byState = Object.create(null); // state name -> its (first) node in the tree
+    var byState = Object.create(null); // state name -> its nodes in the tree, in trail order
     var trail = Array.isArray(data && data.trail) ? data.trail : [];
     trail.forEach(function (rec, i) {
       rec = rec || {};
-      var skipped = rec.status === "NOT_APPLICABLE";
-      if (skipped && !showSkipped) return;
       var node = make("s" + i, "CHAIN", "state", rec.state || "—");
       node.status = rec.status;
       node.ref = rec;
-      if (!skipped) {
-        var k = used[rec.state] || 0; // the k-th event of this state belongs to this record
+      if (rec.status !== "NOT_APPLICABLE") {
+        // the k-th event of this state belongs to this record (a hidden step still uses its event)
+        var k = used[rec.state] || 0;
         used[rec.state] = k + 1;
         var seen = 0;
         for (var j = 0; j < stateEvents.length; j++) {
@@ -268,10 +275,24 @@
           }
           seen++;
         }
-        if (!(rec.state in byState)) byState[rec.state] = node;
       }
+      if (!isShownStatus(rec.status) && !showSkipped) return;
       root.children.push(node);
+      if (rec.state) (byState[rec.state] = byState[rec.state] || []).push(node);
     });
+    // the run of `state` whose time holds `t`; else its first run; else the root
+    var home = function (state, t) {
+      var runs = state ? byState[state] : null;
+      if (!runs) return root;
+      if (t !== null) {
+        for (var r = 0; r < runs.length; r++) {
+          if (runs[r].start !== null && runs[r].end !== null && runs[r].start <= t && t <= runs[r].end) {
+            return runs[r];
+          }
+        }
+      }
+      return runs[0];
+    };
 
     var calls = Array.isArray(data && data.calls) ? data.calls : [];
     var perCall = tokens && Array.isArray(tokens.calls) ? tokens.calls : null;
@@ -287,7 +308,7 @@
       llm.tokens = counted(tc.total) ? tc.total : null;
       llm.complete = llm.tokens !== null;
       llm.error = call.error || tc.error || null;
-      (tc.state && tc.state in byState ? byState[tc.state] : root).children.push(llm);
+      home(tc.state, llm.start).children.push(llm);
     }
 
     var shares = Object.create(null); // seq -> its row in tokens.tools
@@ -306,7 +327,7 @@
       node.source = t.source;
       node.at = tms(t.t);
       node.share = counted(t.seq) && t.seq in shares ? shares[t.seq] : null;
-      (t.state && t.state in byState ? byState[t.state] : root).children.push(node);
+      home(t.state, node.at).children.push(node);
     });
 
     // a state's tokens are its model calls' (the tools it ran share those, so they are not added)
@@ -441,7 +462,7 @@
   }
 
   function open(id) {
-    lastOpened = id;
+    if (ID.test(id)) lastOpened = id; // it later goes into a selector: only well-formed ids
     if (hashId() === id) route(true);
     else location.hash = id;
   }
@@ -587,7 +608,7 @@
   function block(label, text, cls) {
     var wrap = el("div", "blk");
     wrap.appendChild(el("p", "blabel", label));
-    wrap.appendChild(el("pre", "code" + (cls ? " " + cls : ""), text));
+    wrap.appendChild(el("pre", "tcode" + (cls ? " " + cls : ""), text));
     return wrap;
   }
 
@@ -640,7 +661,7 @@
     calls.forEach(function (call) {
       var tr = el("tr");
       cell(tr, call.n, "num muted");
-      cell(tr, call.state || DASH, "step");
+      cell(tr, call.state || DASH, "tstep");
       var tools = cell(tr, (call.tools || []).join(", ") || DASH, "muted wrap");
       if (call.error) {
         tools.appendChild(document.createTextNode(" "));
@@ -682,8 +703,8 @@
       rows.forEach(function (row) {
         var r = el("tr");
         cell(r, row.seq, "num muted");
-        cell(r, row.tool || DASH, "tool");
-        cell(r, row.state || DASH, "muted step");
+        cell(r, row.tool || DASH, "ttool");
+        cell(r, row.state || DASH, "muted tstep");
         cell(r, fmt(row.tokens), "num");
         cell(r, toolNote(row), "muted");
         tb.appendChild(r);
@@ -732,10 +753,10 @@
       var fn = tc["function"] && typeof tc["function"] === "object" ? tc["function"] : tc;
       var item = el("div", "blk");
       var head = el("p", "blabel");
-      head.appendChild(el("span", "chip tool", "TOOL"));
+      head.appendChild(el("span", "ntype t-tool", "TOOL"));
       head.appendChild(el("span", "mono strongname", fn.name || DASH));
       item.appendChild(head);
-      item.appendChild(el("pre", "code", pretty(fn.arguments === undefined ? {} : fn.arguments)));
+      item.appendChild(el("pre", "tcode", pretty(fn.arguments === undefined ? {} : fn.arguments)));
       wrap.appendChild(item);
     });
     return wrap;
@@ -773,7 +794,7 @@
     if (node.error) {
       var err = el("div", "errbox");
       err.appendChild(el("p", "blabel", "Error"));
-      err.appendChild(el("pre", "code", typeof node.error === "string" ? node.error : pretty(node.error)));
+      err.appendChild(el("pre", "tcode", typeof node.error === "string" ? node.error : pretty(node.error)));
       s.appendChild(err);
     }
     var resp = call.response && typeof call.response === "object" ? call.response : null;
@@ -923,7 +944,7 @@
   function rootOutput(data) {
     var s = el("div", "tabbody");
     s.appendChild(el("p", "blabel", "Final answer" + (data.answer_by ? " · by the " + data.answer_by : "")));
-    if (data.final_answer) s.appendChild(paragraphs(data.final_answer, "prose answer"));
+    if (data.final_answer) s.appendChild(paragraphs(data.final_answer, "prose"));
     else s.appendChild(note("No answer was stored."));
     return s;
   }
@@ -979,7 +1000,8 @@
   }
 
   function typeChip(node) {
-    var chip = el("span", "chip " + node.type.toLowerCase(), node.type);
+    // .ntype, not .chip: app.css styles .chip as the main page's clickable navy chip
+    var chip = el("span", "ntype t-" + node.type.toLowerCase(), node.type);
     if (node.type === "TOOL" && node.source === "harness") {
       chip.appendChild(el("span", "chipsub", " · harness"));
     }
@@ -1285,7 +1307,7 @@
     };
     var probe = buildTree(data, false);
     var skipped = (Array.isArray(data.trail) ? data.trail : []).filter(function (r) {
-      return r && r.status === "NOT_APPLICABLE";
+      return r && !isShownStatus(r.status);
     }).length;
 
     var chip = function (label, value, cls) {

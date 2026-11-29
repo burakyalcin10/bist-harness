@@ -1339,6 +1339,8 @@ def _run_tree(tmp_path, data: dict, show_skipped: bool) -> dict:
     script.write_text(
         _js_function(source, "tms")
         + "\n"
+        + _js_function(source, "isShownStatus")
+        + "\n"
         + _js_function(source, "buildTree")
         + "\nconst data = "
         + json.dumps(data)
@@ -1495,3 +1497,138 @@ def test_trace_detail_header_is_not_the_page_header():
     assert 'el("header"' not in source
     css = _static("trace.css")
     assert "auto-fill" in css and ".dfacts" in css
+
+
+# classes the trace page shares with the main page on purpose (band, links, helpers)
+_SHARED_WITH_APP = {"band", "brand", "foot", "linkbtn", "nav", "navlink", "skip", "sr"}
+
+
+def _bare_class_selectors(css: str) -> set[str]:
+    """Classes that app.css styles on their own (``.x``, ``.x:hover``, ``.a .x``), so any element
+    carrying that class picks the rule up; compounds like ``.led.bad`` do not count."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    found: set[str] = set()
+    for selector in re.findall(r"([^{}]+)\{", css):
+        for part in selector.split(","):
+            for compound in re.split(r"[\s>+~]+", part.strip()):
+                m = re.fullmatch(r"\.([A-Za-z][\w-]*)((?::{1,2}[\w-]+(?:\([^)]*\))?)*)", compound)
+                if m:
+                    found.add(m.group(1))
+    return found
+
+
+def _trace_page_classes() -> set[str]:
+    css = re.sub(r"/\*.*?\*/", "", _static("trace.css"), flags=re.S)
+    names = set(re.findall(r"\.([A-Za-z][\w-]*)", re.sub(r"\{[^{}]*\}", "{}", css)))
+    source = _static("trace.js")
+    for literal in re.findall(r'\bel\(\s*"[a-z0-9]+"\s*,\s*"([^"]*)"', source):
+        names.update(literal.split())
+    for literal in re.findall(r'classList\.add\(\s*"([^"]*)"', source):
+        names.update(literal.split())
+    for literal in re.findall(r'\b(?:cell|paragraphs)\([^;]*?,\s*"([^"]*)"\s*\)', source):
+        names.update(literal.split())
+    for attr in re.findall(r'class="([^"]*)"', _static("trace.html")):
+        names.update(attr.split())
+    return names
+
+
+def test_trace_page_classes_do_not_pick_up_main_page_rules():
+    # app.css is loaded first: a class the page reuses by accident inherits its look
+    # (.chip was navy and clickable, .code had an 18px top margin, .chips was indented)
+    clash = (_trace_page_classes() & _bare_class_selectors(_static("app.css"))) - _SHARED_WITH_APP
+    assert not clash, sorted(clash)
+    css = _static("trace.css")
+    rule = re.search(r"\n\.ntype\s*\{([^}]*)\}", css)
+    assert rule, "the type chip has its own class"
+    assert "background:" in rule.group(1) and "cursor:" in rule.group(1)
+    assert "pointer" not in rule.group(1)
+
+
+def test_trace_tab_bar_never_shows_a_vertical_scrollbar():
+    css = _static("trace.css")
+    rule = re.search(r"\n\.tabs\s*\{([^}]*)\}", css).group(1)
+    assert "overflow-y: hidden" in rule
+
+
+def test_trace_js_only_remembers_well_formed_ids():
+    source = _static("trace.js")
+    for match in re.finditer(r"lastOpened = (?!null;)(\w+);", source):
+        before = source[max(0, match.start() - 60) : match.start()]
+        assert f"ID.test({match.group(1)})" in before, match.group(0)
+
+
+def _repeat_fixture() -> dict:
+    t = "2026-11-29T10:00:0"
+    return {
+        "trail": [
+            {"state": s, "status": st, "detail": {}}
+            for s, st in (
+                ("START", "RAN"), ("LOAD", "RAN"), ("CHECK", "RAN"),
+                ("SKIPPY", "SKIPPED"), ("LOAD", "RAN"), ("UNUSED", "NOT_APPLICABLE"),
+            )
+        ],
+        "calls": [
+            {"t_start": t + "1.200+00:00", "t_end": t + "1.800+00:00"},
+            {"t_start": t + "3.600+00:00", "t_end": t + "3.900+00:00"},
+        ],
+        "tool_calls": [
+            {"seq": 1, "state": "LOAD", "tool": "a", "source": "model", "t": t + "1.900+00:00"},
+            {"seq": 2, "state": "LOAD", "tool": "b", "source": "model", "t": t + "3.950+00:00"},
+            {"seq": 3, "state": "LOAD", "tool": "c", "source": "model", "t": None},
+        ],
+        "timestamps": {
+            "trace_start": t + "0.500+00:00",
+            "analysis_end": t + "4.500+00:00",
+            "events": [
+                {"kind": "state", "t": t + s, "state": n}
+                for s, n in (
+                    ("1.000+00:00", "START"), ("2.000+00:00", "LOAD"), ("3.000+00:00", "CHECK"),
+                    ("3.500+00:00", "SKIPPY"), ("4.000+00:00", "LOAD"),
+                )
+            ],
+        },
+        "tokens": {
+            "calls": [
+                {"n": 1, "state": "LOAD", "total": 10},
+                {"n": 2, "state": "LOAD", "total": 20},
+            ],
+            "tools": [],
+            "totals": {"total": 30, "complete": True},
+        },
+    }  # fmt: skip
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_trace_tree_places_calls_in_the_right_run_of_a_repeated_state(tmp_path):
+    data = _repeat_fixture()
+    root = _run_tree(tmp_path, data, show_skipped=False)
+    t = "2026-11-29T10:00:0"
+    # only RAN/FAILED by default: SKIPPED and NOT_APPLICABLE wait behind the toggle
+    assert [c["name"] for c in root["children"]] == ["START", "LOAD", "CHECK", "LOAD"]
+    first, second = root["children"][1], root["children"][3]
+    assert (first["start"], first["end"]) == (_ms(t + "1.000+00:00"), _ms(t + "2.000+00:00"))
+    # the hidden SKIPPED step still ends a window: the second LOAD starts at its event
+    assert (second["start"], second["end"]) == (_ms(t + "3.500+00:00"), _ms(t + "4.000+00:00"))
+    # each call and tool joins the run of the state whose time holds it; no time -> the first
+    assert [(c["type"], c["name"]) for c in first["children"]] == [
+        ("LLM", "Model call 1"), ("TOOL", "a"), ("TOOL", "c"),
+    ]  # fmt: skip
+    assert [(c["type"], c["name"]) for c in second["children"]] == [
+        ("LLM", "Model call 2"), ("TOOL", "b"),
+    ]  # fmt: skip
+    assert (first["tokens"], second["tokens"]) == (10, 20)
+
+    every = _run_tree(tmp_path, data, show_skipped=True)
+    names = [(c["name"], c["status"]) for c in every["children"]]
+    assert names == [(r["state"], r["status"]) for r in data["trail"]]
+    skippy = every["children"][3]
+    assert (skippy["start"], skippy["end"]) == (_ms(t + "3.000+00:00"), _ms(t + "3.500+00:00"))
+    assert every["children"][5]["start"] is None  # NOT_APPLICABLE has no time
+
+
+def test_trace_js_counts_every_hidden_status_in_the_toggle():
+    source = _static("trace.js")
+    toggle = _js_function(source, "renderTrace")
+    assert "Show skipped steps (" in toggle
+    assert 'status === "NOT_APPLICABLE"' not in toggle  # SKIPPED and others are counted too
+    assert "isShownStatus(" in toggle
