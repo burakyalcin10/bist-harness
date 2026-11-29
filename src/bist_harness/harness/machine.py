@@ -91,6 +91,17 @@ _ADDRESS = re.compile(
 
 # States the harness runs itself: no model turn (design spec section 6).
 HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
+# Recorded in every START record: which harness behaviour produced the run.
+HARNESS_VERSION = "2026-11-29-research"
+# The data states a research (informational) run executes itself, without a model tool turn.
+RESEARCH_DATA_STATES = (
+    "LOAD_MARKET_DATA",
+    "CALCULATE_TECHNICALS",
+    "RUN_SECTOR_RELATIVE_ANALYSIS",
+    "LOAD_FUNDAMENTALS",
+    "LOAD_MACRO_CONTEXT",
+    "LOAD_NEWS_AND_SPEECH_CONTEXT",
+)
 # Gate statuses after which no explanation is generated (design spec section 8).
 BLOCKING_STATUSES = ("HARD_BLOCK", "ANALYSIS_UNSAFE")
 
@@ -231,7 +242,10 @@ def harness_interventions(analysis: session.Analysis) -> int:
     """Calls the harness made in a model state (the model gave no valid call, or its valid
     calls left the minimum evidence short and the harness topped it up), plus
     one for each fallback that had no canonical call to make (a sector question in a
-    state that needs a stock): the model still failed there and the harness stepped in."""
+    state that needs a stock): the model still failed there and the harness stepped in.
+    A research run's calls are the design, not interventions: always 0."""
+    if is_informational(analysis):
+        return 0
     calls = [
         c for c in analysis.tool_calls if c.source == "harness" and c.state not in HARNESS_STATES
     ]
@@ -404,7 +418,7 @@ def run_analysis(
     try:
         intent = parse_intent(question, client, today=today, roles=roles)
     except MODEL_ERRORS as exc:
-        run.mark("START", "FAILED", **_failure(exc))
+        run.mark("START", "FAILED", harness_version=HARNESS_VERSION, **_failure(exc))
         answer = MODEL_UNAVAILABLE_ANSWERS[_guess_language(question)]
         run.close(GUARDED_ROUTE, MODEL_UNAVAILABLE, answer)
         return analysis
@@ -420,11 +434,17 @@ def run_analysis(
         if inform_refusals and guarded == REFUSED_ADVICE:
             past = _informational_intent(intent, question, today)
         if past is None:
-            run.mark("START", "RAN", scenario=intent.scenario)
+            run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
             answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
             run.close(GUARDED_ROUTE, guarded, answers[language])
             return analysis
-        run.mark("START", "RAN", scenario=intent.scenario, informational=True)
+        run.mark(
+            "START",
+            "RAN",
+            scenario=intent.scenario,
+            informational=True,
+            harness_version=HARNESS_VERSION,
+        )
         intent = past
         analysis.intent = dataclasses.asdict(intent)
         informational = True
@@ -437,7 +457,13 @@ def run_analysis(
         and speech_grounding.is_speech_question(question)
     ):  # a speech outside the approved list (K-109): no analysis of an unrelated topic
         reason = speech_grounding.UNKNOWN_SPEECH_SOURCE
-        run.mark("START", "RAN", scenario=intent.scenario, reason=reason)
+        run.mark(
+            "START",
+            "RAN",
+            scenario=intent.scenario,
+            reason=reason,
+            harness_version=HARNESS_VERSION,
+        )
         run.close(
             GUARDED_ROUTE,
             ANALYSIS_UNSAFE,
@@ -446,7 +472,13 @@ def run_analysis(
         return analysis
     problem = None if informational else check_intent(intent, today=today, question=question)
     if problem is not None:
-        run.mark("START", "RAN", scenario=intent.scenario, reason=problem)
+        run.mark(
+            "START",
+            "RAN",
+            scenario=intent.scenario,
+            reason=problem,
+            harness_version=HARNESS_VERSION,
+        )
         if problem == "UNKNOWN_TICKER":
             answer_text = unknown_ticker_answer(language, intent.ticker)
         else:
@@ -456,7 +488,7 @@ def run_analysis(
 
     route = INFORMATIONAL_ROUTE if informational else ROUTES[intent.scenario]
     if not informational:
-        run.mark("START", "RAN", scenario=intent.scenario)
+        run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
     run.save()
     own_id = {"analysis_id": analysis.analysis_id}
     evidence: Any = ()
@@ -472,6 +504,8 @@ def run_analysis(
             run.execute(call_tool, state, "check_data_quality", dict(own_id), "harness")
             run.mark(state, "RAN")
         elif state == "BUILD_EVIDENCE":
+            if informational:  # the preregistered test-period results: a harness read
+                run.execute(call_tool, state, "get_preregistered_strategy_results", {}, "harness")
             run.execute(call_tool, state, "build_evidence_bundle", dict(own_id), "harness")
             evidence = evidence_fn(analysis, language=language)
             if memory and conn is not None:
@@ -521,8 +555,8 @@ def run_analysis(
             run.mark(state, "RAN", pending=True)  # the review command arrives with Task 8
         elif failure is not None:
             run.mark(state, "SKIPPED", reason=MODEL_UNAVAILABLE)
-        elif informational and state == "LOAD_NEWS_AND_SPEECH_CONTEXT":
-            # the disclosures of the window, as context only: the harness makes the call
+        elif informational and state in RESEARCH_DATA_STATES:
+            # the research run: the harness makes every data call itself
             for name, arguments in canonical_calls(state, intent, question=question):
                 run.execute(call_tool, state, name, arguments, "harness")
             run.mark(state, "RAN", attempts=0, rejected=0, text_replies=0, fallback=False)
