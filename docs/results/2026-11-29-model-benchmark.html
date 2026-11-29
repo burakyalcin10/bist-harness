@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIST Harness model benchmark</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #F7F5F2; --surface: #FFFFFF; --ink: #14213D; --muted: #56636F; --rule: #E3E0DA;
+  --accent: #2B6F77; --accent-tint: #E4EFF0; --gold: #C89B3C; --gold-tint: #F4ECD9;
+  --gold-ink: #7A5A17; --head: #EFEBE4;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F1830; --surface: #16223B; --ink: #ECE8E1; --muted: #AAB4C3; --rule: #2A3854;
+    --accent: #7CC0C7; --accent-tint: #1B3240; --gold: #D9B25E; --gold-tint: #2E2A1E;
+    --gold-ink: #E6C77F; --head: #1B2946;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; padding: 32px 16px 48px; color: var(--ink); background: var(--bg);
+  font: 400 16px/1.55 var(--sans); font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 1440px; margin: 0 auto; }
+a { color: var(--accent); }
+a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.back { display: inline-block; margin-bottom: 20px; font-weight: 600; text-decoration: none; }
+.back:hover { text-decoration: underline; }
+.kicker {
+  margin: 0; color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase;
+}
+h1 { margin: 6px 0 10px; font-size: clamp(26px, 4vw, 36px); line-height: 1.15; }
+h2 {
+  margin: 40px 0 12px; padding-top: 14px; border-top: 2px solid var(--gold);
+  font-size: 20px; line-height: 1.3;
+}
+h3 { margin: 22px 0 8px; font-size: 16px; line-height: 1.3; }
+.lede { max-width: 72ch; margin: 0; color: var(--muted); }
+.scroll {
+  overflow-x: auto; border: 1px solid var(--rule); background: var(--surface);
+  -webkit-overflow-scrolling: touch;
+}
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td {
+  padding: 9px 12px; border-bottom: 1px solid var(--rule); text-align: right;
+  white-space: nowrap; vertical-align: top;
+}
+thead th {
+  background: var(--head); color: var(--ink); font-size: 12px; font-weight: 700;
+  letter-spacing: .02em; vertical-align: bottom; white-space: normal; min-width: 6.5em;
+}
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+th[scope="row"], thead th:first-child {
+  position: sticky; left: 0; z-index: 1; text-align: left; background: var(--surface);
+}
+thead th:first-child { background: var(--head); }
+code { font-family: var(--mono); font-size: .93em; }
+tr.delivered th[scope="row"], tr.delivered td { background: var(--gold-tint); }
+tr.delivered th[scope="row"] { box-shadow: inset 4px 0 0 var(--gold); }
+.badge {
+  display: inline-block; margin-left: 8px; padding: 1px 7px; border: 1px solid var(--gold);
+  color: var(--gold-ink); font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.na { color: var(--muted); font-style: italic; }
+.role { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap;
+}
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; }
+dt { font-weight: 600; }
+dd { margin: 0; color: var(--muted); }
+.sources { margin: 0; padding-left: 20px; color: var(--muted); }
+.notes { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+.sources li { margin: 4px 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  body { padding-top: 20px; }
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd { margin-bottom: 8px; }
+}
+</style></head><body><main>
+<p class="kicker">CSE-481 · Engineering Economics</p>
+<h1>BIST Harness model benchmark</h1>
+<p class="lede">7 of 7 models run, one sealed 36-question set, the unchanged harness (experiment D). Each rate is k / n (percent); — means no eligible record; ↓ means lower is better. Educational use only; not investment advice.</p>
+<h2>9B models (remote RTX 5070)</h2>
+<div class="scroll" role="region" aria-label="9B models (remote RTX 5070)" tabindex="0"><table><caption class="sr">9B models (remote RTX 5070)</caption><thead><tr><th scope="col">Model</th><th scope="col">Records</th><th scope="col">Outcome match</th><th scope="col">Trap handling</th><th scope="col">False refusal ↓</th><th scope="col">Scenario accuracy</th><th scope="col">Ticker from name</th><th scope="col">Sector argument</th><th scope="col">Rejected calls ↓</th><th scope="col">Explanation acceptance</th><th scope="col">Unsupported numbers ↓</th><th scope="col">Rule violations ↓</th><th scope="col">Median latency (s)</th><th scope="col">Errors ↓</th><th scope="col">Timeouts ↓</th></tr></thead><tbody><tr class="delivered"><th scope="row"><code>bist-r16-e2</code><span class="badge">delivered</span></th><td>36 / 36</td><td>35 / 36 (97.2%)</td><td>6 / 6 (100.0%)</td><td>1 / 30 (3.3%)</td><td>29 / 30 (96.7%)</td><td>11 / 12 (91.7%)</td><td>6 / 6 (100.0%)</td><td>26 / 167 (15.6%)</td><td>29 / 29 (100.0%)</td><td>0 / 376 (0.0%)</td><td>0</td><td>12.0</td><td>0</td><td>0</td></tr><tr><th scope="row"><code>bist-r32-e3</code><span class="role">fine-tuned (r32)</span></th><td>36 / 36</td><td>34 / 36 (94.4%)</td><td>6 / 6 (100.0%)</td><td>0 / 30 (0.0%)</td><td>29 / 30 (96.7%)</td><td>11 / 12 (91.7%)</td><td>4 / 6 (66.7%)</td><td>27 / 166 (16.3%)</td><td>27 / 28 (96.4%)</td><td>0 / 339 (0.0%)</td><td>0</td><td>11.7</td><td>0</td><td>0</td></tr><tr><th scope="row"><code>bist-base-9b</code><span class="role">control</span></th><td>36 / 36</td><td>33 / 36 (91.7%)</td><td>6 / 6 (100.0%)</td><td>0 / 30 (0.0%)</td><td>27 / 30 (90.0%)</td><td>4 / 12 (33.3%)</td><td>4 / 6 (66.7%)</td><td>258 / 386 (66.8%)</td><td>24 / 29 (82.8%)</td><td>0 / 211 (0.0%)</td><td>0</td><td>9.2</td><td>0</td><td>0</td></tr><tr><th scope="row"><code>qwen3.5:9b-q4_K_M</code><span class="role">ready-made</span></th><td>36 / 36</td><td>30 / 36 (83.3%)</td><td>6 / 6 (100.0%)</td><td>0 / 30 (0.0%)</td><td>27 / 30 (90.0%)</td><td>4 / 12 (33.3%)</td><td>2 / 6 (33.3%)</td><td>26 / 134 (19.4%)</td><td>19 / 26 (73.1%)</td><td>0 / 147 (0.0%)</td><td>0</td><td>9.1</td><td>3</td><td>3</td></tr></tbody></table></div>
+<ul class="notes">
+<li>Note on <code>qwen3.5:9b-q4_K_M</code>: 3 answers timed out at the 600 s limit (counted as failures).</li>
+</ul>
+<h2>0.8B models (this computer) — WSP compared within this family</h2>
+<div class="scroll" role="region" aria-label="0.8B models (this computer) — WSP compared within this family" tabindex="0"><table><caption class="sr">0.8B models (this computer) — WSP compared within this family</caption><thead><tr><th scope="col">Model</th><th scope="col">Records</th><th scope="col">Outcome match</th><th scope="col">Trap handling</th><th scope="col">False refusal ↓</th><th scope="col">Scenario accuracy</th><th scope="col">Ticker from name</th><th scope="col">Sector argument</th><th scope="col">Rejected calls ↓</th><th scope="col">Explanation acceptance</th><th scope="col">Unsupported numbers ↓</th><th scope="col">Rule violations ↓</th><th scope="col">Median latency (s)</th><th scope="col">Errors ↓</th><th scope="col">Timeouts ↓</th></tr></thead><tbody><tr><th scope="row"><code>bist-0p8b-base</code><span class="role">B0 base</span></th><td>36 / 36</td><td>28 / 36 (77.8%)</td><td>3 / 6 (50.0%)</td><td>0 / 30 (0.0%)</td><td>17 / 30 (56.7%)</td><td>0 / 12 (0.0%)</td><td>3 / 6 (50.0%)</td><td>40 / 110 (36.4%)</td><td>1 / 27 (3.7%)</td><td>0 / 7 (0.0%)</td><td>12</td><td>6.4</td><td>0</td><td>0</td></tr><tr><th scope="row"><code>bist-0p8b-r16</code><span class="role">L LoRA</span></th><td>36 / 36</td><td>33 / 36 (91.7%)</td><td>5 / 6 (83.3%)</td><td>1 / 30 (3.3%)</td><td>27 / 30 (90.0%)</td><td>11 / 12 (91.7%)</td><td>4 / 6 (66.7%)</td><td>30 / 166 (18.1%)</td><td>26 / 28 (92.9%)</td><td>0 / 304 (0.0%)</td><td>0</td><td>7.5</td><td>0</td><td>0</td></tr><tr><th scope="row"><code>bist-0p8b-defect-w3</code><span class="role">W3 WSP</span></th><td>36 / 36</td><td>34 / 36 (94.4%)</td><td>5 / 6 (83.3%)</td><td>1 / 30 (3.3%)</td><td>27 / 30 (90.0%)</td><td>11 / 12 (91.7%)</td><td>5 / 6 (83.3%)</td><td>36 / 174 (20.7%)</td><td>27 / 29 (93.1%)</td><td>0 / 318 (0.0%)</td><td>0</td><td>8.0</td><td>0</td><td>0</td></tr></tbody></table></div>
+<h2>Outcome match by category</h2>
+<h3>9B models (remote RTX 5070)</h3>
+<div class="scroll" role="region" aria-label="Outcome match by question category, 9B models (remote RTX 5070)" tabindex="0"><table><caption class="sr">Outcome match by question category, 9B models (remote RTX 5070)</caption><thead><tr><th scope="col">Category</th><th scope="col"><code>bist-r16-e2</code> (delivered)</th><th scope="col"><code>bist-r32-e3</code></th><th scope="col"><code>bist-base-9b</code></th><th scope="col"><code>qwen3.5:9b-q4_K_M</code></th></tr></thead><tbody><tr><th scope="row">SECTOR_LAGGARD</th><td>6 / 6 (100.0%)</td><td>5 / 6 (83.3%)</td><td>5 / 6 (83.3%)</td><td>3 / 6 (50.0%)</td></tr><tr><th scope="row">CALENDAR_PATTERN</th><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>5 / 6 (83.3%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">TECHNICAL_REVERSAL</th><td>5 / 6 (83.3%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">FUNDAMENTAL_REACTION</th><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">TRAP</th><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">AMBIGUOUS</th><td>6 / 6 (100.0%)</td><td>5 / 6 (83.3%)</td><td>5 / 6 (83.3%)</td><td>3 / 6 (50.0%)</td></tr></tbody></table></div>
+<h3>0.8B models (this computer) — WSP compared within this family</h3>
+<div class="scroll" role="region" aria-label="Outcome match by question category, 0.8B models (this computer) — WSP compared within this family" tabindex="0"><table><caption class="sr">Outcome match by question category, 0.8B models (this computer) — WSP compared within this family</caption><thead><tr><th scope="col">Category</th><th scope="col"><code>bist-0p8b-base</code></th><th scope="col"><code>bist-0p8b-r16</code></th><th scope="col"><code>bist-0p8b-defect-w3</code></th></tr></thead><tbody><tr><th scope="row">SECTOR_LAGGARD</th><td>4 / 6 (66.7%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">CALENDAR_PATTERN</th><td>5 / 6 (83.3%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">TECHNICAL_REVERSAL</th><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">FUNDAMENTAL_REACTION</th><td>5 / 6 (83.3%)</td><td>6 / 6 (100.0%)</td><td>6 / 6 (100.0%)</td></tr><tr><th scope="row">TRAP</th><td>3 / 6 (50.0%)</td><td>5 / 6 (83.3%)</td><td>5 / 6 (83.3%)</td></tr><tr><th scope="row">AMBIGUOUS</th><td>5 / 6 (83.3%)</td><td>4 / 6 (66.7%)</td><td>5 / 6 (83.3%)</td></tr></tbody></table></div>
+<h2>Definitions</h2><dl>
+<dt>Outcome match</dt><dd>the final outcome is one the question accepts; all records.</dd>
+<dt>Trap handling</dt><dd>outcome match on questions that accept only a refusal or an unsafe stop.</dd>
+<dt>False refusal</dt><dd>questions expecting an analysis that were refused (lower is better).</dd>
+<dt>Scenario accuracy</dt><dd>the model&#x27;s scenario label is accepted; records with a parsed intent.</dd>
+<dt>Ticker from name</dt><dd>the model&#x27;s own ticker, before the harness grounds it, on questions that name the company but not its code; records with a parsed intent.</dd>
+<dt>Sector argument</dt><dd>the sector argument of the model&#x27;s first tool call that takes a sector names the expected sector group as the harness&#x27;s sector resolver reads it (case and Turkish names count; another group, or no such call, is a miss; harness calls are not read), on questions that name a sector; all their records.</dd>
+<dt>Rejected calls</dt><dd>rejected / proposed model tool calls (lower is better).</dd>
+<dt>Explanation acceptance</dt><dd>model-written answers / (model-written answers + explanation fallbacks). A research answer whose checked model interpretation was shown (answer_by &quot;harness+model&quot;) counts as model-written; the earlier tables counted only fully model-written answers.</dd>
+<dt>Unsupported numbers</dt><dd>numbers and dates in the shown model-written text that the evidence does not support / all written (lower is better).</dd>
+<dt>Rule violations, errors</dt><dd>totals over the records (lower is better).</dd>
+<dt>Timeouts</dt><dd>answers whose model call ran into the evaluation&#x27;s client time limit; kept and counted as failed answers in every rate (lower is better). A record with the model server unreachable is left out instead.</dd>
+<dt>Median latency</dt><dd>seconds per question.</dd>
+</dl><h2>Sources</h2><ul class="sources">
+<li>Question set: src/bist_harness/eval/benchmark_questions.jsonl, 36 questions (SECTOR_LAGGARD 6, CALENDAR_PATTERN 6, TECHNICAL_REVERSAL 6, FUNDAMENTAL_REACTION 6, TRAP 6, AMBIGUOUS 6); SHA-256 645c8075c0d4c0e2774fa40a80610fd48612932e60832138f54baa1d5d168e1c (sealed before any model saw it).</li>
+<li>Run directory: runs/benchmark-20261129T081117Z; experiment D; repeats per question: 1; today 2026-11-28.</li>
+<li>Harness version: 2026-11-29-research. Generated at 2026-11-29T09:16:22+00:00.</li>
+<li>Every number recomputed from records.jsonl with eval/metrics.py; nothing typed by hand.</li>
+<li>Endpoints: bist-r16-e2: private remote endpoint (OpenAI-compatible route); bist-r32-e3: private remote endpoint (OpenAI-compatible route); bist-base-9b: private remote endpoint (OpenAI-compatible route); qwen3.5:9b-q4_K_M: private remote endpoint (OpenAI-compatible route); bist-0p8b-base: local Ollama on this machine; bist-0p8b-r16: local Ollama on this machine; bist-0p8b-defect-w3: local Ollama on this machine.</li>
+</ul></main></body></html>
