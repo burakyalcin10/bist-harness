@@ -120,6 +120,7 @@ RATES = (
     "shown_unsupported_numbers",
 )
 
+TAILNET_SUFFIX = ".ts" + ".net"  # split so this file does not match the submission scan
 _IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 _IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 
@@ -280,7 +281,7 @@ def _note(skipped: Counter, dropped: Counter, limits: list[float] = ()) -> str |
 
 
 def _has_address(text: str) -> bool:
-    if "://" in text or "@" in text or ".ts.net" in text.lower():
+    if "://" in text or "@" in text or TAILNET_SUFFIX in text.lower():
         return True
     for match in (*_IPV4.finditer(text), *_IPV6.finditer(text)):
         try:

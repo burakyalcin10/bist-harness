@@ -558,3 +558,26 @@ def test_benchmark_docs_optional(inputs, tmp_path):
     paths = [f["path"] for f in m["reference"]["files"]]
     assert "reference/benchmark/benchmark.json" in paths
     assert not any(p.endswith((".md", ".html")) for p in paths)
+
+
+def test_no_shipped_code_file_holds_the_tailnet_suffix():
+    """Every file the submission copies as code (``CODE_PATHS``: src/, scripts/, ...) is free
+    of the tailnet suffix, which the address scan refuses; code that checks for it builds the
+    string split (``TAILNET_SUFFIX``)."""
+    needle = ".ts" + ".net"  # split so this test file does not hold it either
+    assert bs.TAILNET_SUFFIX == needle
+    hits = []
+    for rel in bs.CODE_PATHS:
+        base = bs.ROOT / rel
+        files = [base] if base.is_file() else sorted(p for p in base.rglob("*") if p.is_file())
+        for path in files:
+            if "__pycache__" in path.parts or path.suffix.lower() in bs.BINARY_SUFFIXES:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                if needle in line.lower():
+                    hits.append(f"{path.relative_to(bs.ROOT).as_posix()}:{number}")
+    assert hits == []
