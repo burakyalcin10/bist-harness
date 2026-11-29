@@ -5,7 +5,9 @@
 
 Layout: code/ (tracked source only), finetune/ (training data, config, hyperparameters),
 adapter/ (the LoRA adapter only, no base weights), rag/ (knowledge-base documents and source
-metadata), traces/ (the scenario Q&A records); the WSP side experiment is listed in submission.json
+metadata), traces/ (the scenario Q&A records), reference/ (the recorded study results file,
+runs/study-test-*.json or BIST_STUDY_RESULTS, with size and SHA-256; a real build and
+`--check-only` both refuse if it is missing); the WSP side experiment is listed in submission.json
 (arms with SHA-256 and size) and not shipped. Every file is copied
 and hashed (SHA-256). The build is staged and scanned first; it refuses (non-zero exit, no
 address printed) if a copied text file holds the configured model address, a tailnet name or
