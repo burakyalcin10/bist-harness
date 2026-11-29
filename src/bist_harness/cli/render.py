@@ -26,6 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from bist_harness.cli import logo
+from bist_harness.harness import trace_tokens
 from bist_harness.ui import labels
 
 FOOTER = "Historical evidence only; educational use"
@@ -524,6 +525,71 @@ def _calls_layouts(tool_calls: list) -> tuple[RenderableType, RenderableType]:
     return wide, narrow
 
 
+def _count(n: object) -> str:
+    return f"{n:,}" if isinstance(n, int) and not isinstance(n, bool) else DASH
+
+
+def token_table(summary: dict) -> RenderableType:
+    """Tokens per model call, then per tool call (``trace_tokens.token_summary``)."""
+    totals = summary.get("totals") or {}
+    calls = _table("Tokens")
+    calls.add_column("#", justify="right", style="muted", no_wrap=True)
+    calls.add_column("Step", overflow="fold")
+    calls.add_column("Tools", style="muted", overflow="fold")
+    for name in ("In", "Out", "Total"):
+        calls.add_column(name, justify="right", no_wrap=True)
+    for call in summary.get("calls") or []:
+        _row(
+            calls,
+            str(call.get("n")),
+            str(call.get("state") or DASH),
+            ", ".join(call.get("tools") or []) or DASH,
+            _count(call.get("prompt")),
+            _count(call.get("completion")),
+            _count(call.get("total")),
+        )
+    complete = totals.get("complete")
+    _row(
+        calls,
+        "",
+        Text("Total", style="bold"),
+        "",
+        Text(_count(totals.get("prompt")), style="bold"),
+        Text(_count(totals.get("completion")), style="bold"),
+        Text(("" if complete else "≥") + _count(totals.get("total")), style="bold"),
+    )
+    parts: list[RenderableType] = [calls]
+    if not complete:
+        parts.append(Text("some counts were not reported", style="muted"))
+
+    rows = summary.get("tools") or []
+    if rows:
+        tools = _table()
+        tools.add_column("Seq", justify="right", style="muted", no_wrap=True)
+        tools.add_column("Tool", overflow="fold")
+        tools.add_column("Step", style="muted", overflow="fold")
+        tools.add_column("Tokens", justify="right", no_wrap=True)
+        tools.add_column("Note", style="muted", overflow="fold")
+        for row in rows:
+            shared = row.get("shared_with") or 0
+            if row.get("source") == "harness":
+                note = "0 · harness tool"
+            elif shared > 0:
+                note = f"shared by {shared + 1} tools"
+            else:
+                note = ""
+            _row(
+                tools,
+                str(row.get("seq")),
+                str(row.get("tool")),
+                str(row.get("state") or DASH),
+                _count(row.get("tokens")),
+                note,
+            )
+        parts += [Text(""), tools]
+    return Group(*parts)
+
+
 def trace_table(trace: dict) -> RenderableType:
     """The full trace of one analysis (``trace_export.export_analysis``): header, states,
     tool calls with arguments and results, and the final answer as stored."""
@@ -573,8 +639,18 @@ def trace_table(trace: dict) -> RenderableType:
         border_style="border",
         padding=(1, 2),
     )
+    summary = trace_tokens.token_summary(trace)
+    tokens = [token_table(summary), Text("")] if summary is not None else []
     return Group(
-        Text("Trace", style="brand"), head, Text(""), states, Text(""), calls, Text(""), final
+        Text("Trace", style="brand"),
+        head,
+        Text(""),
+        *tokens,
+        states,
+        Text(""),
+        calls,
+        Text(""),
+        final,
     )
 
 

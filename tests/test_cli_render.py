@@ -740,3 +740,130 @@ def test_trace_keeps_arguments_and_results_at_narrow_widths(width):
 
     assert "…" not in text
     assert all(len(line) <= width for line in text.splitlines())
+
+
+# --- token table -----------------------------------------------------------------------------
+def _summary(*, complete: bool = True) -> dict:
+    return {
+        "calls": [
+            {
+                "n": 1,
+                "state": "START",
+                "prompt": 700,
+                "completion": 55,
+                "total": 755,
+                "tools": [],
+                "error": None,
+            },
+            {
+                "n": 2,
+                "state": "LOAD_MARKET_DATA",
+                "prompt": 1700,
+                "completion": 124,
+                "total": 1824,
+                "tools": ["get_stock_history", "get_stock_price"],
+                "error": None,
+            },
+        ],
+        "tools": [
+            {
+                "seq": 1,
+                "state": "LOAD_MARKET_DATA",
+                "tool": "get_stock_history",
+                "source": "model",
+                "call": 2,
+                "tokens": 1824,
+                "shared_with": 1,
+            },
+            {
+                "seq": 2,
+                "state": "LOAD_MARKET_DATA",
+                "tool": "get_stock_price",
+                "source": "model",
+                "call": 2,
+                "tokens": 1824,
+                "shared_with": 1,
+            },
+            {
+                "seq": 3,
+                "state": "VALIDATE",
+                "tool": "check_numbers",
+                "source": "harness",
+                "call": None,
+                "tokens": 0,
+                "shared_with": 0,
+            },
+        ],
+        "totals": {
+            "prompt": 2400,
+            "completion": 179,
+            "total": 2579 if complete else 2441,
+            "calls": 2,
+            "complete": complete,
+        },
+    }
+
+
+@pytest.mark.parametrize("color", [True, False])
+def test_token_table_lists_calls_tools_and_total(color):
+    text = _text(render.token_table(_summary()), color=color)
+    for needle in (
+        "Tokens",
+        "START",
+        "LOAD_MARKET_DATA",
+        "755",
+        "2,579",
+        "get_stock_history",
+        "shared by 2 tools",
+        "harness tool",
+    ):
+        assert needle in text, needle
+    assert "some counts were not reported" not in text
+
+
+def test_token_table_marks_incomplete_totals():
+    text = _text(render.token_table(_summary(complete=False)))
+    assert "≥2,441" in text and "some counts were not reported" in text
+
+
+def test_trace_table_includes_tokens_when_calls_exist():
+    trace = {"question": "q", "trail": [], "tool_calls": [], "calls": []}
+    assert "Tokens" in _text(render.trace_table(trace))
+
+
+def test_trace_table_omits_tokens_without_calls():
+    trace = {"question": "q", "trail": [], "tool_calls": []}
+    assert "Tokens" not in _text(render.trace_table(trace))
+
+
+@pytest.mark.parametrize("width", [60, 80])
+def test_token_table_keeps_every_row_narrow(width):
+    states = [
+        "START",
+        "PARSE_INTENT",
+        "LOAD_MARKET_DATA",
+        "RUN_ANALYSIS",
+        "VALIDATE",
+        "RENDER",
+        "END",
+    ]
+    summary = {
+        "calls": [
+            {
+                "n": i,
+                "state": s,
+                "prompt": 1000 + i,
+                "completion": 100 + i,
+                "total": 1100 + 2 * i,
+                "tools": [],
+                "error": None,
+            }
+            for i, s in enumerate(states, start=1)
+        ],
+        "tools": [],
+        "totals": {"prompt": 7028, "completion": 728, "total": 7756, "calls": 7, "complete": True},
+    }
+    text = _text(render.token_table(summary), width=width)
+    flat = _flat(text)
+    for call in summary["calls"]:
+        assert f"{call['total']:,}" in flat and call["state"] in flat.replace(" ", ""), call

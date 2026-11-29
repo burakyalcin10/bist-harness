@@ -769,3 +769,22 @@ def test_no_tailnet_literal_in_the_module():
     assert text.startswith(
         '"""CSE-481 Engineering Economics — Educational use only. Not investment advice.'
     )
+
+
+def test_trace_shows_tokens(tmp_path):
+    from bist_harness import trace_export
+    from bist_harness.harness import trace_tokens
+
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    conn = db.connect(path)
+    try:
+        summary = trace_tokens.token_summary(
+            trace_export.export_analysis(conn, analysis.analysis_id)
+        )
+    finally:
+        conn.close()
+    commands.dispatch(s, "/trace")
+    out = _text(console)
+    assert "Tokens" in out
+    assert f"{summary['totals']['total']:,}" in out
