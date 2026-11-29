@@ -6,7 +6,9 @@ Run the sealed benchmark set through every model of the lineup, one ``run_eval``
 
 Experiment D, one repeat, ``--today 2026-11-28``. Models whose directory already holds 36 D
 records are skipped (resume). A failed model is printed as ``not run`` and the next starts.
-The model address is only passed through the environment; it is never printed or written.
+Two concurrent processes (one per group) need the same explicit --run-dir: the default
+stamp differs per process. The model address is only passed through the environment;
+it is never printed or written.
 """
 
 from __future__ import annotations
@@ -31,15 +33,25 @@ TODAY = "2026-11-28"
 EXPECTED = 36
 
 
+def _good_records(records_path: Path) -> int:
+    """D records of one run that carry a real answer path (no error, model reachable)."""
+    good = 0
+    for line in records_path.read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:  # a run killed mid-write leaves a truncated last line
+            continue
+        if not isinstance(record, dict) or record.get("experiment") != "D":
+            continue
+        if record.get("error") or record.get("outcome") == "MODEL_UNAVAILABLE":
+            continue
+        good += 1
+    return good
+
+
 def _complete(model_root: Path) -> bool:
-    for records in model_root.glob("eval-*/records.jsonl"):
-        count = 0
-        for line in records.read_text(encoding="utf-8").splitlines():
-            if line.strip() and json.loads(line).get("experiment") == "D":
-                count += 1
-        if count >= EXPECTED:
-            return True
-    return False
+    """A model counts as run only when some eval dir holds a good D record per question."""
+    return any(_good_records(r) >= EXPECTED for r in model_root.glob("eval-*/records.jsonl"))
 
 
 def plan(run_dir: Path, group: str | None, models: tuple[ModelEntry, ...]) -> list[ModelEntry]:
@@ -112,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result.returncode != 0:
             print(f"{entry.tag}: not run (exit {result.returncode})")
+        elif not _complete(args.run_dir / benchmark_models.model_dir(entry.tag)):
+            print(f"{entry.tag}: not run (model unavailable or errors in the records)")
         else:
             print(f"{entry.tag}: done")
     return 0

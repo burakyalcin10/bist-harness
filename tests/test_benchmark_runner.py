@@ -97,7 +97,7 @@ def test_plan_skips_complete_models_and_filters_group(tmp_path):
     ]
 
 
-def test_refuses_when_set_hash_differs(monkeypatch, tmp_path, capsys):
+def test_refuses_when_set_hash_differs(monkeypatch, tmp_path):
     def boom(*a, **k):
         raise ValueError("changed")
 
@@ -119,6 +119,7 @@ def test_failed_model_is_not_run_and_next_starts(monkeypatch, tmp_path, capsys):
 
     def fake(cmd, env=None, **k):
         calls.append(cmd[cmd.index("--model") + 1])
+        _fake_run(tmp_path, calls[-1], 36)
         return R(1 if len(calls) == 1 else 0)
 
     monkeypatch.setattr(rb.subprocess, "run", fake)
@@ -138,3 +139,50 @@ def test_dry_run_prints_plan_without_endpoint(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "bist-r16-e2" in out and "9b" in out
     assert REMOTE_URL not in out and LOCAL_OLLAMA_URL not in out
+
+
+def _write(run_dir: Path, tag: str, records: list[dict], tail: str = "") -> None:
+    d = run_dir / bm.model_dir(tag) / "eval-20261129-000000"
+    d.mkdir(parents=True)
+    text = chr(10).join(json.dumps(r) for r in records) + chr(10) + tail
+    (d / "records.jsonl").write_text(text, encoding="utf-8")
+
+
+def _rec(i, **over):
+    base = {"experiment": "D", "question_id": f"q{i}", "outcome": "ANSWERED", "error": None}
+    return {**base, **over}
+
+
+def test_model_unavailable_records_are_not_complete(tmp_path):
+    _write(tmp_path, "bist-r16-e2", [_rec(i, outcome="MODEL_UNAVAILABLE") for i in range(36)])
+    assert "bist-r16-e2" in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
+
+
+def test_error_record_makes_run_incomplete(tmp_path):
+    recs = [_rec(i) for i in range(35)] + [_rec(35, outcome=None, error="X: boom")]
+    _write(tmp_path, "bist-r16-e2", recs)
+    assert "bist-r16-e2" in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
+
+
+def test_truncated_last_line_is_skipped(tmp_path):
+    _write(tmp_path, "bist-r16-e2", [_rec(i) for i in range(36)], tail='{"experiment": "D", "qu')
+    assert "bist-r16-e2" not in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
+    _write(tmp_path, "bist-r32-e3", [_rec(i) for i in range(35)], tail='{"experi')
+    assert "bist-r32-e3" in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
+
+
+def test_exit_zero_with_unavailable_model_is_printed_not_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(benchmark_set, "verify", lambda *a, **k: None)
+
+    class R:
+        returncode = 0
+
+    def fake(cmd, env=None, **k):
+        tag = cmd[cmd.index("--model") + 1]
+        _write(tmp_path, tag, [_rec(i, outcome="MODEL_UNAVAILABLE") for i in range(36)])
+        return R()
+
+    monkeypatch.setattr(rb.subprocess, "run", fake)
+    assert rb.main(["--run-dir", str(tmp_path), "--group", "0p8b"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("not run") == 3 and "done" not in out
