@@ -6,7 +6,8 @@
 Programmatic: ``export_analysis(conn, analysis_id) -> dict``. Every string is scrubbed of the
 model endpoint address again at export. ``label`` is ``"descriptive demonstration"`` when the
 analysis ``today`` is on or after 2025-01-01 (the pre-registered test period is closed), else
-``None``.
+``None``; always ``None`` for an answer read from the pre-registered study file
+(``machine.is_preregistered``), which is the registered result.
 """
 
 from __future__ import annotations
@@ -149,7 +150,12 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         },
         "today": today,
         "snapshot_id": analysis.snapshot_id,
-        "label": LABEL if today and today >= LABEL_FROM else None,
+        # an answer read from the pre-registered study file is the registered result
+        "label": (
+            LABEL
+            if today and today >= LABEL_FROM and not machine.is_preregistered(analysis)
+            else None
+        ),
     }
     return trace.scrub(out)
 

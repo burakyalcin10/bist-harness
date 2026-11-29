@@ -18,8 +18,10 @@ from bist_harness.harness.machine import (
     OUT_OF_SCOPE,
     REFUSED_ADVICE,
     is_informational,
+    is_preregistered,
     question_scenario,
 )
+from bist_harness.trace_export import LABEL_FROM
 from bist_harness.ui import charts
 from bist_harness.ui.labels import (
     ADVICE_REFUSED_WITH_RECORD,
@@ -31,6 +33,7 @@ from bist_harness.ui.labels import (
     VERDICT_TR,
     band_text,
     block_line,
+    demo_label,
     outcome_tr,
     problem_tr,
     reason_tr,
@@ -310,6 +313,8 @@ def _evidence_items(analysis: session.Analysis) -> tuple[list, tuple[str, ...], 
     intent = analysis.intent or {}
     language = intent.get("language") if intent.get("language") in ("tr", "en") else "en"
     ran = any(r.state == "RISK_GATE" and r.status == "RAN" for r in analysis.trail)
+    if is_preregistered(analysis):  # no gate on this route: the study file's items only
+        return build_evidence(analysis, language=language), (), ()
     if not ran:
         return [], (), ()
     evidence = build_evidence(analysis, language=language)
@@ -540,5 +545,8 @@ def build_view(
         ),
         "reviewable": reviewable,
         "replayable": reviewable and any(c.allowed for c in analysis.tool_calls),
+        # the band's demonstration label for this analysis (None for an answer read from
+        # the pre-registered study file: that is the registered result)
+        "demo_label": demo_label(today, LABEL_FROM, preregistered=is_preregistered(analysis)),
     }
     return apply_review(built, review)

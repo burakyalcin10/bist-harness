@@ -804,6 +804,12 @@ OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
     # the disclosure count of a refused advice question's past record (informational run);
     # a plain price summary never calls the news tool
     "PRICE_SUMMARY": (("get_news_events", "total"),),
+    # a question about the pre-registered study: the study file's items, cited by the
+    # harness's own answer (machine.PREREGISTERED_RESULTS)
+    "PREREGISTERED_RESULTS": (
+        ("get_preregistered_strategy_results", "universe_size"),
+        ("get_preregistered_strategy_results", "strategies.trades"),
+    ),
     "NEWS_CONTEXT": (
         ("get_speech_features", "verified_claims.upper"),
         # facts about the transcript itself, not the speaker's claims about the economy

@@ -29,6 +29,7 @@ OUTCOME_TR: dict[str, str] = {
     "OUT_OF_SCOPE": "Out of scope",
     "MODEL_UNAVAILABLE": "Model unavailable",
     "COMPLETED": "Completed without a label",
+    "PREREGISTERED_RESULTS": "Pre-registered study results",
 }
 
 
@@ -55,6 +56,7 @@ SCENARIO_TR: dict[str, str] = {
     "ADVICE_REQUEST": "Advice request",
     "PREDICTION_REQUEST": "Prediction request",
     "OUT_OF_SCOPE": "Out of scope",
+    "PREREGISTERED_RESULTS": "Pre-registered study results",
 }
 
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -176,9 +178,13 @@ def band_text(today: str, last_price_date: str | None) -> str:
 DEMO_LABEL = "Descriptive demonstration, not the pre-registered test result"
 
 
-def demo_label(today: str, label_from: str) -> str | None:
+def demo_label(today: str, label_from: str, *, preregistered: bool = False) -> str | None:
     """The demonstration label once the reference date is on or after the day the
-    pre-registered test period is closed (the trace export's rule); else ``None``."""
+    pre-registered test period is closed (the trace export's rule); else ``None``. An answer
+    read from the pre-registered study file is the registered result, never a
+    demonstration: ``preregistered=True`` gives ``None``."""
+    if preregistered:
+        return None
     return DEMO_LABEL if today >= label_from else None
 
 

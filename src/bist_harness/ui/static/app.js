@@ -281,8 +281,12 @@
     ui.modelWarn.textContent = wrong ? "Not the delivered model: " + (s.model || "unknown") : "";
     show(ui.modelWarn, wrong);
     show(ui.pickLabel, !s.model_locked);
-    ui.demoLabel.textContent = s.demo_label || "";
-    show(ui.demoLabel, !!s.demo_label);
+    // A shown analysis decides for itself: an answer read from the pre-registered study file
+    // is the registered result, so its view carries demo_label null.
+    const own = st.mode === "result" && st.view && Object.prototype.hasOwnProperty.call(st.view, "demo_label");
+    const demo = own ? st.view.demo_label : s.demo_label;
+    ui.demoLabel.textContent = demo || "";
+    show(ui.demoLabel, !!demo);
   }
 
   async function loadStatus() {
@@ -531,6 +535,7 @@
     st.gate = null;
     st.view = null;
     st.mode = "running";
+    if (st.status) renderGuards(st.status);
     st.streamErrors = 0;
     st.started = Number(started) > 0 ? Number(started) : Date.now();
     store({ job: jobId, question: question, started: st.started });
@@ -774,6 +779,7 @@
     renderSteps();
     renderCards(v);
     resetReview(v);
+    if (st.status) renderGuards(st.status);
   }
 
   function renderCode(line, outcome) {
@@ -1027,6 +1033,7 @@
 
   function showError(cls, message, question) {
     st.mode = "error";
+    if (st.status) renderGuards(st.status);
     clearInterval(st.timer);
     st.timer = null;
     ui.asked.textContent = question || "";
@@ -1056,6 +1063,7 @@
 
   function renderWelcome() {
     st.mode = "welcome";
+    if (st.status) renderGuards(st.status);
     show(ui.asked, false);
     ui.label.className = "label welcome";
     ui.label.textContent = "Ask a question or pick one of the ready questions.";

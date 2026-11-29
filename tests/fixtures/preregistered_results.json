@@ -1,0 +1,83 @@
+{
+ "source_file": "study-test-20261117-211858.json",
+ "sha256": "8d27c1f6f52a3b0b26aaabd8fcd838a473c2f2bbd434dd1a8346094667681d69",
+ "start": "2025-01-01",
+ "end": "2026-11-13",
+ "universe_size": 30,
+ "holding_days": 10,
+ "cost_per_side_pct": 0.15,
+ "universe_wide": true,
+ "strategies": [
+  {
+   "strategy": "A_TECHNICAL",
+   "rule": "Enter after a bullish reversal event: an RSI local trough or a lower-Bollinger reversal at the close of day t.",
+   "trades": 485,
+   "win_rate_pct": 49.28,
+   "average_trade_return_pct": 0.56,
+   "cumulative_return_pct": -30.51,
+   "max_drawdown_pct": -47.33,
+   "benchmark_xu100_return_pct": 20.47,
+   "excess_vs_xu100_pct": -50.98,
+   "benchmark_buy_and_hold_return_pct": 35.33,
+   "excess_vs_buy_and_hold_pct": -65.84
+  },
+  {
+   "strategy": "B_TECH_SECTOR",
+   "rule": "Rule A, and on day t the stock's 20-day return is below its peer-group median while that median is above the XU100 20-day return.",
+   "trades": 108,
+   "win_rate_pct": 46.3,
+   "average_trade_return_pct": 0.61,
+   "cumulative_return_pct": 8.46,
+   "max_drawdown_pct": -35.02,
+   "benchmark_xu100_return_pct": 20.47,
+   "excess_vs_xu100_pct": -12.01,
+   "benchmark_buy_and_hold_return_pct": 35.33,
+   "excess_vs_buy_and_hold_pct": -26.87
+  },
+  {
+   "strategy": "C_TECH_SECTOR_FUND",
+   "rule": "Rule B, and the latest quarter public on day t shows an improving fundamental trend.",
+   "trades": 34,
+   "win_rate_pct": 44.12,
+   "average_trade_return_pct": 1.0,
+   "cumulative_return_pct": 15.17,
+   "max_drawdown_pct": -28.48,
+   "benchmark_xu100_return_pct": 20.47,
+   "excess_vs_xu100_pct": -5.3,
+   "benchmark_buy_and_hold_return_pct": 35.33,
+   "excess_vs_buy_and_hold_pct": -20.16
+  },
+  {
+   "strategy": "D_FULL_STRUCTURED",
+   "rule": "Rule C, and the TCMB policy rate was not raised in the 60 calendar days before day t.",
+   "trades": 34,
+   "win_rate_pct": 44.12,
+   "average_trade_return_pct": 1.0,
+   "cumulative_return_pct": 15.17,
+   "max_drawdown_pct": -28.48,
+   "benchmark_xu100_return_pct": 20.47,
+   "excess_vs_xu100_pct": -5.3,
+   "benchmark_buy_and_hold_return_pct": 35.33,
+   "excess_vs_buy_and_hold_pct": -20.16
+  },
+  {
+   "strategy": "E_FULL_CONTEXTUAL",
+   "rule": "Rule D, and no KAP disclosure tagged regulation or legal in the 5 calendar days before day t.",
+   "trades": 33,
+   "win_rate_pct": 42.42,
+   "average_trade_return_pct": 0.27,
+   "cumulative_return_pct": -0.12,
+   "max_drawdown_pct": -28.61,
+   "benchmark_xu100_return_pct": 20.47,
+   "excess_vs_xu100_pct": -20.59,
+   "benchmark_buy_and_hold_return_pct": 35.33,
+   "excess_vs_buy_and_hold_pct": -35.45
+  }
+ ],
+ "warnings": [
+  "C_TECH_SECTOR_FUND: FUNDAMENTALS_NOT_POINT_IN_TIME: the statement source restates earlier periods at a later price level, so the fundamental trend behind these signals is not exactly what was computable on the signal day.",
+  "D_FULL_STRUCTURED: FUNDAMENTALS_NOT_POINT_IN_TIME: the statement source restates earlier periods at a later price level, so the fundamental trend behind these signals is not exactly what was computable on the signal day.",
+  "E_FULL_CONTEXTUAL: FUNDAMENTALS_NOT_POINT_IN_TIME: the statement source restates earlier periods at a later price level, so the fundamental trend behind these signals is not exactly what was computable on the signal day."
+ ],
+ "result_id": "7ef34aa16592"
+}

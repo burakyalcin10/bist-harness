@@ -33,7 +33,7 @@ from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.backtest.strategies import FEATURE_FILTERS
 from bist_harness.data import peers, snapshot
 from bist_harness.errors import DataUnavailableError, LLMUnavailableError
-from bist_harness.harness import disclosures, research, session, trace
+from bist_harness.harness import disclosures, preregistered, research, session, trace
 from bist_harness.harness import memory as episodic
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
@@ -79,6 +79,10 @@ ANALYSIS_UNSAFE = "ANALYSIS_UNSAFE"
 OUT_OF_SCOPE = "OUT_OF_SCOPE"
 COMPLETED = "COMPLETED"  # the route ran to the end but an explain hook returned no label
 MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"  # the model server failed mid-run
+# A question about the pre-registered study: answered from the committed study file alone
+# (Test 08 review, spec 2026-11-30 Part 1); no model call, nothing computed.
+PREREGISTERED_RESULTS = "PREREGISTERED_RESULTS"
+PREREGISTERED_ROUTE = ("START", "BUILD_EVIDENCE", "LOG_AND_CLOSE")
 
 # What a failing model server raises: the client's own error, or a transport error from a
 # client that does not wrap them. Anything else is a bug and is not swallowed.
@@ -186,6 +190,12 @@ def is_informational(analysis: session.Analysis) -> bool:
     """True for a refused advice or prediction question about a study stock that also got
     the past-record analysis (the START record says so)."""
     return any(r.state == "START" and r.detail.get("informational") is True for r in analysis.trail)
+
+
+def is_preregistered(analysis: session.Analysis) -> bool:
+    """True for a question about the pre-registered study, answered from the study file
+    alone (the START record says so)."""
+    return any(r.state == "START" and r.detail.get("preregistered") is True for r in analysis.trail)
 
 
 def question_scenario(analysis: session.Analysis) -> str | None:
@@ -421,6 +431,9 @@ def run_analysis(
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
     analysis.today = today
     run = _Run(analysis, conn, observer)
+    if preregistered.asks_preregistered(question):  # before any model call (spec Part 1)
+        _preregistered_run(run, question, call_tool, evidence_fn)
+        return analysis
     try:
         intent = parse_intent(question, client, today=today, roles=roles)
     except MODEL_ERRORS as exc:
@@ -633,6 +646,55 @@ def run_analysis(
                 answer = f"{answer}\n\n{section}"
         run.close(route, action or COMPLETED, answer)
     return analysis
+
+
+def _preregistered_run(
+    run: _Run, question: str, call_tool: ToolCaller, evidence_fn: EvidenceFn
+) -> None:
+    """The pre-registered results route: one harness read of the committed study file in
+    BUILD_EVIDENCE, its evidence items, and the harness's own answer (``preregistered``).
+    No model call, no backtest, no computed metric; an unreadable file ends ANALYSIS_UNSAFE
+    with nothing in its place."""
+    analysis = run.analysis
+    language = _guess_language(question)
+    stocks = preregistered.named_study_stocks(question)
+    # the question's own intent: universe-wide, no stock, no period of its own
+    analysis.intent = dataclasses.asdict(
+        Intent(
+            scenario=PREREGISTERED_RESULTS,
+            ticker=None,
+            sector=None,
+            start=None,
+            end=None,
+            as_of=None,
+            language=language,
+        )
+    )
+    run.mark(
+        "START",
+        "RAN",
+        scenario=PREREGISTERED_RESULTS,
+        preregistered=True,
+        named_stocks=stocks,
+        harness_version=HARNESS_VERSION,
+    )
+    run.save()
+    state = "BUILD_EVIDENCE"
+    call = run.execute(call_tool, state, preregistered.TOOL, {}, "harness")
+    output = call.output
+    if not isinstance(output, dict) or "error" in output:
+        error = output.get("error") if isinstance(output, dict) else None
+        code = error.get("code") if isinstance(error, dict) else error
+        code = code if isinstance(code, str) and code else "TOOL_FAILED"
+        run.mark(state, "RAN", reason=code)
+        run.close(PREREGISTERED_ROUTE, ANALYSIS_UNSAFE, preregistered.unreadable(code, language))
+        return
+    evidence = list(evidence_fn(analysis, language=language))
+    run.mark(state, "RAN")
+    shown = preregistered.answer(
+        output, evidence, language=language, ticker=", ".join(stocks) or None
+    )
+    run.close(PREREGISTERED_ROUTE, PREREGISTERED_RESULTS, shown)
 
 
 def _with_disclosures(text: str, analysis: session.Analysis, language: str) -> str:
