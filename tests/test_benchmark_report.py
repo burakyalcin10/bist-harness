@@ -101,13 +101,23 @@ def write_run(
     *,
     stamp: str = "20261129T010000Z",
     endpoint: str = LABEL,
+    sha256: str | None = benchmark_set.SEALED_SHA256,
+    summary: bool = True,
 ) -> Path:
     out = run_dir / bm.model_dir(tag) / f"eval-{stamp}"
     out.mkdir(parents=True)
     lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
     (out / "records.jsonl").write_text(lines, encoding="utf-8")
-    config = {"model": tag, "endpoint": endpoint, "experiments": ["D"], "today": "2026-11-28"}
-    (out / "summary.json").write_text(json.dumps({"config": config, "metrics": {}}), "utf-8")
+    config = {
+        "model": tag,
+        "endpoint": endpoint,
+        "experiments": ["D"],
+        "repeats": 1,
+        "today": "2026-11-28",
+        "question_set_sha256": sha256,
+    }
+    if summary:
+        (out / "summary.json").write_text(json.dumps({"config": config, "metrics": {}}), "utf-8")
     return out
 
 
@@ -120,6 +130,70 @@ def model(bench: dict, tag: str) -> dict:
 
 
 # --- loading and metrics -------------------------------------------------------------------
+def test_sector_argument_reads_names_through_the_sector_resolver(tmp_path):
+    def asked(qid: str, sector: str) -> dict:
+        scenario = QUESTIONS[qid]["expected"]["scenarios"][0]
+        return record(qid, outcome="WATCH", intent=intent(scenario, sector=sector))
+
+    assert QUESTIONS["BM-SL-04"]["expected"]["sector"] == "Insurance"
+    assert QUESTIONS["BM-SL-03"]["expected"]["sector"] == "Cement"
+    assert QUESTIONS["BM-SL-06"]["expected"]["sector"] == "Real Estate"
+    assert QUESTIONS["BM-AM-04"]["expected"]["sector"] == "Food & Beverage"
+    records = [
+        asked("BM-SL-04", "insurance"),  # case
+        asked("BM-SL-03", "Çimento"),  # Turkish name of the same group
+        asked("BM-AM-04", "FOOD & BEVERAGE"),
+        asked("BM-SL-06", "RETAIL"),  # another group: a miss
+        asked("BM-SL-01", "no such sector"),  # unresolvable: a miss
+    ]
+    no_sector = asked("BM-AM-02", "Healthcare / Pharma")
+    no_sector["intent"]["sector"] = None  # nothing written: a miss
+    write_run(tmp_path, "bist-r16-e2", [*records, no_sector])
+    got = model(benchmark.build(tmp_path), "bist-r16-e2")["metrics"]["sector_argument"]
+    assert got == {"k": 3, "n": 6}
+
+
+def test_runs_of_another_question_set_are_left_out(tmp_path):
+    write_run(tmp_path, "bist-r16-e2", full_set(outcome="WATCH"))
+    write_run(  # a later run of the old seal: must not replace the sealed-set records
+        tmp_path,
+        "bist-r16-e2",
+        full_set(outcome="HOLD"),
+        stamp="20261129T020000Z",
+        sha256="e27603f30291fbd85f53c9a9bc973dc436172d0bd068a32bd7cb5d3901e2c7ec",
+    )
+    write_run(tmp_path, "bist-r32-e3", full_set(), sha256="0" * 64)
+    # a run still writing (no summary yet): kept, its records checked against the set itself
+    unsummarised_records = full_set()
+    unsummarised_records[0]["question"] = "an older wording of the question"
+    write_run(tmp_path, "bist-base-9b", unsummarised_records, summary=False)
+    bench = benchmark.build(tmp_path)
+    first = model(bench, "bist-r16-e2")
+    assert first["status"] == "ok" and first["records"] == 36
+    assert first["metrics"]["outcome_match"]["k"] == 30  # WATCH, not HOLD: all the same
+    assert "1 run of another question set left out" in first["note"]
+    other = model(bench, "bist-r32-e3")
+    assert other["status"] == "not_run" and other["records"] == 0 and other["metrics"] is None
+    assert "another question set" in other["note"]
+    unsummarised = model(bench, "bist-base-9b")
+    assert unsummarised["status"] == "partial" and unsummarised["records"] == 35
+    assert "1 run without a summary" in unsummarised["note"]
+    assert "1 record whose question text or expectation differs" in unsummarised["note"]
+    assert model(bench, "bist-0p8b-base")["note"] is None
+    md, page = benchmark.render_markdown(bench), benchmark.render_html(bench)
+    for text in (md, page):
+        assert "another question set left out" in text and "without a summary" in text
+
+
+def test_records_outside_the_sealed_set_are_left_out(tmp_path):
+    stray = record("BM-SL-01", outcome="WATCH")
+    stray["question_id"] = "TP-02"  # a frozen-set id, not a benchmark question
+    write_run(tmp_path, "bist-r16-e2", [*full_set(outcome="WATCH")[:35], stray])
+    m = model(benchmark.build(tmp_path), "bist-r16-e2")
+    assert m["records"] == 35 and m["status"] == "partial"
+    assert "1 record of a question outside the sealed set left out" in m["note"]
+
+
 def test_load_records_later_dir_replaces_same_key(tmp_path):
     tag = "bist-r16-e2"
     write_run(tmp_path, tag, [record("BM-SL-01", outcome="WATCH"), record("BM-SL-02")])
@@ -242,6 +316,9 @@ def test_html_is_standalone_and_marks_delivered(tmp_path):
     assert "not run" in page
     assert 'href="/"' in page
     assert "WSP compared within this family" in page
+    assert f"{len(bm.MODELS)} models" in page and "Seven models" not in page
+    assert "repeats per question: 1" in page
+    assert "harness+model" in page  # the acceptance reading is disclosed
     assert "every number recomputed from records.jsonl" in page.lower()
     assert benchmark_set.SEALED_SHA256 in page
     assert "Outcome match by category" in page
@@ -325,6 +402,8 @@ def test_latest_path_env_override_and_newest(tmp_path, monkeypatch):
     assert benchmark.latest_path(tmp_path) == new
     chosen = tmp_path / "elsewhere.json"
     monkeypatch.setenv("BIST_BENCHMARK", str(chosen))
+    assert benchmark.latest_path(tmp_path) is None  # set but missing: nothing to show
+    chosen.write_text("{}", encoding="utf-8")
     assert benchmark.latest_path(tmp_path) == chosen
 
 

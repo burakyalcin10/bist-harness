@@ -1,17 +1,26 @@
 """CSE-481 Engineering Economics — Educational use only. Not investment advice.
 
 The presentation benchmark report (K-154): the records ``scripts/run_benchmark.py`` wrote for
-the seven-model lineup become one ``benchmark.json``, rendered as Markdown and as a
-standalone html page (inline CSS, system fonts, no external URL; the local UI serves it).
+the model lineup (``benchmark_models.MODELS``) become one ``benchmark.json``, rendered as
+Markdown and as a standalone html page (inline CSS, system fonts, no external URL; the local
+UI serves it).
 
     uv run python -m bist_harness.eval.benchmark build <run_dir> [--docs]
 
 ``build`` reads ``<run_dir>/<model_dir(tag)>/eval-*/records.jsonl`` for every model of
 ``benchmark_models.MODELS`` (a later ``eval-*`` directory replaces the same experiment,
-question and repeat) and keeps the experiment D records. Every number is recomputed from
-those records with ``eval/metrics.py``; a run's own ``summary.json`` only gives the
-endpoint label and the ``--today`` date. A model without records is ``not_run``; one with
-fewer D records than the sealed set has questions is ``partial``.
+question and repeat) and keeps the experiment D records of the sealed set. Every number is
+recomputed from those records with ``eval/metrics.py``; a run's own ``summary.json`` only
+gives the endpoint label, the ``--today`` date and the repeats. A model without records is
+``not_run``; one with fewer D records than the sealed set has questions is ``partial``.
+
+Only the sealed set counts. An ``eval-*`` directory whose summary names another question set
+(``config.question_set_sha256`` other than ``benchmark_set.SEALED_SHA256``) is left out
+whole, so it cannot replace sealed-set records. A directory without a summary (a run still
+writing, or one that stopped) is kept. Every record is then checked against the sealed set
+itself: its ``question_id`` must be a sealed question and its question text and expectation
+must equal that question's, else it is left out. What was left out is said in the model's
+``note`` (shown under its group table).
 
 Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a dash):
 
@@ -23,12 +32,19 @@ Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a da
 * ``ticker_from_name``: the model's own ticker (``metrics.raw_intent``, before grounding)
   equals the expected one / non-guard records with an intent whose question expects a
   ticker but does not write its code (whole word, case-sensitive: "Aselsan" lacks "ASELS").
-* ``sector_argument``: the model's own sector equals the expected one / non-guard records
-  with an intent whose question expects a sector.
+* ``sector_argument``: the model's own sector names the expected sector group as the
+  harness's one resolver of sector names reads it (``data.peers.sector_group``: case,
+  Turkish names and parts of a group name resolve; an empty or unresolvable sector is a
+  miss) / non-guard records with an intent whose question expects a sector.
+  Records without a parsed intent leave the scenario, ticker and sector denominators, as in
+  ``metrics.summarize_experiment``; they show in the errors and the outcome match.
 * ``rejected_calls``: rejected / proposed model tool calls (``metrics.wrong_calls``).
 * ``explanation_acceptance``: model-written answers / (model-written + explanation
-  fallbacks), as the earlier comparisons (``scripts/_tables.acceptance``); an answer the
-  harness framed around the model's accepted text (``harness+model``) is model-written.
+  fallbacks), like ``scripts/_tables.acceptance`` except that a research answer whose checked
+  model interpretation was shown (``answer_by == "harness+model"``) also counts as
+  model-written; the earlier tables, written before research answers, counted only
+  ``"model"``. ``machine.answer_by`` gives ``harness+model`` only when the interpretation was
+  not a fallback, so the two never overlap.
 * ``shown_unsupported_numbers``: unsupported / written numbers and dates of the shown
   model-written text (``metrics.answer_numbers``).
 
@@ -50,6 +66,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
+from bist_harness.data import peers
 from bist_harness.eval import benchmark_models, benchmark_set
 from bist_harness.eval.metrics import (
     ANALYSIS,
@@ -88,28 +105,85 @@ _IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:
 
 
 # --- records -------------------------------------------------------------------------------
-def load_records(model_path: Path) -> list[dict]:
-    """Every record under ``model_path/eval-*/records.jsonl``; a later directory replaces
-    the same (experiment, question_id, repeat). Empty when nothing was run."""
+def _config(run: Path) -> dict | None:
+    """The ``config`` of a run's summary, or None when it has none (yet)."""
+    try:
+        return json.loads((run / "summary.json").read_text(encoding="utf-8")).get("config") or {}
+    except (OSError, ValueError):
+        return None
+
+
+def _runs(model_path: Path, sha256: str | None) -> tuple[list[dict], list[dict], Counter]:
+    """(records, configs of the runs read, runs left out or unsummarised by kind).
+
+    With ``sha256``, a run whose summary names another question set is left out
+    (``"other_set"``); a run without a summary is read and counted (``"no_summary"``). A
+    later directory replaces the same (experiment, question_id, repeat).
+    """
     latest: dict[tuple, dict] = {}
+    configs: list[dict] = []
+    skipped: Counter = Counter()
     for path in sorted(Path(model_path).glob("eval-*/records.jsonl")):
+        config = _config(path.parent)
+        if config is None:
+            skipped["no_summary"] += 1
+        elif sha256 is not None and config.get("question_set_sha256") != sha256:
+            skipped["other_set"] += 1
+            continue
+        else:
+            configs.append(config)
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
                 latest[(r["experiment"], r["question_id"], r["repeat"])] = r
-    return list(latest.values())
+    return list(latest.values()), configs, skipped
 
 
-def _summaries(model_path: Path) -> list[dict]:
-    """The ``config`` of each run summary, oldest directory first."""
-    configs = []
-    for path in sorted(Path(model_path).glob("eval-*/summary.json")):
-        try:
-            config = json.loads(path.read_text(encoding="utf-8")).get("config") or {}
-        except (OSError, ValueError):
-            continue
-        configs.append(config)
-    return configs
+def load_records(model_path: Path, *, sha256: str | None = None) -> list[dict]:
+    """Every record under ``model_path/eval-*/records.jsonl``; a later directory replaces
+    the same (experiment, question_id, repeat). With ``sha256``, runs whose summary names
+    another question set are left out. Empty when nothing was run."""
+    return _runs(model_path, sha256)[0]
+
+
+def _sealed(records: list[dict], questions: dict[str, dict]) -> tuple[list[dict], Counter]:
+    """The records of sealed questions whose text and expectation are the sealed ones."""
+    kept: list[dict] = []
+    dropped: Counter = Counter()
+    for r in records:
+        q = questions.get(r.get("question_id"))
+        if q is None:
+            dropped["outside"] += 1
+        elif r.get("question") != q["question"] or r.get("expected") != q["expected"]:
+            dropped["differs"] += 1
+        else:
+            kept.append(r)
+    return kept, dropped
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _note(skipped: Counter, dropped: Counter) -> str | None:
+    parts = []
+    if skipped["other_set"]:
+        parts.append(f"{_plural(skipped['other_set'], 'run')} of another question set left out")
+    if skipped["no_summary"]:
+        parts.append(
+            f"{_plural(skipped['no_summary'], 'run')} without a summary (still writing or "
+            "stopped); its records checked question by question against the sealed set"
+        )
+    if dropped["outside"]:
+        parts.append(
+            f"{_plural(dropped['outside'], 'record')} of a question outside the sealed set left out"
+        )
+    if dropped["differs"]:
+        parts.append(
+            f"{_plural(dropped['differs'], 'record')} whose question text or expectation "
+            "differs from the sealed set left out"
+        )
+    return "; ".join(parts) or None
 
 
 def _has_address(text: str) -> bool:
@@ -147,6 +221,14 @@ def _raw(record: dict, key: str) -> object:
     return (raw_intent(record) or {}).get(key)
 
 
+def _same_sector(raw: object, expected: str) -> bool:
+    """The model's sector names the expected group (``peers.sector_group``)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    group = peers.sector_group(raw)
+    return group is not None and group == peers.sector_group(expected)
+
+
 def model_metrics(records: list[dict]) -> dict:
     """The benchmark metrics of one model's D records (see the module docstring)."""
     summary = summarize_experiment(records)
@@ -171,7 +253,8 @@ def model_metrics(records: list[dict]) -> dict:
             sum(1 for r in by_name if _raw(r, "ticker") == r["expected"]["ticker"]), len(by_name)
         ),
         "sector_argument": _kn(
-            sum(1 for r in sectors if _raw(r, "sector") == r["expected"]["sector"]), len(sectors)
+            sum(1 for r in sectors if _same_sector(_raw(r, "sector"), r["expected"]["sector"])),
+            len(sectors),
         ),
         "rejected_calls": _kn(summary["rejected_calls"], summary["proposed_calls"]),
         "explanation_acceptance": _kn(written, written + fallbacks),
@@ -204,17 +287,22 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
     """The ``benchmark.json`` object of ``run_dir``."""
     run_dir = Path(run_dir)
     questions = benchmark_set.load()
+    sealed = {q["id"]: q for q in questions}
     categories = {q["id"]: q["category"] for q in questions}
     order = list(dict.fromkeys(q["category"] for q in questions))
     todays: set[str] = set()
+    repeats: set[str] = set()
     groups = []
     for gid, label in benchmark_models.GROUPS.items():
         rows = []
         for entry in (m for m in benchmark_models.MODELS if m.group == gid):
             path = run_dir / benchmark_models.model_dir(entry.tag)
-            records = [r for r in load_records(path) if r.get("experiment") == EXPERIMENT]
-            configs = _summaries(path)
+            found, configs, skipped = _runs(path, benchmark_set.SEALED_SHA256)
+            records, dropped = _sealed(
+                [r for r in found if r.get("experiment") == EXPERIMENT], sealed
+            )
             todays.update(c["today"] for c in configs if isinstance(c.get("today"), str))
+            repeats.update(str(c["repeats"]) for c in configs if c.get("repeats") is not None)
             endpoint = next((c["endpoint"] for c in reversed(configs) if c.get("endpoint")), None)
             if not records:
                 status = "not_run"
@@ -233,6 +321,7 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
                     "records": len(records),
                     "metrics": model_metrics(records) if records else None,
                     "by_category": _by_category(records, categories, order),
+                    "note": _note(skipped, dropped),
                 }
             )
         groups.append({"id": gid, "label": label, "models": rows})
@@ -246,6 +335,7 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
         },
         "harness_version": HARNESS_VERSION,
         "today": ", ".join(sorted(todays)) or None,
+        "repeats": ", ".join(sorted(repeats)) or None,
         "generated_at": (now or datetime.now(UTC)).isoformat(timespec="seconds"),
         "run_dir": _repo_relative(run_dir),
         "groups": groups,
@@ -277,13 +367,21 @@ DEFINITIONS = (
     (
         "Ticker from name",
         "the model's own ticker, before the harness grounds it, on questions that name the "
-        "company but not its code.",
+        "company but not its code; records with a parsed intent.",
     ),
-    ("Sector argument", "the model's own sector on questions that name a sector."),
+    (
+        "Sector argument",
+        "the model's own sector, before grounding, names the expected sector group as the "
+        "harness's sector resolver reads it (case and Turkish names count; another or no "
+        "group is a miss), on questions that name a sector; records with a parsed intent.",
+    ),
     ("Rejected calls", "rejected / proposed model tool calls (lower is better)."),
     (
         "Explanation acceptance",
-        "model-written answers / (model-written answers + explanation fallbacks).",
+        "model-written answers / (model-written answers + explanation fallbacks). A "
+        "research answer whose checked model interpretation was shown "
+        '(answer_by "harness+model") counts as model-written; the earlier tables counted '
+        "only fully model-written answers.",
     ),
     (
         "Unsupported numbers",
@@ -336,8 +434,8 @@ def _sources(bench: dict) -> list[str]:
     return [
         f"Question set: {qs['path']}, {qs['questions']} questions ({cats}); "
         f"SHA-256 {qs['sha256']} (sealed before any model saw it).",
-        f"Run directory: {bench['run_dir']}; experiment {EXPERIMENT}, one repeat; "
-        f"today {bench['today'] or DASH}.",
+        f"Run directory: {bench['run_dir']}; experiment {EXPERIMENT}; repeats per question: "
+        f"{bench['repeats'] or DASH}; today {bench['today'] or DASH}.",
         f"Harness version: {bench['harness_version']}. Generated at {bench['generated_at']}.",
         "Every number recomputed from records.jsonl with eval/metrics.py; nothing typed by hand.",
     ]
@@ -345,6 +443,18 @@ def _sources(bench: dict) -> list[str]:
 
 def _endpoints(bench: dict) -> list[tuple[str, str]]:
     return [(m["tag"], m["endpoint"]) for m in _models(bench) if m["endpoint"]]
+
+
+def _lede(bench: dict) -> str:
+    return (
+        f"{len(_models(bench))} models, one sealed {bench['question_set']['questions']}-question "
+        f"set, the unchanged harness (experiment {EXPERIMENT}). Each rate is k / n (percent); "
+        f"{DASH} means no eligible record; ↓ means lower is better."
+    )
+
+
+def _notes(group: dict) -> list[tuple[str, str]]:
+    return [(m["tag"], m["note"]) for m in group["models"] if m.get("note")]
 
 
 # --- markdown ------------------------------------------------------------------------------
@@ -357,9 +467,7 @@ def render_markdown(bench: dict) -> str:
     out = [
         f"# {bench['title']}",
         "",
-        f"Seven models, one sealed {questions}-question set, the unchanged harness "
-        f"(experiment {EXPERIMENT}). Each rate is k / n (percent); {DASH} means no eligible "
-        "record; ↓ means lower is better.",
+        _lede(bench),
     ]
     for group in bench["groups"]:
         out += ["", f"## {group['label']}", ""]
@@ -369,6 +477,10 @@ def render_markdown(bench: dict) -> str:
             name = f"`{m['tag']}`" + (" **delivered**" if m["delivered"] else "")
             cells = [name, m["role"], _records_cell(m, questions)]
             out.append(_md_row(cells + [_cell(m, key) for key, _ in COLUMNS]))
+        notes = _notes(group)
+        if notes:
+            out.append("")
+            out += [f"- Note on `{tag}`: {note}." for tag, note in notes]
     models = _models(bench)
     out += ["", "## Outcome match by category", ""]
     heads = [f"`{m['tag']}`" + (" (delivered)" if m["delivered"] else "") for m in models]
@@ -461,6 +573,7 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margi
 dt { font-weight: 600; }
 dd { margin: 0; color: var(--muted); }
 .sources { margin: 0; padding-left: 20px; color: var(--muted); }
+.notes { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
 .sources li { margin: 4px 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   body { padding-top: 20px; }
@@ -510,10 +623,7 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
     parts += [
         '<p class="kicker">CSE-481 · Engineering Economics</p>',
         f"<h1>{_e(bench['title'])}</h1>",
-        f'<p class="lede">Seven models, one sealed {questions}-question set, the unchanged '
-        f"harness (experiment {EXPERIMENT}). Each rate is k / n (percent); {DASH} means no "
-        "eligible record; ↓ means lower is better. Educational use only; not investment "
-        "advice.</p>",
+        f'<p class="lede">{_e(_lede(bench))} Educational use only; not investment advice.</p>',
     ]
     head = ["Model", "Records", *(_e(h) for _, h in COLUMNS)]
     for group in bench["groups"]:
@@ -525,6 +635,13 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
             rows.append(f"<tr{cls}>{_model_th(m)}{''.join(cells)}</tr>")
         parts.append(f"<h2>{_e(group['label'])}</h2>")
         parts.append(_table(group["label"], head, rows))
+        notes = _notes(group)
+        if notes:
+            parts.append('<ul class="notes">')
+            parts += [
+                f"<li>Note on <code>{_e(tag)}</code>: {_e(note)}.</li>" for tag, note in notes
+            ]
+            parts.append("</ul>")
     models = _models(bench)
     cat_head = ["Category"] + [
         f"<code>{_e(m['tag'])}</code>" + (" (delivered)" if m["delivered"] else "") for m in models
@@ -550,10 +667,11 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
 
 # --- discovery and the command -------------------------------------------------------------
 def latest_path(runs_root: Path) -> Path | None:
-    """``BIST_BENCHMARK`` when set, else the newest ``benchmark-*/benchmark.json``."""
+    """``BIST_BENCHMARK`` when set (None when that file is missing), else the newest
+    ``benchmark-*/benchmark.json``."""
     chosen = os.environ.get(ENV)
     if chosen:
-        return Path(chosen)
+        return Path(chosen) if Path(chosen).is_file() else None
     found = list(Path(runs_root).glob("benchmark-*/benchmark.json"))
     if not found:
         return None
