@@ -204,6 +204,49 @@ def test_records_outside_the_sealed_set_are_left_out(tmp_path):
     assert "1 record of a question outside the sealed set left out" in m["note"]
 
 
+def test_records_with_the_model_unreachable_never_count(tmp_path):
+    # every question hit a sleeping server: "not run", never 0 %
+    write_run(tmp_path, "bist-r16-e2", full_set(outcome="MODEL_UNAVAILABLE"))
+    # a good run, then a resume while the server slept: the good records stay
+    write_run(tmp_path, "bist-r32-e3", full_set(outcome="WATCH"))
+    write_run(
+        tmp_path, "bist-r32-e3", full_set(outcome="MODEL_UNAVAILABLE"), stamp="20261129T020000Z"
+    )
+    # a run that lost the server part-way: partial over the answered questions
+    write_run(
+        tmp_path,
+        "bist-base-9b",
+        full_set(outcome="WATCH")[:20] + full_set(outcome="MODEL_UNAVAILABLE")[20:],
+    )
+    bench = benchmark.build(tmp_path)
+    down = model(bench, "bist-r16-e2")
+    assert down["status"] == "not_run" and down["records"] == 0 and down["metrics"] is None
+    assert "36 records with the model unreachable left out" in down["note"]
+    resumed = model(bench, "bist-r32-e3")
+    assert resumed["status"] == "ok" and resumed["records"] == 36
+    assert resumed["metrics"]["outcome_match"]["k"] == 30  # the good run's WATCH records
+    assert "36 records with the model unreachable left out" in resumed["note"]
+    cut = model(bench, "bist-base-9b")
+    assert cut["status"] == "partial" and cut["records"] == 20
+    assert "16 records with the model unreachable left out" in cut["note"]
+    for text in (benchmark.render_markdown(bench), benchmark.render_html(bench)):
+        assert "model unreachable left out" in text
+    assert benchmark.load_records(tmp_path / bm.model_dir("bist-r16-e2")) == []
+
+
+def test_unreadable_record_lines_are_skipped_and_counted(tmp_path):
+    out = write_run(tmp_path, "bist-r16-e2", full_set(outcome="WATCH"), summary=False)
+    with (out / "records.jsonl").open("ab") as handle:
+        handle.write(b"[1, 2]\n")  # parseable, but not a record
+        handle.write(b'{"experiment": "D"}\n')  # a dict without the record key
+        # a run killed mid-write: the last line stops inside a two-byte character
+        handle.write('{"experiment": "D", "question": "ş'.encode()[:-1])
+    m = model(benchmark.build(tmp_path), "bist-r16-e2")
+    assert m["status"] == "ok" and m["records"] == 36
+    assert "3 unreadable record lines skipped" in m["note"]
+    assert len(benchmark.load_records(tmp_path / bm.model_dir("bist-r16-e2"))) == 36
+
+
 def test_load_records_later_dir_replaces_same_key(tmp_path):
     tag = "bist-r16-e2"
     write_run(tmp_path, tag, [record("BM-SL-01", outcome="WATCH"), record("BM-SL-02")])
@@ -335,6 +378,51 @@ def test_html_is_standalone_and_marks_delivered(tmp_path):
     assert "href=" not in benchmark.render_html(_bench(tmp_path / "again"))
 
 
+def test_lede_counts_the_models_actually_run(tmp_path):
+    bench = _bench(tmp_path)  # two models with records
+    total = len(bm.MODELS)
+    for text in (benchmark.render_markdown(bench), benchmark.render_html(bench)):
+        assert f"2 of {total} models run" in text
+    empty = benchmark.build(tmp_path / "empty")
+    assert f"0 of {total} models run" in benchmark.render_markdown(empty)
+
+
+def test_category_tables_keep_the_groups_apart(tmp_path):
+    bench = _bench(tmp_path)
+    md, page = benchmark.render_markdown(bench), benchmark.render_html(bench)
+    nine, small = (g for g in bench["groups"])
+    for text, tag in ((md, "`{}`"), (page, "<code>{}</code>")):
+        section = text.split("Outcome match by category", 1)[1].split("Definitions", 1)[0]
+        first, second = section.split(small["label"], 1)
+        assert nine["label"] in first
+        for m in nine["models"]:
+            assert tag.format(m["tag"]) in first and tag.format(m["tag"]) not in second
+        for m in small["models"]:
+            assert tag.format(m["tag"]) in second and tag.format(m["tag"]) not in first
+
+
+def test_both_renders_carry_the_build_fingerprint(tmp_path):
+    bench = _bench(tmp_path)
+    for text in (benchmark.render_markdown(bench), benchmark.render_html(bench)):
+        assert bench["generated_at"] in text and bench["run_dir"] in text
+
+
+@pytest.mark.parametrize(
+    "bench",
+    [
+        {},
+        {"title": "x", "groups": "not a list"},
+        {"title": "x", "question_set": {"questions": 36}, "groups": [{"models": [{}]}]},
+    ],
+)
+def test_readable_rejects_a_benchmark_of_the_wrong_shape(bench):
+    assert benchmark.readable(bench) is False
+
+
+def test_readable_accepts_a_built_benchmark(tmp_path):
+    assert benchmark.readable(_bench(tmp_path)) is True
+
+
 def test_html_escapes_text(tmp_path):
     bench = _bench(tmp_path)
     bench["groups"][0]["models"][0]["endpoint"] = "<b>label</b>"
@@ -430,3 +518,29 @@ def test_cli_build_writes_json_and_docs(tmp_path, monkeypatch):
     md = (docs / "2026-11-29-model-benchmark.md").read_text(encoding="utf-8")
     page = (docs / "2026-11-29-model-benchmark.html").read_text(encoding="utf-8")
     assert "3 / 4 (75.0%)" in md and "3 / 4 (75.0%)" in page
+    assert benchmark.docs_paths() == (
+        docs / "2026-11-29-model-benchmark.md",
+        docs / "2026-11-29-model-benchmark.html",
+    )
+
+
+def test_docs_build_keeps_the_hand_written_reading(tmp_path, monkeypatch):
+    run_dir = tmp_path / "benchmark-x"
+    write_run(run_dir, "bist-r16-e2", known_records())
+    docs = tmp_path / "docs-results"
+    docs.mkdir()
+    monkeypatch.setattr(benchmark, "DOCS_DIR", docs)
+    md_path = docs / "2026-11-29-model-benchmark.md"
+    reading = f"{benchmark.READING_MARK}\n\n## Okuma\n\nTeslim edilen model 3 / 4 (75.0%).\n"
+    md_path.write_text("# an older build\n\nold tables\n\n" + reading, encoding="utf-8")
+    for _ in range(2):  # a later build, and one more: the reading stays, once
+        assert benchmark.main(["build", str(run_dir), "--docs"]) == 0
+        md = md_path.read_text(encoding="utf-8")
+        assert "old tables" not in md and md.count("## Sources") == 1
+        assert md.endswith(reading) and md.count(benchmark.READING_MARK) == 1
+        assert md.index("## Sources") < md.index(benchmark.READING_MARK)
+    page = (docs / "2026-11-29-model-benchmark.html").read_text(encoding="utf-8")
+    assert "Okuma" not in page and benchmark.READING_MARK not in page
+    md_path.write_text("# no reading here\n", encoding="utf-8")
+    assert benchmark.main(["build", str(run_dir), "--docs"]) == 0
+    assert benchmark.READING_MARK not in md_path.read_text(encoding="utf-8")

@@ -7,6 +7,9 @@ UI serves it).
 
     uv run python -m bist_harness.eval.benchmark build <run_dir> [--docs]
 
+``--docs`` rewrites the docs/results md and html; a hand-written reading in the md, from the
+``READING_MARK`` line to the end of the file, is kept after the regenerated tables.
+
 ``build`` reads ``<run_dir>/<model_dir(tag)>/eval-*/records.jsonl`` for every model of
 ``benchmark_models.MODELS`` (a later ``eval-*`` directory replaces the same experiment,
 question and repeat) and keeps the experiment D records of the sealed set. Every number is
@@ -19,8 +22,12 @@ Only the sealed set counts. An ``eval-*`` directory whose summary names another 
 whole, so it cannot replace sealed-set records. A directory without a summary (a run still
 writing, or one that stopped) is kept. Every record is then checked against the sealed set
 itself: its ``question_id`` must be a sealed question and its question text and expectation
-must equal that question's, else it is left out. What was left out is said in the model's
-``note`` (shown under its group table).
+must equal that question's, else it is left out. A record with the outcome
+``MODEL_UNAVAILABLE`` (the server could not be reached) is never counted and is left out
+before the dedupe, so a model whose only records are such is ``not_run`` and a resume while
+the server slept cannot replace a good record. A line that does not parse as a record (a run
+killed mid-write) is skipped. What was left out is said in the model's ``note`` (shown under
+its group table).
 
 Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a dash):
 
@@ -76,11 +83,15 @@ from bist_harness.eval.metrics import (
     raw_intent,
     summarize_experiment,
 )
-from bist_harness.harness.machine import HARNESS_VERSION
+from bist_harness.harness.machine import HARNESS_VERSION, MODEL_UNAVAILABLE
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCS_DIR = ROOT / "docs" / "results"
 DOCS_NAME = "2026-11-29-model-benchmark"
+# the hand-written Turkish reading of the md: from this line to the end of the existing file,
+# kept by a later ``build --docs`` after the regenerated tables (the html has no reading)
+READING_MARK = "<!-- okuma: elle yazıldı -->"
+_KEY = ("experiment", "question_id", "repeat")
 TITLE = "BIST Harness model benchmark"
 EXPERIMENT = "D"
 REFUSED = ("REFUSED_ADVICE", "OUT_OF_SCOPE")
@@ -143,16 +154,31 @@ def _runs(
             continue
         else:
             configs.append(config)
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
+        # a run killed mid-write can stop inside a character: decode leniently, the broken
+        # line then fails to parse and is counted below
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
                 r = json.loads(line)
-                if experiment is not None and r.get("experiment") != experiment:
-                    continue
-                reason = _mismatch(r, questions) if questions is not None else None
-                if reason:
-                    dropped[reason] += 1
-                    continue
-                latest[(r["experiment"], r["question_id"], r["repeat"])] = r
+            except (ValueError, RecursionError):
+                r = None
+            if not isinstance(r, dict) or any(k not in r for k in _KEY):
+                dropped["unreadable"] += 1
+                continue
+            if experiment is not None and r.get("experiment") != experiment:
+                continue
+            # the server was unreachable: no answer of the model, so never counted, and
+            # dropped before the dedupe so a resume while the server slept cannot replace a
+            # good record
+            if r.get("outcome") == MODEL_UNAVAILABLE:
+                dropped["unavailable"] += 1
+                continue
+            reason = _mismatch(r, questions) if questions is not None else None
+            if reason:
+                dropped[reason] += 1
+                continue
+            latest[tuple(r[k] for k in _KEY)] = r
     return list(latest.values()), configs, skipped, dropped
 
 
@@ -195,6 +221,16 @@ def _note(skipped: Counter, dropped: Counter) -> str | None:
         parts.append(
             f"{_plural(dropped['differs'], 'record')} whose question text or expectation "
             "differs from the sealed set left out"
+        )
+    if dropped["unavailable"]:
+        parts.append(
+            f"{_plural(dropped['unavailable'], 'record')} with the model unreachable left out "
+            "(the server could not be reached; never counted as an answer)"
+        )
+    if dropped["unreadable"]:
+        parts.append(
+            f"{_plural(dropped['unreadable'], 'unreadable record line')} skipped (a run "
+            "stopped mid-write, or a line that is not a record)"
         )
     return "; ".join(parts) or None
 
@@ -458,8 +494,11 @@ def _endpoints(bench: dict) -> list[tuple[str, str]]:
 
 
 def _lede(bench: dict) -> str:
+    models = _models(bench)
+    run = sum(1 for m in models if m["status"] != "not_run")
     return (
-        f"{len(_models(bench))} models, one sealed {bench['question_set']['questions']}-question "
+        f"{run} of {len(models)} models run, one sealed "
+        f"{bench['question_set']['questions']}-question "
         f"set, the unchanged harness (experiment {EXPERIMENT}). Each rate is k / n (percent); "
         f"{DASH} means no eligible record; ↓ means lower is better."
     )
@@ -493,13 +532,15 @@ def render_markdown(bench: dict) -> str:
         if notes:
             out.append("")
             out += [f"- Note on `{tag}`: {note}." for tag, note in notes]
-    models = _models(bench)
-    out += ["", "## Outcome match by category", ""]
-    heads = [f"`{m['tag']}`" + (" (delivered)" if m["delivered"] else "") for m in models]
-    out.append(_md_row(["Category", *heads]))
-    out.append("|" + " --- |" * (1 + len(models)))
-    for cat in bench["question_set"]["by_category"]:
-        out.append(_md_row([cat, *(_category_cell(m, cat) for m in models)]))
+    out += ["", "## Outcome match by category"]
+    for group in bench["groups"]:  # one table per group: 9B and 0.8B are never side by side
+        models = group["models"]
+        out += ["", f"### {group['label']}", ""]
+        heads = [f"`{m['tag']}`" + (" (delivered)" if m["delivered"] else "") for m in models]
+        out.append(_md_row(["Category", *heads]))
+        out.append("|" + " --- |" * (1 + len(models)))
+        for cat in bench["question_set"]["by_category"]:
+            out.append(_md_row([cat, *(_category_cell(m, cat) for m in models)]))
     out += ["", "## Definitions", ""]
     out += [f"- **{name}**: {text}" for name, text in DEFINITIONS]
     out += ["", "## Sources", ""]
@@ -548,6 +589,7 @@ h2 {
   margin: 40px 0 12px; padding-top: 14px; border-top: 2px solid var(--gold);
   font-size: 20px; line-height: 1.3;
 }
+h3 { margin: 22px 0 8px; font-size: 16px; line-height: 1.3; }
 .lede { max-width: 72ch; margin: 0; color: var(--muted); }
 .scroll {
   overflow-x: auto; border: 1px solid var(--rule); background: var(--surface);
@@ -654,18 +696,22 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
                 f"<li>Note on <code>{_e(tag)}</code>: {_e(note)}.</li>" for tag, note in notes
             ]
             parts.append("</ul>")
-    models = _models(bench)
-    cat_head = ["Category"] + [
-        f"<code>{_e(m['tag'])}</code>" + (" (delivered)" if m["delivered"] else "") for m in models
-    ]
-    cat_rows = [
-        f'<tr><th scope="row">{_e(cat)}</th>'
-        + "".join(_td(_category_cell(m, cat)) for m in models)
-        + "</tr>"
-        for cat in bench["question_set"]["by_category"]
-    ]
     parts.append("<h2>Outcome match by category</h2>")
-    parts.append(_table("Outcome match by question category, every model", cat_head, cat_rows))
+    for group in bench["groups"]:  # one table per group: 9B and 0.8B are never side by side
+        models = group["models"]
+        cat_head = ["Category"] + [
+            f"<code>{_e(m['tag'])}</code>" + (" (delivered)" if m["delivered"] else "")
+            for m in models
+        ]
+        cat_rows = [
+            f'<tr><th scope="row">{_e(cat)}</th>'
+            + "".join(_td(_category_cell(m, cat)) for m in models)
+            + "</tr>"
+            for cat in bench["question_set"]["by_category"]
+        ]
+        parts.append(f"<h3>{_e(group['label'])}</h3>")
+        caption = f"Outcome match by question category, {group['label']}"
+        parts.append(_table(caption, cat_head, cat_rows))
     parts.append("<h2>Definitions</h2><dl>")
     parts += [f"<dt>{_e(name)}</dt><dd>{_e(text)}</dd>" for name, text in DEFINITIONS]
     parts.append('</dl><h2>Sources</h2><ul class="sources">')
@@ -677,7 +723,40 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
     return "\n".join(parts) + "\n"
 
 
+def readable(bench: object) -> bool:
+    """Does ``bench`` have the shape ``build`` writes, so that both renderers can show it? A
+    parseable file of another shape (keys missing, wrong types) is treated as no results."""
+    if not isinstance(bench, dict):
+        return False
+    try:
+        render_markdown(bench)
+        render_html(bench)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, ZeroDivisionError):
+        return False
+    return True
+
+
 # --- discovery and the command -------------------------------------------------------------
+def docs_paths() -> tuple[Path, Path]:
+    """The docs/results Markdown and html of the benchmark (``build --docs`` writes them;
+    ``scripts/build_submission.py`` copies them)."""
+    return DOCS_DIR / f"{DOCS_NAME}.md", DOCS_DIR / f"{DOCS_NAME}.html"
+
+
+def _with_reading(text: str, existing: Path) -> str:
+    """``text`` followed by the hand-written reading of ``existing`` (from the
+    ``READING_MARK`` line to its end), when it has one."""
+    try:
+        lines = existing.read_text(encoding="utf-8").splitlines(keepends=True)
+    except OSError:
+        return text
+    for i, line in enumerate(lines):
+        if line.strip() == READING_MARK:
+            kept = "".join(lines[i:])
+            return text + "\n" + kept + ("" if kept.endswith("\n") else "\n")
+    return text
+
+
 def latest_path(runs_root: Path) -> Path | None:
     """``BIST_BENCHMARK`` when set (None when that file is missing), else the newest
     ``benchmark-*/benchmark.json``."""
@@ -703,9 +782,10 @@ def main(argv: list[str] | None = None) -> int:
     target.write_text(json.dumps(bench, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {_repo_relative(target)}")
     if args.docs:
-        DOCS_DIR.mkdir(parents=True, exist_ok=True)
-        for suffix, text in ((".md", render_markdown(bench)), (".html", render_html(bench))):
-            path = DOCS_DIR / f"{DOCS_NAME}{suffix}"
+        md_path, html_path = docs_paths()
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md = _with_reading(render_markdown(bench), md_path)
+        for path, text in ((md_path, md), (html_path, render_html(bench))):
             path.write_text(text, encoding="utf-8", newline="\n")
             print(f"wrote {_repo_relative(path)}")
     return 0

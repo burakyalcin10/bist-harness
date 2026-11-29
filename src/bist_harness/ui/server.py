@@ -306,9 +306,10 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
-        return data if isinstance(data, dict) else None
+        # a parseable file of another shape is no results too, never a raw 500
+        return data if benchmark.readable(data) else None
 
     def _benchmark_api(self) -> None:
         bench = self._benchmark()

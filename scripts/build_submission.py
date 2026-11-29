@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import html
 import ipaddress
 import json
 import re
@@ -343,6 +344,37 @@ def knowledge_base(inp: Inputs) -> dict:
     }
 
 
+def _same_benchmark_build(bench_file: Path, docs: list[Path]) -> None:
+    """Refuse unless every benchmark doc to be copied comes from the build that wrote
+    ``bench_file``: the json's ``generated_at`` (new on every build) and ``run_dir`` must both
+    appear in each doc's text (its "Sources" lines carry them)."""
+    if not docs:
+        return
+    try:
+        bench = json.loads(bench_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        bench = None
+    stamp = bench.get("generated_at") if isinstance(bench, dict) else None
+    run_dir = bench.get("run_dir") if isinstance(bench, dict) else None
+    if not (isinstance(stamp, str) and stamp and isinstance(run_dir, str) and run_dir):
+        raise SubmissionRefused(
+            "Refusing to build the submission: the benchmark json has no generated_at and "
+            "run_dir, so its docs/results md and html cannot be matched to it; run "
+            "`python -m bist_harness.eval.benchmark build <run_dir> --docs`. Nothing was "
+            "published."
+        )
+    for doc in docs:
+        text = doc.read_text(encoding="utf-8", errors="replace")
+        if not all(v in text or html.escape(v, quote=True) in text for v in (stamp, run_dir)):
+            raise SubmissionRefused(
+                f"Refusing to build the submission: the docs/results benchmark {doc.name} is "
+                f"not from the build of {run_dir} generated at {stamp}, so the package would "
+                "ship numbers that differ between the json and the docs; run "
+                f"`python -m bist_harness.eval.benchmark build {run_dir} --docs`. Nothing was "
+                "published."
+            )
+
+
 def _stage(stage: Path, inp: Inputs) -> dict:
     def copy(src: Path, _stage: Path, rel: str) -> None:
         # a check-only run scans text only: binaries are neither copied nor hashed
@@ -364,13 +396,18 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     _copy(Path(inp.study_file), stage, f"reference/{Path(inp.study_file).name}")
     # reference/benchmark: the model benchmark, when one exists (its absence is not an error)
     if inp.benchmark_file is not None and Path(inp.benchmark_file).is_file():
+        docs = [
+            (Path(src), name)
+            for src, name in (
+                (inp.benchmark_md, "model-benchmark.md"),
+                (inp.benchmark_html, "model-benchmark.html"),
+            )
+            if src is not None and Path(src).is_file()
+        ]
+        _same_benchmark_build(Path(inp.benchmark_file), [src for src, _ in docs])
         copy(Path(inp.benchmark_file), stage, "reference/benchmark/benchmark.json")
-        for src, name in (
-            (inp.benchmark_md, "model-benchmark.md"),
-            (inp.benchmark_html, "model-benchmark.html"),
-        ):
-            if src is not None and Path(src).is_file():
-                copy(Path(src), stage, f"reference/benchmark/{name}")
+        for src, name in docs:
+            copy(src, stage, f"reference/benchmark/{name}")
     # finetune
     run = json.loads((inp.run_dir / "run.json").read_text(encoding="utf-8"))
     counts = {}
@@ -612,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
             value = row.get(name)
             record[name] = None if value is None or value != value else str(value)
         records.append(record)
+    benchmark_md, benchmark_html = benchmark.docs_paths()
     inp = Inputs(
         repo=ROOT,
         finetune_dir=args.finetune_data,
@@ -627,8 +665,8 @@ def main(argv: list[str] | None = None) -> int:
         card=model_card.model_card(model_card.DEPLOYED_TAG, adapter_dir),
         study_file=server.study_results_path(),
         benchmark_file=benchmark.latest_path(ROOT / "runs"),
-        benchmark_md=ROOT / "docs" / "results" / "2026-11-29-model-benchmark.md",
-        benchmark_html=ROOT / "docs" / "results" / "2026-11-29-model-benchmark.html",
+        benchmark_md=benchmark_md,
+        benchmark_html=benchmark_html,
         commit=_git_commit(ROOT),
         secrets=_secrets(),
         allow_no_endpoint=args.allow_no_endpoint,

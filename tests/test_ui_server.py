@@ -977,6 +977,26 @@ def test_benchmark_page_without_results_says_so(live, tmp_path, monkeypatch):
     assert "unsafe-inline" not in headers["Content-Security-Policy"]
 
 
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {},
+        {"title": "x", "groups": "not a list"},
+        {"title": "x", "question_set": {"questions": 36}, "groups": [{"models": [{}]}]},
+    ],
+)
+def test_benchmark_of_the_wrong_shape_is_no_results(live, tmp_path, monkeypatch, shape):
+    path = tmp_path / "benchmark.json"
+    path.write_text(json.dumps(shape), encoding="utf-8")
+    monkeypatch.setenv("BIST_BENCHMARK", str(path))
+    lv = live()
+    assert lv.json("GET", "/api/benchmark") == (404, {"error": "no_benchmark"})
+    status, headers, body = lv.request("GET", "/benchmark")
+    page = body.decode("utf-8")
+    assert status == 200 and "No benchmark results yet." in page
+    assert "Error" not in page and "Traceback" not in page
+
+
 def test_benchmark_works_with_locked_model(live, tmp_path, monkeypatch):
     _benchmark_file(tmp_path, monkeypatch)
     lv = live(models=_model_choice(), lock_model=True)

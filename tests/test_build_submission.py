@@ -473,10 +473,51 @@ def test_scan_covers_the_study_file(inputs, tmp_path):
         bs.build(tmp_path / "submission", inputs)
 
 
+BENCH_AT, BENCH_RUN = "2026-11-29T20:00:00+00:00", "runs/benchmark-x"
+
+
+def _bench_doc(at: str = BENCH_AT, run: str = BENCH_RUN) -> str:
+    return f"# benchmark\n- Run directory: {run}; experiment D.\n- Generated at {at}.\n"
+
+
 def _benchmark_inputs(inputs, tmp_path):
-    inputs.benchmark_file = _w(tmp_path / "runs/benchmark-x/benchmark.json", '{"groups": []}')
-    inputs.benchmark_md = _w(tmp_path / "docs/model-benchmark.md", "# benchmark\n")
-    inputs.benchmark_html = _w(tmp_path / "docs/model-benchmark.html", "<h1>benchmark</h1>")
+    bench = {"groups": [], "generated_at": BENCH_AT, "run_dir": BENCH_RUN}
+    inputs.benchmark_file = _w(tmp_path / "runs/benchmark-x/benchmark.json", json.dumps(bench))
+    inputs.benchmark_md = _w(tmp_path / "docs/model-benchmark.md", _bench_doc())
+    inputs.benchmark_html = _w(
+        tmp_path / "docs/model-benchmark.html", f"<h1>benchmark</h1>\n<ul>{_bench_doc()}</ul>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("which", "doc"),
+    [
+        ("benchmark_md", _bench_doc(at="2026-11-29T18:00:00+00:00")),  # an older build
+        ("benchmark_html", _bench_doc(at="2026-11-29T18:00:00+00:00")),
+        ("benchmark_md", _bench_doc(run="runs/benchmark-other")),  # another run dir
+        ("benchmark_html", _bench_doc(run="runs/benchmark-other")),
+    ],
+)
+def test_benchmark_docs_of_another_build_refuse(inputs, tmp_path, which, doc):
+    _benchmark_inputs(inputs, tmp_path)
+    _w(getattr(inputs, which), doc)
+    out = tmp_path / "submission"
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(out, inputs)
+    assert "--docs" in str(err.value) and BENCH_RUN in str(err.value)
+    assert not (out / "submission.json").exists()
+    inputs.check_only = True
+    with pytest.raises(bs.SubmissionRefused):
+        bs.build(out, inputs)
+
+
+def test_benchmark_json_without_its_fingerprint_refuses(inputs, tmp_path):
+    _benchmark_inputs(inputs, tmp_path)
+    for bad in ('{"groups": []}', "[1, 2]", "{not json"):
+        _w(inputs.benchmark_file, bad)
+        with pytest.raises(bs.SubmissionRefused) as err:
+            bs.build(tmp_path / "submission", inputs)
+        assert "--docs" in str(err.value)
 
 
 def test_submission_copies_benchmark_when_present(inputs, tmp_path):
@@ -493,7 +534,7 @@ def test_submission_copies_benchmark_when_present(inputs, tmp_path):
         assert entry["size"] == shipped.stat().st_size
     assert m["reference"]["benchmark"] == "reference/benchmark/benchmark.json"
     # the copies pass through the address scan
-    _w(inputs.benchmark_md, f"see {FAKE_URL}")
+    _w(inputs.benchmark_md, _bench_doc() + f"see {FAKE_URL}")
     with pytest.raises(bs.SubmissionRefused) as err:
         bs.build(tmp_path / "submission2", inputs)
     assert "reference/benchmark/model-benchmark.md" in str(err.value)
