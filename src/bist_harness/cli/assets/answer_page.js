@@ -127,7 +127,9 @@
     const card = document.getElementById(cardId);
     if (!card || !cardIds.has(cardId)) return false;
     const smooth = !instant && !(reducedMotion && reducedMotion.matches);
-    card.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" });
+    // the card's top (its label row), not its middle: a card can be taller than the window;
+    // the CSS scroll-margin-top keeps a little room above it
+    card.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
     card.focus({ preventScroll: true });
     return true;
   }

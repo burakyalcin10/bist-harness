@@ -179,7 +179,7 @@ def test_page_has_the_disclaimer_and_the_source_line_escaped():
 
 
 def test_render_script_builds_the_dom_with_text_only():
-    js = answer_page.RENDER_JS
+    js = answer_page._render_js()
     assert js in _html()
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
                    "new Function", "setTimeout(\"", "srcdoc"):  # fmt: skip
@@ -187,8 +187,39 @@ def test_render_script_builds_the_dom_with_text_only():
     assert "textContent" in js and "createElement" in js
     assert "fetch(" not in js and "XMLHttpRequest" not in js
     assert "</script" not in js.lower() and "<!--" not in js  # cannot end its own element
-    css = answer_page.PAGE_CSS
+    css = answer_page._page_css()
     assert css in _html() and "url(" not in css and "@import" not in css
+
+
+@pytest.mark.parametrize("name", ["PCT", "ISO_DATE"])
+def test_copied_regexes_match_the_web_uis_verbatim(name):
+    # drift guard: the page formats numbers and dates exactly as app.js does
+    pattern = re.compile(rf"^\s*const {name} = (/.*/[a-z]*);\s*$", re.M)
+    ours = pattern.findall(answer_page._render_js())
+    web = pattern.findall((page.STATIC / "app.js").read_text(encoding="utf-8"))
+    assert len(ours) == 1 and len(web) == 1
+    assert ours == web
+
+
+def test_assets_are_read_when_the_page_is_built_not_at_import(tmp_path, monkeypatch):
+    import importlib
+    import pathlib
+
+    real_read = pathlib.Path.read_text
+
+    def no_assets(self, *args, **kwargs):
+        if self.name.startswith("answer_page."):
+            raise FileNotFoundError(self)
+        return real_read(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pathlib.Path, "read_text", no_assets)
+        importlib.reload(answer_page)  # importing never touches the asset files …
+    monkeypatch.setattr(answer_page, "ASSETS", tmp_path / "missing")
+    out = tmp_path / "pages"
+    with pytest.raises(OSError):  # … a missing one fails inside write(), which cleans up
+        answer_page.write(VIEW, PRICE, out, source=SOURCE)
+    assert list(out.iterdir()) == []
 
 
 # ---- files and redirects ---------------------------------------------------------------------
@@ -526,8 +557,29 @@ log.calls = card.calls;
     assert (log["hover"], log["left"], log["focus"], log["blur"]) == (True, False, True, False)
     assert log["prevented"] is True
     assert [c[0] for c in log["calls"]] == ["scrollIntoView", "focus"]
-    assert log["calls"][0][1]["block"] == "center"
+    # a card taller than the window must show its top (label row), not its middle
+    assert log["calls"][0][1] == {"behavior": "smooth", "block": "start"}
     assert log["calls"][1][1] == {"preventScroll": True}
+
+
+@node_only
+def test_reduced_motion_scrolls_without_animation(tmp_path):
+    actions = r"""
+const a = findAll(app, n => n.tagName === "A" && n.classList.contains("ref"))[0];
+a.fire("click");
+log.calls = document.getElementById("card-r1").calls;
+"""
+    html = _html()
+    script = _script(html, "render")
+    reduced = html.replace(script, "window.matchMedia = () => ({ matches: true });\n" + script, 1)
+    log = _render(tmp_path, reduced, actions=actions)["log"]
+    assert log["calls"][0][1] == {"behavior": "auto", "block": "start"}
+
+
+def test_cards_scroll_to_their_top_with_the_label_row_visible():
+    css = answer_page._page_css()
+    assert re.search(r"\.fig\s*\{[^}]*scroll-margin-top:\s*\d+px", css)
+    assert '"center"' not in answer_page._render_js()
 
 
 @node_only

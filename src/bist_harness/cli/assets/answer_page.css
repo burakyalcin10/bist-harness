@@ -2,6 +2,8 @@
  * The answer page's own rules (cli/answer_page.py), on top of the web UI's app.css (same
  * tokens; nothing of app.css is changed). */
 .band header .nav { font-size: 13.5px; }
+/* badges scroll a card to its top (block: start); this keeps its label row clear of the edge */
+.fig { scroll-margin-top: 24px; }
 .fig:target { background: var(--petrol); outline: none; }
 .fig:target::before { inset: 2px; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 12px; font-size: 14px; color: var(--slate-ink); }

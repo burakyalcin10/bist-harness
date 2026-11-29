@@ -28,9 +28,17 @@ from urllib.parse import quote
 from bist_harness.cli.page import CSP, DISCLAIMER, _inline_fonts, _json, _read
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-RENDER_JS = (ASSETS / "answer_page.js").read_text(encoding="utf-8")
-PAGE_CSS = (ASSETS / "answer_page.css").read_text(encoding="utf-8")
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _render_js() -> str:
+    """The page script, read when a page is built (a missing file fails inside ``write``)."""
+    return (ASSETS / "answer_page.js").read_text(encoding="utf-8")
+
+
+def _page_css() -> str:
+    """The page's own rules on top of ``app.css``, read when a page is built."""
+    return (ASSETS / "answer_page.css").read_text(encoding="utf-8")
 
 
 def _safe(name: str, fallback: str) -> str:
@@ -55,7 +63,7 @@ def page_html(view: dict, series: dict | None, *, source: str) -> str:
 <style>
 {_inline_fonts(_read("app.css"))}
 {_read("charts.css")}
-{PAGE_CSS}
+{_page_css()}
 </style>
 </head>
 <body>
@@ -72,7 +80,7 @@ def page_html(view: dict, series: dict | None, *, source: str) -> str:
 {_read("charts.js")}
 </script>
 <script id="render">
-{RENDER_JS}
+{_render_js()}
 </script>
 </body>
 </html>
