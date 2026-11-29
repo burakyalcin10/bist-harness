@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from bist_harness.eval import benchmark, benchmark_set, metrics
+from bist_harness.eval import benchmark, benchmark_set, metrics, run_eval
 from bist_harness.eval import benchmark_models as bm
 from bist_harness.harness.machine import HARNESS_VERSION
 
@@ -103,6 +103,7 @@ def write_run(
     endpoint: str = LABEL,
     sha256: str | None = benchmark_set.SEALED_SHA256,
     summary: bool = True,
+    **config_extra,
 ) -> Path:
     out = run_dir / bm.model_dir(tag) / f"eval-{stamp}"
     out.mkdir(parents=True)
@@ -115,6 +116,7 @@ def write_run(
         "repeats": 1,
         "today": "2026-11-28",
         "question_set_sha256": sha256,
+        **config_extra,
     }
     if summary:
         (out / "summary.json").write_text(json.dumps({"config": config, "metrics": {}}), "utf-8")
@@ -232,6 +234,63 @@ def test_records_with_the_model_unreachable_never_count(tmp_path):
     for text in (benchmark.render_markdown(bench), benchmark.render_html(bench)):
         assert "model unreachable left out" in text
     assert benchmark.load_records(tmp_path / bm.model_dir("bist-r16-e2")) == []
+
+
+SLOW = ("BM-SL-01", "BM-SL-03")
+
+
+def _timeout_run(limit: float) -> list[dict]:
+    """Two answers that ran into the ``limit``, one fast unreachable record, the rest WATCH."""
+    slow = [record(q, outcome="MODEL_UNAVAILABLE", latency_s=limit * 1.02) for q in SLOW]
+    fast = record("BM-SL-02", outcome="MODEL_UNAVAILABLE", latency_s=3.0)
+    rest = [record(q, outcome="WATCH") for q in QUESTIONS if q not in (*SLOW, "BM-SL-02")]
+    return [*slow, fast, *rest]
+
+
+def test_an_answer_that_hit_the_client_timeout_counts_as_a_failure(tmp_path):
+    limit = run_eval.build_parser().get_default("timeout")  # the run_eval client timeout
+    records = _timeout_run(limit)
+    write_run(tmp_path, "qwen3.5:9b-q4_K_M", records)
+    bench = benchmark.build(tmp_path)
+    m = model(bench, "qwen3.5:9b-q4_K_M")
+    # the timed-out answers stay (failed answers); only the fast unreachable one is dropped
+    assert m["records"] == 35 and m["status"] == "partial"
+    assert m["metrics"]["timeouts"] == {"total": 2}
+    kept = [r for r in records if r["question_id"] != "BM-SL-02"]
+    assert m["metrics"]["outcome_match"] == {
+        "k": sum(map(metrics.outcome_matches, kept)),
+        "n": 35,
+    }
+    assert m["by_category"]["SECTOR_LAGGARD"]["n"] == 5  # SL-01, SL-03 counted, SL-02 not
+    assert f"2 answers timed out at the {limit:g} s limit (counted as failures)" in m["note"]
+    assert "1 record with the model unreachable left out" in m["note"]
+    assert model(bench, "bist-r16-e2")["metrics"] is None  # not run: no timeouts column value
+    md, page = benchmark.render_markdown(bench), benchmark.render_html(bench)
+    for text in (md, page):
+        assert "Timeouts" in text and "timed out at the" in text
+    row = next(line for line in md.splitlines() if "`qwen3.5:9b-q4_K_M`" in line)
+    assert row.rstrip(" |").endswith("| 2")  # the last column: a plain count
+
+
+def test_the_run_summary_timeout_sets_the_limit(tmp_path):
+    write_run(tmp_path, "bist-r32-e3", _timeout_run(100.0), timeout=100.0)
+    m = model(benchmark.build(tmp_path), "bist-r32-e3")
+    assert m["metrics"]["timeouts"] == {"total": 2} and m["records"] == 35
+    assert "2 answers timed out at the 100 s limit" in m["note"]
+    # just under the limit minus the margin: unreachable, left out (I1)
+    under = [record("BM-SL-01", outcome="MODEL_UNAVAILABLE", latency_s=90.0)]
+    write_run(tmp_path, "bist-base-9b", under, timeout=100.0)
+    m = model(benchmark.build(tmp_path), "bist-base-9b")
+    assert m["status"] == "not_run" and "1 record with the model unreachable" in m["note"]
+
+
+def test_a_benchmark_built_before_the_timeouts_column_still_renders(tmp_path):
+    bench = _bench(tmp_path)
+    for g in bench["groups"]:
+        for m in g["models"]:
+            if m["metrics"]:
+                del m["metrics"]["timeouts"]
+    assert benchmark.readable(bench)
 
 
 def test_unreadable_record_lines_are_skipped_and_counted(tmp_path):

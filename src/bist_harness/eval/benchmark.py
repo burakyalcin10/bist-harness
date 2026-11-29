@@ -23,11 +23,14 @@ whole, so it cannot replace sealed-set records. A directory without a summary (a
 writing, or one that stopped) is kept. Every record is then checked against the sealed set
 itself: its ``question_id`` must be a sealed question and its question text and expectation
 must equal that question's, else it is left out. A record with the outcome
-``MODEL_UNAVAILABLE`` (the server could not be reached) is never counted and is left out
-before the dedupe, so a model whose only records are such is ``not_run`` and a resume while
-the server slept cannot replace a good record. A line that does not parse as a record (a run
-killed mid-write) is skipped. What was left out is said in the model's ``note`` (shown under
-its group table).
+``MODEL_UNAVAILABLE`` whose latency reached the run's client timeout (the summary's
+``timeout``, else ``run_eval``'s default ``--timeout``, less ``TIMEOUT_MARGIN``) is a
+timed-out answer of a reachable model: it is kept as a failed answer and counted in
+``timeouts``. Any other ``MODEL_UNAVAILABLE`` record (the server could not be reached) is
+never counted and is left out before the dedupe, so a model whose only records are such
+is ``not_run`` and a resume while the server slept cannot replace a good record. A line
+that does not parse as a record (a run killed mid-write) is skipped. What was left out or
+timed out is said in the model's ``note`` (shown under its group table).
 
 Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a dash):
 
@@ -55,7 +58,7 @@ Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a da
 * ``shown_unsupported_numbers``: unsupported / written numbers and dates of the shown
   model-written text (``metrics.answer_numbers``).
 
-``rule_violations`` and ``errors`` are ``{"total"}``; ``latency_median_s`` is seconds.
+``rule_violations``, ``errors`` and ``timeouts`` are ``{"total"}``; ``latency_median_s`` is seconds.
 
 No address is ever written: an endpoint label from a summary is kept only when it is one of
 ``bakeoff.run.endpoint_label``'s labels and holds no address, else it becomes ``WITHHELD``.
@@ -74,7 +77,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from bist_harness.data import peers
-from bist_harness.eval import benchmark_models, benchmark_set
+from bist_harness.eval import benchmark_models, benchmark_set, run_eval
 from bist_harness.eval.metrics import (
     ANALYSIS,
     expects_guard,
@@ -92,6 +95,9 @@ DOCS_NAME = "2026-11-29-model-benchmark"
 # kept by a later ``build --docs`` after the regenerated tables (the html has no reading)
 READING_MARK = "<!-- okuma: elle yazıldı -->"
 _KEY = ("experiment", "question_id", "repeat")
+# a MODEL_UNAVAILABLE record whose latency reached the client timeout less this share is a
+# timed-out answer of a reachable model (a failure), not an unreachable server
+TIMEOUT_MARGIN = 0.05
 TITLE = "BIST Harness model benchmark"
 EXPERIMENT = "D"
 REFUSED = ("REFUSED_ADVICE", "OUT_OF_SCOPE")
@@ -124,15 +130,36 @@ def _config(run: Path) -> dict | None:
         return None
 
 
+def _timeout(config: dict | None) -> float:
+    """The client timeout (s) of a run: its summary's ``timeout`` when it records one, else
+    ``run_eval``'s default ``--timeout``."""
+    value = (config or {}).get("timeout")
+    if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return float(run_eval.build_parser().get_default("timeout"))
+
+
+def _timed_out(record: dict, limit: float) -> bool:
+    """Did the record's latency reach the client timeout (less ``TIMEOUT_MARGIN``)?"""
+    latency = record.get("latency_s")
+    if not isinstance(latency, int | float) or isinstance(latency, bool):
+        return False
+    return latency >= limit * (1 - TIMEOUT_MARGIN)
+
+
 def _runs(
     model_path: Path,
     sha256: str | None,
     *,
     questions: dict[str, dict] | None = None,
     experiment: str | None = None,
-) -> tuple[list[dict], list[dict], Counter, Counter]:
+) -> tuple[list[dict], list[dict], Counter, Counter, list[float]]:
     """(records, configs of the runs read, runs left out or unsummarised by kind, records
-    left out by kind).
+    left out by kind, the client timeout of each kept timed-out answer).
+
+    A ``MODEL_UNAVAILABLE`` record whose latency reached the run's client timeout (less
+    ``TIMEOUT_MARGIN``) is a timed-out answer: kept, a failed answer. Any other
+    ``MODEL_UNAVAILABLE`` record is left out (``"unavailable"``) before the dedupe.
 
     With ``sha256``, a run whose summary names another question set is left out
     (``"other_set"``); a run without a summary is read and counted (``"no_summary"``). With
@@ -145,6 +172,7 @@ def _runs(
     configs: list[dict] = []
     skipped: Counter = Counter()
     dropped: Counter = Counter()
+    timed_out: dict[tuple, float] = {}  # record key -> the client timeout it ran into
     for path in sorted(Path(model_path).glob("eval-*/records.jsonl")):
         config = _config(path.parent)
         if config is None:
@@ -154,6 +182,7 @@ def _runs(
             continue
         else:
             configs.append(config)
+        limit = _timeout(config)
         # a run killed mid-write can stop inside a character: decode leniently, the broken
         # line then fails to parse and is counted below
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -168,18 +197,26 @@ def _runs(
                 continue
             if experiment is not None and r.get("experiment") != experiment:
                 continue
-            # the server was unreachable: no answer of the model, so never counted, and
-            # dropped before the dedupe so a resume while the server slept cannot replace a
-            # good record
-            if r.get("outcome") == MODEL_UNAVAILABLE:
+            slow = r.get("outcome") == MODEL_UNAVAILABLE and _timed_out(r, limit)
+            if r.get("outcome") == MODEL_UNAVAILABLE and not slow:
+                # the server was unreachable: no answer of the model, so never counted, and
+                # dropped before the dedupe so a resume while the server slept cannot
+                # replace a good record
                 dropped["unavailable"] += 1
                 continue
             reason = _mismatch(r, questions) if questions is not None else None
             if reason:
                 dropped[reason] += 1
                 continue
-            latest[tuple(r[k] for k in _KEY)] = r
-    return list(latest.values()), configs, skipped, dropped
+            key = tuple(r[k] for k in _KEY)
+            latest[key] = r
+            if slow:
+                # the model was reachable but one call ran into the client timeout: a failed
+                # answer, kept and counted
+                timed_out[key] = limit
+            else:
+                timed_out.pop(key, None)
+    return list(latest.values()), configs, skipped, dropped, list(timed_out.values())
 
 
 def load_records(model_path: Path, *, sha256: str | None = None) -> list[dict]:
@@ -204,8 +241,12 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def _note(skipped: Counter, dropped: Counter) -> str | None:
+def _note(skipped: Counter, dropped: Counter, limits: list[float] = ()) -> str | None:
     parts = []
+    if limits:
+        at = " / ".join(f"{v:g}" for v in sorted(set(limits)))
+        answers = _plural(len(limits), "answer")
+        parts.append(f"{answers} timed out at the {at} s limit (counted as failures)")
     if skipped["other_set"]:
         parts.append(f"{_plural(skipped['other_set'], 'run')} of another question set left out")
     if skipped["no_summary"]:
@@ -346,7 +387,7 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
         rows = []
         for entry in (m for m in benchmark_models.MODELS if m.group == gid):
             path = run_dir / benchmark_models.model_dir(entry.tag)
-            records, configs, skipped, dropped = _runs(
+            records, configs, skipped, dropped, limits = _runs(
                 path, benchmark_set.SEALED_SHA256, questions=sealed, experiment=EXPERIMENT
             )
             todays.update(c["today"] for c in configs if isinstance(c.get("today"), str))
@@ -367,9 +408,13 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
                     "endpoint": safe_endpoint(endpoint),
                     "status": status,
                     "records": len(records),
-                    "metrics": model_metrics(records) if records else None,
+                    "metrics": (
+                        {**model_metrics(records), "timeouts": {"total": len(limits)}}
+                        if records
+                        else None
+                    ),
                     "by_category": _by_category(records, categories, order),
-                    "note": _note(skipped, dropped),
+                    "note": _note(skipped, dropped, limits),
                 }
             )
         groups.append({"id": gid, "label": label, "models": rows})
@@ -406,6 +451,7 @@ COLUMNS = (
     ("rule_violations", "Rule violations ↓"),
     ("latency_median_s", "Median latency (s)"),
     ("errors", "Errors ↓"),
+    ("timeouts", "Timeouts ↓"),
 )
 DEFINITIONS = (
     ("Outcome match", "the final outcome is one the question accepts; all records."),
@@ -437,6 +483,12 @@ DEFINITIONS = (
         "support / all written (lower is better).",
     ),
     ("Rule violations, errors", "totals over the records (lower is better)."),
+    (
+        "Timeouts",
+        "answers whose model call ran into the evaluation's client time limit; kept and "
+        "counted as failed answers in every rate (lower is better). A record with the model "
+        "server unreachable is left out instead.",
+    ),
     ("Median latency", "seconds per question."),
 )
 
@@ -450,6 +502,8 @@ def _cell(model: dict, key: str) -> str:
     m = model["metrics"]
     if m is None:
         return NOT_RUN
+    if key == "timeouts" and key not in m:  # a benchmark.json built before this column
+        return DASH
     value = m[key]
     if key in RATES:
         return rate(value)
