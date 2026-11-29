@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
+import sys
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent, Completer
@@ -436,6 +438,63 @@ def test_export_refuses_paths_outside_the_repo(tmp_path, repo, where):
     assert not (repo / "src").exists()
 
 
+def test_export_refuses_to_overwrite_an_existing_file(tmp_path, repo):
+    s, console, path = _session(tmp_path)
+    _traced(s, path)
+    kept = repo / "runs" / "benchmark-1" / "benchmark.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text('{"keep": true}', encoding="utf-8")
+    commands.dispatch(s, "/export runs/benchmark-1/benchmark.json")
+    out = _flat(_text(console))
+    assert "Export refused" in out and "runs/benchmark-1/benchmark.json already exists" in out
+    assert kept.read_text(encoding="utf-8") == '{"keep": true}'
+
+
+def test_export_may_overwrite_inside_cli_exports(tmp_path, repo):
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    commands.dispatch(s, "/export")
+    commands.dispatch(s, "/export")  # the same analysis again: the default file is replaced
+    mine = repo / "runs" / "cli-exports" / "mine.json"
+    mine.write_text("old", encoding="utf-8")
+    commands.dispatch(s, "/export runs/cli-exports/mine.json")
+    out = _text(console)
+    assert "Export refused" not in out
+    assert out.count("Trace written to") == 3
+    assert json.loads(mine.read_text(encoding="utf-8"))["analysis_id"] == analysis.analysis_id
+
+
+def _link_dir(link, target) -> None:
+    """A directory symlink, else (Windows without the privilege) a junction, else skip."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except (OSError, NotImplementedError):
+        pass
+    if sys.platform == "win32":
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+            return
+        except OSError:
+            pass
+    pytest.skip("this system cannot create a directory link")
+
+
+def test_export_through_a_link_out_of_the_repo_is_refused(tmp_path, repo):
+    s, console, path = _session(tmp_path)
+    _traced(s, path)
+    outside = tmp_path / "outside-dir"
+    outside.mkdir()
+    _link_dir(repo / "runs" / "link", outside)
+    commands.dispatch(s, "/export runs/link/x.json")
+    commands.dispatch(s, "/export runs/link/")
+    out = _text(console)
+    assert out.count("Export refused") == 2
+    assert list(outside.iterdir()) == []
+
+
 # --- model -----------------------------------------------------------------------------------
 def test_model_lists_sources_without_addresses(tmp_path):
     s, console, _ = _session(tmp_path)
@@ -624,6 +683,37 @@ def test_completer_example_numbers(tmp_path, repo):
     c = commands.BistCompleter(s)
     assert _complete(c, "/examples ") == ["1", "2", "3"]
     assert _complete(c, "/examples 2") == ["2"]
+
+
+def _spoil_examples(repo) -> None:
+    """Examples 1-2 good, 3 not JSON, 4 JSON but not an object, 5 an object of the wrong shape."""
+    folder = _write_examples(repo, "examples-20261129T000000Z", ["Good one?", "Good two?"])
+    (folder / "E-03.trace.json").write_text("{not json", encoding="utf-8")
+    (folder / "E-04.trace.json").write_text("[1, 2]", encoding="utf-8")
+    bad = {"question": "Odd five?", "trail": 5, "tool_calls": 7, "model": 3}
+    (folder / "E-05.trace.json").write_text(json.dumps(bad), encoding="utf-8")
+
+
+def test_malformed_examples_are_not_offered(tmp_path, repo):
+    _spoil_examples(repo)
+    s, console, _ = _session(tmp_path)
+    assert _complete(commands.BistCompleter(s), "/examples ") == ["1", "2", "5"]
+    commands.dispatch(s, "/examples")
+    commands.dispatch(s, "/examples 3")
+    out = _text(console)
+    assert "Good one?" in out and "Good two?" in out
+    assert "n in 1, 2, 5" in _flat(out)
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize("n", ["3", "4", "5"])
+def test_a_malformed_example_is_one_line(tmp_path, repo, n):
+    _spoil_examples(repo)
+    s, console, _ = _session(tmp_path)
+    assert commands.dispatch(s, f"/examples {n}") is True
+    out = _text(console)
+    assert len([ln for ln in out.splitlines() if ln.strip()]) == 1
+    assert "Traceback" not in out and "Recorded example (no model call)" not in out
 
 
 def test_no_tailnet_literal_in_the_module():

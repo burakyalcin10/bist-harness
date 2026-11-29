@@ -103,15 +103,17 @@ def _newest_examples() -> Path | None:
     return found[-1] if found else None
 
 
-def _example_files() -> tuple[Path | None, dict[int, Path]]:
-    """The newest examples folder and its ``E-<n>.trace.json`` files by number."""
+def _example_files() -> tuple[Path | None, dict[int, tuple[Path, dict]]]:
+    """The newest examples folder and its readable ``E-<n>.trace.json`` records by number
+    (a file that is not a JSON object is left out, so it is never listed or offered)."""
     folder = _newest_examples()
-    files: dict[int, Path] = {}
+    files: dict[int, tuple[Path, dict]] = {}
     if folder is not None:
         for path in folder.glob("E-*.trace.json"):
             digits = path.name.split(".")[0].removeprefix("E-")
-            if digits.isdigit():
-                files[int(digits)] = path
+            data = _read_json(path) if digits.isdigit() else None
+            if data is not None:
+                files[int(digits)] = (path, data)
     return folder, dict(sorted(files.items()))
 
 
@@ -264,10 +266,7 @@ def _examples(session: CliSession, args: list[str]) -> None:
     folder, files = _example_files()
     if not args:
         rows = []
-        for n, path in files.items():
-            data = _read_json(path)
-            if data is None:
-                continue
+        for n, (_, data) in files.items():
             rows.append(
                 {
                     "n": n,
@@ -290,15 +289,16 @@ def _examples(session: CliSession, args: list[str]) -> None:
             "muted",
         )
         return
-    path = files[int(choice)]
-    data = _read_json(path)
-    if data is None:
-        _say(session, "That recorded example could not be read.", "bad")
+    path, data = files[int(choice)]
+    try:  # built before anything is printed, so a malformed record is one line
+        table = render.trace_table(data)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        _say(session, f"Recorded example {choice} could not be read: malformed record.", "bad")
         return
     session.console.print(Text(EXAMPLE_TITLE, style="brand"))
     origin = f"{folder.name}/{path.name}" if folder is not None else path.name
     _say(session, f"{origin} · shown from its record; no model is called.", "muted")
-    session.console.print(render.trace_table(data))
+    session.console.print(table)
 
 
 def _export_target(session: CliSession, analysis_id: str, args: list[str]) -> Path | None:
@@ -310,7 +310,7 @@ def _export_target(session: CliSession, analysis_id: str, args: list[str]) -> Pa
     given = Path(raw)
     target = (given if given.is_absolute() else root / given).resolve()
     if raw.endswith(("/", "\\")) or target.is_dir():
-        target = target / f"{analysis_id}.trace.json"
+        target = (target / f"{analysis_id}.trace.json").resolve()
     if not target.is_relative_to(root):
         _say(session, "Export refused: the path must be inside the project folder.", "bad")
         return None
@@ -319,6 +319,12 @@ def _export_target(session: CliSession, analysis_id: str, args: list[str]) -> Pa
         return None
     if target.suffix.lower() != ".json":
         _say(session, "Export refused: the file name must end in .json.", "bad")
+        return None
+    # Only an earlier export may be replaced: a typo must not overwrite benchmark results,
+    # recorded traces or any other file of the project.
+    if target.exists() and not target.is_relative_to(root.joinpath(*EXPORT_DIR)):
+        shown = target.relative_to(root).as_posix()
+        _say(session, f"Export refused: {shown} already exists; choose another name.", "bad")
         return None
     return target
 
