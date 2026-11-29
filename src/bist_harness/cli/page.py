@@ -66,15 +66,20 @@ def _read(name: str) -> str:
     return (STATIC / name).read_text(encoding="utf-8")
 
 
-def _fonts() -> str:
-    """The UI's Instrument Sans faces from ``app.css``, their files inlined as ``data:`` URIs."""
+def _inline_fonts(css: str) -> str:
+    """``css`` with every ``url("/static/fonts/….woff2")`` replaced by its ``data:`` URI."""
 
     def inline(match: re.Match) -> str:
         data = base64.b64encode((STATIC / "fonts" / match.group(1)).read_bytes()).decode("ascii")
         return f'url("data:font/woff2;base64,{data}")'
 
+    return _FONT_URL.sub(inline, css)
+
+
+def _fonts() -> str:
+    """The UI's Instrument Sans faces from ``app.css``, their files inlined as ``data:`` URIs."""
     faces = [f for f in _FONT_FACE.findall(_read("app.css")) if "Instrument Sans" in f]
-    return "\n".join(_FONT_URL.sub(inline, face) for face in faces)
+    return "\n".join(_inline_fonts(face) for face in faces)
 
 
 def _json(chart: dict) -> str:

@@ -1,0 +1,25 @@
+/* CSE-481 Engineering Economics — Educational use only. Not investment advice.
+ * The answer page's own rules (cli/answer_page.py), on top of the web UI's app.css (same
+ * tokens; nothing of app.css is changed). */
+.band header .nav { font-size: 13.5px; }
+.fig:target { background: var(--petrol); outline: none; }
+.fig:target::before { inset: 2px; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 12px; font-size: 14px; color: var(--slate-ink); }
+.meta > div { display: flex; gap: 6px; min-width: 0; }
+.meta dt::after { content: ":"; }
+.meta dd { color: var(--navy); font-weight: 500; overflow-wrap: anywhere; }
+.loose { padding: 52px 48px 0; }
+.loose .lead { color: var(--slate-ink); font-size: 14.5px; margin: -8px 0 14px; max-width: 46em; }
+.loosebox {
+  --cut: 18px; position: relative; padding: 18px 22px; background: var(--border); max-width: 60em;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.loosebox::before {
+  content: ""; position: absolute; inset: 1px; background: var(--white); --c: calc(var(--cut) - .6px);
+  clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c));
+}
+.loosebox > * { position: relative; }
+.loosebox .sents { margin-top: 0; gap: 10px; }
+.ltool { display: block; font-size: 13px; color: var(--slate-ink); overflow-wrap: anywhere; }
+.foot .srcline { display: block; margin-bottom: 4px; }
+@media (max-width: 700px) { .loose { padding-left: 18px; padding-right: 18px; } }
