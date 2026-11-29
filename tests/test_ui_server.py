@@ -1203,8 +1203,8 @@ def test_trace_files_carry_the_disclaimer():
 def test_trace_js_uses_the_cli_wording_and_states():
     source = _static("trace.js")
     for text in (
-        "traced questions",
-        "No traced questions yet.",
+        " runs",
+        "No runs yet.",
         "No trace was stored for this analysis.",
         "Could not load the traces.",
         "Retry",
@@ -1213,13 +1213,233 @@ def test_trace_js_uses_the_cli_wording_and_states():
         "some counts were not reported",
         "≥",
         "hashchange",
-        "aria-current",
         "/api/traces",
         "/api/trace?id=",
-        '"details"',  # long tool results are collapsed
+        '"details"',  # long system prompts and outputs are collapsed
     ):
         assert text in source, text
     assert re.search(r"\^AN-\[0-9a-f\]\{12\}\$", source)  # the server's id pattern
+
+
+def test_trace_js_has_the_runs_table_and_the_trace_view():
+    source = _static("trace.js")
+    for text in (
+        # runs table: columns, sorting, search, source filter
+        "Question", "Source", "Outcome", "Model", "Started", "Latency", "Tokens",
+        "aria-sort", "aria-pressed",
+        # trace view: node types, tabs, tree semantics, skipped steps
+        '"LLM"', '"TOOL"', '"CHAIN"', '"harness"',
+        '"Input"', '"Output"', '"Metadata"', '"Tokens"',
+        '"treeitem"', "aria-selected", "aria-expanded", "aria-level",
+        '"tab"', '"tabpanel"', "Show skipped steps",
+        "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter",
+    ):  # fmt: skip
+        assert text in source, text
+    html = _static("trace.html")
+    assert 'type="search"' in html and "<table" in html and "← All runs" in html
+    assert re.search(r"<label\b[^>]*>[\s\S]*?<input[^>]+id=\"search\"", html)  # labelled
+
+
+def test_trace_css_marks_the_selected_node_and_draws_thin_bars():
+    css = _static("trace.css")
+    assert re.search(r'\[aria-selected="true"\][^{]*\{[^}]*var\(--petrol\)', css)
+    assert ".wbar" in css and ".wdot" in css  # duration bar and tool point
+    assert "monospace" in css
+    assert "max-width: 959px" in css or "min-width: 960px" in css  # two panes from 960px
+
+
+# The shape of AN-d55eab1e92ba (store, 29 Nov 2026), trimmed to what the tree reads.
+_EV = "2026-11-29T19:02:"
+_D55 = {
+    "analysis_id": "AN-d55eab1e92ba",
+    "trail": [
+        {"state": s, "status": st, "detail": {}}
+        for s, st in (
+            ("START", "RAN"), ("SELECT_UNIVERSE", "RAN"), ("LOAD_MARKET_DATA", "RAN"),
+            ("CHECK_DATA_QUALITY", "RAN"), ("CALCULATE_TECHNICALS", "RAN"),
+            ("RUN_SECTOR_RELATIVE_ANALYSIS", "NOT_APPLICABLE"),
+            ("RUN_PATTERN_AND_REVERSAL_ANALYSIS", "NOT_APPLICABLE"),
+            ("LOAD_FUNDAMENTALS", "NOT_APPLICABLE"), ("LOAD_MACRO_CONTEXT", "NOT_APPLICABLE"),
+            ("LOAD_NEWS_AND_SPEECH_CONTEXT", "NOT_APPLICABLE"), ("BUILD_EVIDENCE", "RAN"),
+            ("PREVIEW_STRATEGIES", "NOT_APPLICABLE"), ("RUN_BACKTEST", "NOT_APPLICABLE"),
+            ("RISK_GATE", "RAN"), ("GENERATE_EXPLANATION", "RAN"), ("HUMAN_REVIEW", "RAN"),
+            ("LOG_AND_CLOSE", "RAN"),
+        )
+    ],
+    "calls": [
+        {"t_start": _EV + "19.632+00:00", "t_end": _EV + "20.576+00:00", "model": "m"},
+        {"t_start": _EV + "20.596+00:00", "t_end": _EV + "22.427+00:00", "model": "m"},
+        {"t_start": _EV + "22.598+00:00", "t_end": _EV + "24.604+00:00", "model": "m"},
+        {"t_start": _EV + "24.735+00:00", "t_end": _EV + "27.498+00:00", "model": "m"},
+    ],
+    "tool_calls": [
+        {"seq": q, "state": s, "tool": t, "source": src, "allowed": True, "t": _EV + tt}
+        for q, s, t, src, tt in (
+            (2, "LOAD_MARKET_DATA", "get_index_history", "model", "22.543+00:00"),
+            (1, "LOAD_MARKET_DATA", "get_stock_history", "model", "22.521+00:00"),
+            (3, "CHECK_DATA_QUALITY", "check_data_quality", "harness", "22.598+00:00"),
+            (4, "CALCULATE_TECHNICALS", "calculate_indicators", "model", "24.653+00:00"),
+            (5, "CALCULATE_TECHNICALS", "find_support_resistance", "model", "24.681+00:00"),
+            (6, "BUILD_EVIDENCE", "build_evidence_bundle", "harness", "24.698+00:00"),
+            (7, "RISK_GATE", "check_data_quality", "harness", "24.735+00:00"),
+        )
+    ],
+    "timestamps": {
+        "analysis_start": "2026-11-29T19:02:19+00:00",
+        "trace_start": _EV + "19.630+00:00",
+        "analysis_end": _EV + "27.512+00:00",
+        "events": [
+            {"kind": k, "t": _EV + t, "state": s}
+            for k, t, s in (
+                ("state", "20.581+00:00", "START"),
+                ("state", "20.596+00:00", "SELECT_UNIVERSE"),
+                ("call", "22.521+00:00", "LOAD_MARKET_DATA"),
+                ("call", "22.543+00:00", "LOAD_MARKET_DATA"),
+                ("state", "22.566+00:00", "LOAD_MARKET_DATA"),
+                ("call", "22.598+00:00", "CHECK_DATA_QUALITY"),
+                ("state", "22.598+00:00", "CHECK_DATA_QUALITY"),
+                ("call", "24.653+00:00", "CALCULATE_TECHNICALS"),
+                ("call", "24.681+00:00", "CALCULATE_TECHNICALS"),
+                ("state", "24.682+00:00", "CALCULATE_TECHNICALS"),
+                ("call", "24.698+00:00", "BUILD_EVIDENCE"),
+                ("state", "24.698+00:00", "BUILD_EVIDENCE"),
+                ("call", "24.735+00:00", "RISK_GATE"),
+                ("state", "24.735+00:00", "RISK_GATE"),
+                ("state", "27.498+00:00", "GENERATE_EXPLANATION"),
+                ("state", "27.498+00:00", "HUMAN_REVIEW"),
+                ("state", "27.498+00:00", "LOG_AND_CLOSE"),
+            )
+        ],
+    },
+    "tokens": {
+        "calls": [
+            {"n": 1, "state": "START", "prompt": 199, "completion": 43, "total": 242},
+            {"n": 2, "state": "LOAD_MARKET_DATA", "prompt": 618, "completion": 138, "total": 756},
+            {"n": 3, "state": "CALCULATE_TECHNICALS", "prompt": 735, "completion": 151,
+             "total": 886},
+            {"n": 4, "state": "GENERATE_EXPLANATION", "prompt": 467, "completion": 232,
+             "total": 699},
+        ],
+        "tools": [],
+        "totals": {"prompt": 2019, "completion": 564, "total": 2583, "calls": 4,
+                   "complete": True},
+    },
+}  # fmt: skip
+
+
+def _ms(stamp: str) -> int:
+    from datetime import datetime
+
+    return round(datetime.fromisoformat(stamp).timestamp() * 1000)
+
+
+def _run_tree(tmp_path, data: dict, show_skipped: bool) -> dict:
+    source = _static("trace.js")
+    script = tmp_path / "tree.js"
+    script.write_text(
+        _js_function(source, "tms")
+        + "\n"
+        + _js_function(source, "buildTree")
+        + "\nconst data = "
+        + json.dumps(data)
+        + ";\nconst root = buildTree(data, "
+        + ("true" if show_skipped else "false")
+        + ");\n"
+        + """
+function slim(n) {
+  return {type: n.type, kind: n.kind, name: n.name, status: n.status === undefined ? null : n.status,
+          start: n.start, end: n.end, duration: n.duration, at: n.at, tokens: n.tokens,
+          complete: n.complete, source: n.source === undefined ? null : n.source,
+          children: n.children.map(slim)};
+}
+console.log(JSON.stringify(slim(root)));
+""",
+        encoding="utf-8",
+    )
+    out = subprocess.run(
+        [_NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=60,
+    ).stdout
+    return json.loads(out)
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_trace_tree_follows_the_trail_with_calls_and_tools(tmp_path):
+    root = _run_tree(tmp_path, _D55, show_skipped=False)
+    ts = _D55["timestamps"]
+    assert (root["type"], root["kind"], root["name"]) == ("CHAIN", "root", "Analysis")
+    assert root["start"] == _ms(ts["trace_start"]) and root["end"] == _ms(ts["analysis_end"])
+    assert root["duration"] == 7882 and root["tokens"] == 2583 and root["complete"] is True
+
+    shown = [r["state"] for r in _D55["trail"] if r["status"] != "NOT_APPLICABLE"]
+    assert [c["name"] for c in root["children"]] == shown  # trail order, skipped hidden
+    assert all(c["type"] == "CHAIN" and c["kind"] == "state" for c in root["children"])
+    states = {c["name"]: c for c in root["children"]}
+
+    llm_parents = [name for name, s in states.items() for c in s["children"] if c["type"] == "LLM"]
+    assert llm_parents == ["START", "LOAD_MARKET_DATA", "CALCULATE_TECHNICALS",
+                           "GENERATE_EXPLANATION"]  # fmt: skip
+    llm = [c for s in states.values() for c in s["children"] if c["type"] == "LLM"]
+    assert [c["tokens"] for c in llm] == [242, 756, 886, 699]
+    for node, call in zip(llm, _D55["calls"], strict=True):
+        assert node["start"] == _ms(call["t_start"]) and node["end"] == _ms(call["t_end"])
+        assert node["duration"] == node["end"] - node["start"]
+
+    # tools under their states, by seq; a point in time, never a duration
+    load = [c for c in states["LOAD_MARKET_DATA"]["children"] if c["type"] == "TOOL"]
+    assert [c["name"] for c in load] == ["get_stock_history", "get_index_history"]
+    tools = [c for s in states.values() for c in s["children"] if c["type"] == "TOOL"]
+    assert len(tools) == 7
+    for node in tools:
+        assert node["duration"] is None and node["start"] is None and node["end"] is None
+        assert isinstance(node["at"], int)
+    assert load[0]["at"] == _ms(_EV + "22.521+00:00")
+    gate = [c for c in states["RISK_GATE"]["children"]]
+    assert [(c["type"], c["source"]) for c in gate] == [("TOOL", "harness")]
+    # within a state: its model calls first, then its tools
+    assert [c["type"] for c in states["LOAD_MARKET_DATA"]["children"]] == ["LLM", "TOOL", "TOOL"]
+
+    # a state runs from the previous state event to its own event
+    assert states["START"]["start"] == _ms(ts["trace_start"])
+    assert states["START"]["end"] == _ms(_EV + "20.581+00:00")
+    assert states["LOAD_MARKET_DATA"]["start"] == _ms(_EV + "20.596+00:00")
+    assert states["LOAD_MARKET_DATA"]["end"] == _ms(_EV + "22.566+00:00")
+    # state tokens roll up its model calls (tools share them, so they are not added again)
+    assert states["LOAD_MARKET_DATA"]["tokens"] == 756
+    assert states["CHECK_DATA_QUALITY"]["tokens"] == 0
+
+    every = _run_tree(tmp_path, _D55, show_skipped=True)
+    assert [c["name"] for c in every["children"]] == [r["state"] for r in _D55["trail"]]
+    skipped = [c for c in every["children"] if c["status"] == "NOT_APPLICABLE"]
+    assert len(skipped) == 7
+    assert all(c["start"] is None and c["duration"] is None for c in skipped)
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_trace_tree_shows_failed_steps_and_partial_tokens(tmp_path):
+    data = json.loads(json.dumps(_D55))
+    data["trail"][14]["status"] = "FAILED"  # GENERATE_EXPLANATION
+    data["calls"][3] = {"t_start": _EV + "24.735+00:00", "t_end": _EV + "27.498+00:00",
+                        "error": "timeout"}  # fmt: skip
+    data["tokens"]["calls"][3].update(prompt=None, completion=None, total=None)
+    data["tokens"]["totals"].update(total=1884, complete=False)
+    data["tool_calls"].append(
+        {"seq": 8, "state": "NOWHERE", "tool": "odd", "source": "model", "t": None}
+    )
+    root = _run_tree(tmp_path, data, show_skipped=False)
+    states = {c["name"]: c for c in root["children"]}
+    failed = states["GENERATE_EXPLANATION"]
+    assert failed["status"] == "FAILED"
+    assert failed["tokens"] is None and failed["complete"] is False  # nothing was counted
+    assert failed["children"][0]["tokens"] is None
+    assert root["tokens"] == 1884 and root["complete"] is False
+    # a tool whose state is not in the tree hangs under the root; no time -> no point
+    orphan = [c for c in root["children"] if c["type"] == "TOOL"]
+    assert [(c["name"], c["at"]) for c in orphan] == [("odd", None)]
 
 
 def _js_function(source: str, name: str) -> str:

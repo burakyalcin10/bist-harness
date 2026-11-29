@@ -15,6 +15,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from bist_harness.harness import machine, model_card, session, trace
@@ -154,7 +155,9 @@ def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
     """Stored traces joined to their analyses, newest first, with token totals per row.
 
     ``count`` is the number of listable rows before the ``limit`` cap; a row whose trace JSON
-    cannot be read is skipped. The result is scrubbed of the model endpoint address.
+    cannot be read is skipped. ``started`` is the stored trace's ``t_start`` and ``latency_ms``
+    its ``t_end - t_start`` (``None`` when either is missing). The result is scrubbed of the
+    model endpoint address.
     """
     try:
         found = conn.execute(
@@ -176,6 +179,7 @@ def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
         if summary is None:
             continue
         totals = summary["totals"]
+        started = stored.get("t_start")
         rows.append(
             {
                 "analysis_id": analysis_id,
@@ -189,9 +193,20 @@ def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
                 "completion": totals["completion"],
                 "total": totals["total"],
                 "complete": totals["complete"],
+                "started": started if isinstance(started, str) else None,
+                "latency_ms": _latency_ms(started, stored.get("t_end")),
             }
         )
     return trace.scrub({"count": len(rows), "traces": rows[: max(limit, 0)]})
+
+
+def _latency_ms(start, end) -> int | None:
+    """Milliseconds from ``start`` to ``end`` (ISO stamps); ``None`` if either is missing."""
+    try:
+        span = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return None
+    return round(span.total_seconds() * 1000)
 
 
 def _harness_version(analysis) -> str | None:

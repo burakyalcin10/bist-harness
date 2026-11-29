@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trace · BIST Harness</title>
+<title>Runs · Trace · BIST Harness</title>
 <!-- CSE-481 Engineering Economics — Educational use only. Not investment advice. -->
-<!-- Read-only trace viewer: the stored trace of each question and its token counts.
+<!-- Read-only trace viewer. /trace lists the traced questions (runs); /trace#AN-… opens the
+     run tree of one question with its model calls, tool calls and token counts.
      Text is put in place by trace.js with textContent only; no inline script or style. -->
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/trace.css">
 <script src="/static/trace.js" defer></script>
 </head>
-<body>
-<a class="skip" href="#detail">Skip to the trace</a>
+<body class="tpage">
+<a class="skip" href="#main">Skip to the content</a>
 
 <div class="band tband">
   <header>
@@ -25,29 +26,43 @@
   </header>
 </div>
 
-<main id="main" class="tmain">
-  <div class="tbar">
-    <div class="tbar-text">
-      <h1 class="ttitle">Traced questions</h1>
-      <p class="tcount" id="count">Loading the traces…</p>
+<main id="main" class="tmain" tabindex="-1">
+  <!-- runs view: one row per traced question -->
+  <section class="runs" id="runs" aria-labelledby="runs-h">
+    <div class="rbar">
+      <h1 class="ttitle" id="runs-h">Runs</h1>
+      <p class="tcount" id="count" aria-live="polite">Loading the runs…</p>
     </div>
-    <button class="btn" id="refresh" type="button">Refresh</button>
-  </div>
-
-  <div class="tgrid">
-    <section class="tlist" aria-labelledby="list-h">
-      <h2 class="sr" id="list-h">Questions, newest first</h2>
-      <ol class="trows" id="rows"></ol>
-      <div class="tstate" id="liststate" hidden></div>
-    </section>
-
-    <section class="tdetail" id="detail" tabindex="-1" aria-live="polite" aria-labelledby="detail-h">
-      <h2 class="sr" id="detail-h">Trace</h2>
-      <div class="tstate" id="detailbody">
-        <p class="tempty">Pick a question to see how the model handled it and what each call cost in tokens.</p>
+    <div class="rtools">
+      <label class="rsearch">
+        <span class="sr">Search the questions</span>
+        <input id="search" type="search" placeholder="Search questions" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="seg" role="group" aria-label="Source">
+        <span class="seglabel" aria-hidden="true">Source</span>
+        <button type="button" class="segbtn" data-source="all" aria-pressed="true">All</button>
+        <button type="button" class="segbtn" data-source="cli" aria-pressed="false">CLI</button>
+        <button type="button" class="segbtn" data-source="ui" aria-pressed="false">UI</button>
       </div>
-    </section>
-  </div>
+      <button class="rbtn" id="refresh" type="button">Refresh</button>
+    </div>
+    <div class="rwrap" role="region" aria-labelledby="runs-h" tabindex="0">
+      <table class="rtable">
+        <caption class="sr">Traced questions. Column headers sort the table; open a question to see its trace.</caption>
+        <thead><tr id="runhead"></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="tstate" id="liststate" hidden></div>
+  </section>
+
+  <!-- trace view: run tree with waterfall, selected node in tabs -->
+  <section class="tview" id="trace" aria-labelledby="trace-h" hidden>
+    <a class="back" id="back" href="/trace">← All runs</a>
+    <h1 class="tqtitle" id="trace-h" tabindex="-1">Trace</h1>
+    <ul class="chips" id="chips" aria-label="Run summary"></ul>
+    <div class="tbody" id="tracebody"></div>
+  </section>
 </main>
 
 <p class="foot">Educational use only, not investment advice. Read-only: this page shows stored traces and changes nothing. Token counts are the ones the model server reported.</p>

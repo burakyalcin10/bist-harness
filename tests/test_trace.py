@@ -389,8 +389,60 @@ def test_list_traces_newest_first_with_totals(tmp_path):
     assert row["model"] == stored_model
     assert set(row) == {
         "analysis_id", "created_at", "question", "surface", "model", "outcome",
-        "calls", "prompt", "completion", "total", "complete",
+        "calls", "prompt", "completion", "total", "complete", "started", "latency_ms",
     }  # fmt: skip
+
+
+def test_list_traces_has_started_and_latency(tmp_path):
+    from datetime import datetime
+
+    first, second, conn = _two_runs(tmp_path)
+    stored = json.loads(
+        conn.execute(
+            "SELECT trace_json FROM traces WHERE analysis_id = ?", (second.analysis_id,)
+        ).fetchone()[0]
+    )
+    row = trace_export.list_traces(conn)["traces"][0]
+    assert row["analysis_id"] == second.analysis_id
+    assert row["started"] == stored["t_start"]
+    span = datetime.fromisoformat(stored["t_end"]) - datetime.fromisoformat(stored["t_start"])
+    assert row["latency_ms"] == round(span.total_seconds() * 1000)
+    assert isinstance(row["latency_ms"], int)
+
+    # a known span: 7.882 s
+    stored["t_start"] = "2026-11-29T19:02:19.630+00:00"
+    stored["t_end"] = "2026-11-29T19:02:27.512+00:00"
+    conn.execute(
+        "UPDATE traces SET trace_json = ? WHERE analysis_id = ?",
+        (json.dumps(stored), second.analysis_id),
+    )
+    # no end time (and, for the older run, no start time either) -> no latency
+    old = json.loads(
+        conn.execute(
+            "SELECT trace_json FROM traces WHERE analysis_id = ?", (first.analysis_id,)
+        ).fetchone()[0]
+    )
+    old.pop("t_end")
+    conn.execute(
+        "UPDATE traces SET trace_json = ? WHERE analysis_id = ?",
+        (json.dumps(old), first.analysis_id),
+    )
+    conn.commit()
+    rows = {r["analysis_id"]: r for r in trace_export.list_traces(conn)["traces"]}
+    assert rows[second.analysis_id]["latency_ms"] == 7882
+    assert rows[second.analysis_id]["started"] == "2026-11-29T19:02:19.630+00:00"
+    assert rows[first.analysis_id]["latency_ms"] is None
+    assert rows[first.analysis_id]["started"] == old["t_start"]
+    old.pop("t_start")
+    old["t_end"] = "garbage"
+    conn.execute(
+        "UPDATE traces SET trace_json = ? WHERE analysis_id = ?",
+        (json.dumps(old), first.analysis_id),
+    )
+    conn.commit()
+    rows = {r["analysis_id"]: r for r in trace_export.list_traces(conn)["traces"]}
+    assert rows[first.analysis_id]["started"] is None
+    assert rows[first.analysis_id]["latency_ms"] is None
 
 
 def test_list_traces_caps_and_counts(tmp_path):
