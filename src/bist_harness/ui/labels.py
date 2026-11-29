@@ -101,6 +101,7 @@ TOOL_TR: dict[str, str] = {
     "get_speech_features": "Speech",
     "run_backtest": "Strategy test",
     "build_evidence_bundle": "Evidence bundle",
+    "get_preregistered_strategy_results": "Pre-registered study results",
 }
 
 CHIPS: tuple[tuple[str, str], ...] = (

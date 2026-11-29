@@ -129,7 +129,14 @@ def test_test08_question_reads_the_study_file_only():
     evidence = build_evidence(analysis, language="en")
     assert evidence and all(e.committed for e in evidence)
     _numbers_are_labelled(answer, output, {e.label for e in evidence})
-    assert "Sharpe ratio: not recorded in the study file" in answer
+    setup = answer.split("Strategy results", 1)[0]
+    # signals are not trades (backtest/engine.py): the file records trades only
+    assert "Number of signals: not recorded in the study file" in setup
+    assert "Number of signals (trades)" not in answer
+    # no row holds a Sharpe ratio: said once, in the setup block
+    assert answer.count("Sharpe ratio: not recorded in the study file") == 1
+    assert "Sharpe ratio: not recorded in the study file" in setup
+    assert "equal-weight buy-and-hold" in setup  # the rows carry the comparison
     assert "Historical evidence only; no guarantee of future return." in answer
     start = next(r for r in analysis.trail if r.state == "START")
     assert start.detail["scenario"] == "PREREGISTERED_RESULTS"
@@ -145,12 +152,34 @@ def test_missing_metric_is_not_computed():
     analysis, tools = _run(output=output)
     assert tools.called == ["get_preregistered_strategy_results"]
     answer = analysis.answer
-    assert answer.count("Sharpe ratio: not recorded in the study file") == 5
+    assert answer.count("Sharpe ratio: not recorded in the study file") == 1
     block = answer.split("B_TECH_SECTOR", 1)[1].split("C_TECH_SECTOR_FUND", 1)[0]
     assert "Maximum drawdown: not recorded in the study file" in block
     assert "35.02" not in answer  # the dropped value is never shown or rebuilt
     evidence = build_evidence(analysis, language="en")
     _numbers_are_labelled(answer, output, {e.label for e in evidence})
+
+
+def test_sharpe_held_by_some_rows_is_written_per_row():
+    output = _fixture()
+    output["strategies"][0]["sharpe_ratio"] = 0.42
+    analysis, _ = _run(output=output)
+    answer = analysis.answer
+    setup = answer.split("Strategy results", 1)[0]
+    assert "Sharpe ratio" not in setup
+    assert answer.count("Sharpe ratio: not recorded in the study file") == 4
+    first = answer.split("A_TECHNICAL", 1)[1].split("B_TECH_SECTOR", 1)[0]
+    assert "Sharpe ratio: recorded in the study file but not shown" in first
+    assert "0.42" not in answer  # no evidence item cites it: never shown bare
+
+
+def test_benchmark_line_names_buy_and_hold_only_when_the_rows_carry_it():
+    output = _fixture()
+    for row in output["strategies"]:
+        del row["excess_vs_buy_and_hold_pct"]
+    answer = _run(output=output)[0].answer
+    benchmark = next(line for line in answer.split("\n") if line.startswith("- Benchmark"))
+    assert "XU100" in benchmark and "buy-and-hold" not in benchmark
 
 
 def test_turkish_question_gets_turkish_answer():
@@ -159,6 +188,9 @@ def test_turkish_question_gets_turkish_answer():
     assert analysis.outcome == machine.PREREGISTERED_RESULTS
     assert "Önceden kayıtlı" in answer or "ön kayıtlı" in answer.lower()
     assert "çalışma dosyasında kayıtlı değil" in answer
+    setup = answer.split("Strateji sonuçları", 1)[0]
+    assert "Sinyal sayısı: çalışma dosyasında kayıtlı değil" in setup
+    assert "Sharpe oranı: çalışma dosyasında kayıtlı değil" in setup
     assert "Yalnızca geçmiş veriye dayalı kanıt" in answer
     assert "THYAO" not in answer  # no stock named, no stock line
     evidence = build_evidence(analysis, language="tr")
@@ -171,6 +203,18 @@ def test_unreadable_study_file_is_not_replaced_by_a_computation():
     assert tools.called == ["get_preregistered_strategy_results"]
     assert analysis.outcome == machine.ANALYSIS_UNSAFE
     assert "DATA_UNAVAILABLE" in analysis.answer
+
+
+@pytest.mark.parametrize("error", ["boom: raw text", {"message": "no code"}, {"code": 7}])
+def test_tool_error_without_a_string_code_reads_tool_failed(error):
+    analysis, _ = _run(output={"error": error})
+    assert analysis.outcome == machine.ANALYSIS_UNSAFE
+    assert "TOOL_FAILED" in analysis.answer
+    assert "boom" not in analysis.answer
+
+
+def test_study_reader_has_a_card_title():
+    assert labels.TOOL_TR["get_preregistered_strategy_results"] == "Pre-registered study results"
 
 
 def test_view_has_no_descriptive_label_for_this_outcome():

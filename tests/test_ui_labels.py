@@ -153,7 +153,7 @@ def test_reason_gate_verdict_tables():
     assert labels.reason_tr("X") == "X"
     assert labels.GATE_TR["HARD_BLOCK"] == "Blocked"
     assert labels.VERDICT_TR["MODIFY"] == "Modified"
-    assert len(labels.TOOL_TR) == 15
+    assert len(labels.TOOL_TR) == 16
     assert len(labels.SCENARIO_TR) == 12  # the 11 intent scenarios + PREREGISTERED_RESULTS
 
 

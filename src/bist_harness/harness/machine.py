@@ -96,7 +96,7 @@ _ADDRESS = re.compile(
 # States the harness runs itself: no model turn (design spec section 6).
 HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
 # Recorded in every START record: which harness behaviour produced the run.
-HARNESS_VERSION = "2026-11-29-research"
+HARNESS_VERSION = "2026-11-30-preregistered"  # pre-registered questions read the study file
 # The data states a research (informational) run executes itself, without a model tool turn.
 RESEARCH_DATA_STATES = (
     "LOAD_MARKET_DATA",
@@ -683,8 +683,9 @@ def _preregistered_run(
     call = run.execute(call_tool, state, preregistered.TOOL, {}, "harness")
     output = call.output
     if not isinstance(output, dict) or "error" in output:
+        # only a structured error's string code reaches the answer, never raw error text
         error = output.get("error") if isinstance(output, dict) else None
-        code = error.get("code") if isinstance(error, dict) else error
+        code = error.get("code") if isinstance(error, dict) else None
         code = code if isinstance(code, str) and code else "TOOL_FAILED"
         run.mark(state, "RAN", reason=code)
         run.close(PREREGISTERED_ROUTE, ANALYSIS_UNSAFE, preregistered.unreadable(code, language))

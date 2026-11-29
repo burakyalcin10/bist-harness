@@ -79,11 +79,18 @@ SETUP_MISSING = {
     "dosyasında kayıtlı değil.",
 }
 STOCK_LIST = {"en": "Registered stock list: {stocks}.", "tr": "Kayıtlı hisse listesi: {stocks}."}
-BENCHMARK = {
-    "en": "Benchmark: XU100; each strategy is also compared with equal-weight buy-and-hold of "
-    "the universe.",
-    "tr": "Karşılaştırma ölçütü: XU100; her strateji evrenin eşit ağırlıklı al-ve-tut "
-    "getirisiyle de karşılaştırıldı.",
+BENCHMARK = {"en": "Benchmark: XU100", "tr": "Karşılaştırma ölçütü: XU100"}
+BUY_AND_HOLD = {
+    "en": "; each strategy is also compared with equal-weight buy-and-hold of the universe",
+    "tr": "; her strateji evrenin eşit ağırlıklı al-ve-tut getirisiyle de karşılaştırıldı",
+}
+# The study file records trades, not signals (backtest/engine.py): a signal during an open
+# trade, or without a full holding window, opens no trade, so the two counts differ.
+SIGNALS = {
+    "en": "Number of signals: not recorded in the study file; it records trades (a signal "
+    "during an open trade, or without a full holding window, opens none).",
+    "tr": "Sinyal sayısı: çalışma dosyasında kayıtlı değil; dosya işlemleri kaydeder (açık bir "
+    "işlem sırasında ya da tam bir elde tutma penceresi olmadan gelen sinyal işlem açmaz).",
 }
 INCOMPLETE = {
     "en": "The study file's row for this strategy is incomplete, so its recorded values are "
@@ -120,7 +127,7 @@ UNREADABLE = {
 # any key of the row that names a Sharpe ratio; no evidence template cites one.
 SHARPE = "sharpe"
 METRICS: tuple[tuple[str, dict[str, str]], ...] = (
-    ("trades", {"en": "Number of signals (trades)", "tr": "Sinyal (işlem) sayısı"}),
+    ("trades", {"en": "Number of trades", "tr": "İşlem sayısı"}),
     ("win_rate_pct", {"en": "Win rate", "tr": "Kazanan oranı"}),
     (
         "average_trade_return_pct",
@@ -162,11 +169,19 @@ def _cited(item: Evidence) -> str:
     return f"- {item.sentence} [{item.label}]"
 
 
+def _rows(output: dict) -> list[dict]:
+    return [r for r in output.get("strategies") or [] if isinstance(r, dict) and "strategy" in r]
+
+
 def _names_benchmark(output: dict) -> bool:
     if str(output.get("benchmark") or "").upper() == "XU100":
         return True
-    rows = [r for r in output.get("strategies") or [] if isinstance(r, dict)]
-    return any("xu100" in str(key).lower() for row in rows for key in row)
+    return any("xu100" in str(key).lower() for row in _rows(output) for key in row)
+
+
+def _records_signals(output: dict) -> bool:
+    keys = [*output, *(key for row in _rows(output) for key in row)]
+    return any("signal" in str(key).lower() for key in keys)
 
 
 def unreadable(code: str, language: str) -> str:
@@ -175,14 +190,23 @@ def unreadable(code: str, language: str) -> str:
     return f"{UNREADABLE[language].format(code=code)}\n{DISCLAIMER[language]}"
 
 
-def _strategy_block(row: dict, evidence: Sequence[Evidence], language: str) -> list[str]:
+def _strategy_block(
+    row: dict, evidence: Sequence[Evidence], language: str, *, said_once: frozenset[str]
+) -> list[str]:
+    """One strategy's lines; ``said_once`` are the fields no row holds, already written
+    once in the setup block."""
     code = str(row["strategy"])
     lines = [code]
     item = _item(evidence, f"strategies[{code}].trades")
     if item is not None:
         lines.append(_cited(item))
     missing = [names[language] for field, names in METRICS if not _has(row, field)]
-    lines += [f"- {name}: {NOT_RECORDED[language]}." for name in missing]
+    shown = [
+        names[language]
+        for field, names in METRICS
+        if not _has(row, field) and field not in said_once
+    ]
+    lines += [f"- {name}: {NOT_RECORDED[language]}." for name in shown]
     if _has(row, SHARPE):  # held by the file, but no template cites it: never shown bare
         lines.append(f"- {SHARPE_UNCITED[language]}")
     if item is None and len(missing) < len(METRICS):
@@ -203,12 +227,19 @@ def answer(output: dict, evidence: list, *, language: str, ticker: str | None) -
     stocks = output.get("universe")
     if isinstance(stocks, list) and stocks and all(isinstance(s, str) for s in stocks):
         lines.append(f"- {STOCK_LIST[language].format(stocks=', '.join(stocks))}")
+    rows = _rows(output)
     if _names_benchmark(output):
-        lines.append(f"- {BENCHMARK[language]}")
+        both = any(_has(row, "excess_vs_buy_and_hold_pct") for row in rows)
+        lines.append(f"- {BENCHMARK[language]}{BUY_AND_HOLD[language] if both else ''}.")
+    if not _records_signals(output):
+        lines.append(f"- {SIGNALS[language]}")
+    # a metric no row holds is said once here, not under every strategy
+    said_once = frozenset({SHARPE} if rows and not any(_has(r, SHARPE) for r in rows) else ())
+    names = dict(METRICS)
+    lines += [f"- {names[field][language]}: {NOT_RECORDED[language]}." for field in said_once]
     lines += ["", RESULTS[language]]
-    for row in output.get("strategies") or []:
-        if isinstance(row, dict) and "strategy" in row:
-            lines += _strategy_block(row, evidence, language)
+    for row in rows:
+        lines += _strategy_block(row, evidence, language, said_once=said_once)
     lines += ["", UNIVERSE_WIDE[language]]
     if ticker:
         lines.append(STOCK_LINE[language].format(ticker=ticker))
