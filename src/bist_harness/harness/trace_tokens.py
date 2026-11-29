@@ -54,11 +54,12 @@ def token_summary(export: dict) -> dict | None:
     complete = True
     for n, call in enumerate(raw_calls, start=1):
         call = call if isinstance(call, dict) else {}
-        tokens = call.get("tokens") if isinstance(call.get("tokens"), dict) else {}
+        raw_tokens = call.get("tokens")
+        tokens = raw_tokens if isinstance(raw_tokens, dict) else {}
         prompt = _int_or_none(tokens.get("prompt"))
         completion = _int_or_none(tokens.get("completion"))
         total = prompt + completion if prompt is not None and completion is not None else None
-        if total is None:
+        if total is None or call.get("error"):
             complete = False
         prompt_sum += prompt or 0
         completion_sum += completion or 0
@@ -78,7 +79,12 @@ def token_summary(export: dict) -> dict | None:
 
     tools: list[dict] = []
     rows = [r for r in (export.get("tool_calls") or []) if isinstance(r, dict)]
-    rows.sort(key=lambda r: r.get("seq") if isinstance(r.get("seq"), int) else 0)
+
+    def _seq(r: dict) -> int:
+        seq = r.get("seq")
+        return seq if isinstance(seq, int) else 0
+
+    rows.sort(key=_seq)
     unmatched = [list(names) for names in chosen]
     for row in rows:
         source = row.get("source")

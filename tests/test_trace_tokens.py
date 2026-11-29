@@ -178,3 +178,19 @@ def test_repeated_tool_names_match_in_order():
     ]
     rows = _summary(calls=calls, tools=tools)["tools"]
     assert [r["call"] for r in rows] == [1, 2]
+
+
+def test_error_call_with_counts_is_still_incomplete():
+    calls = _calls()
+    calls[0] = {**calls[0], "error": "ReadTimeout: x"}
+    s = _summary(calls=calls)
+    assert s["totals"]["complete"] is False
+    assert s["calls"][0]["error"] == "ReadTimeout: x"
+
+
+def test_tolerates_none_tokens_none_response_and_missing_seq():
+    calls = [{"t_end": _ts("20.000"), "tokens": None, "response": None}]
+    tools = [{"state": "START", "tool": "x", "source": "model"}]
+    s = _summary(calls=calls, tools=tools)
+    assert s["calls"][0]["total"] is None
+    assert s["tools"][0]["tokens"] is None
