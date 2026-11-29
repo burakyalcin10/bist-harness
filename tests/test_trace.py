@@ -6,7 +6,7 @@ import pytest
 
 from bist_harness import demo, trace_export
 from bist_harness.errors import LLMUnavailableError
-from bist_harness.harness import model_card, trace
+from bist_harness.harness import machine, model_card, trace
 from bist_harness.harness.roles import RoleClient
 from bist_harness.storage import db
 
@@ -172,11 +172,13 @@ def test_model_card_default_and_other_tags(tmp_path, monkeypatch):
     )
     assert card["source"] == "https://huggingface.co/Qwen/Qwen3.5-9B"
     assert card["method"]["rank"] == 16
+    assert card["harness_version"] == machine.HARNESS_VERSION
     monkeypatch.setenv("BIST_ADAPTER_DIR", str(tmp_path / "missing"))
     assert model_card.model_card("bist-r16-e2")["adapter_sha256"] is None
     other = model_card.model_card("bist-base-9b", adapter_dir=tmp_path)
     assert other["tag"] == "bist-base-9b"
     assert other["base_model"] is None and other["adapter_sha256"] is None
+    assert other["harness_version"] == machine.HARNESS_VERSION
 
 
 def test_model_card_resolves_adapter_dir_from_dotenv_and_caches(tmp_path, monkeypatch):

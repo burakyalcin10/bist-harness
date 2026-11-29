@@ -97,6 +97,8 @@ Model kapalıysa sayfanın üstündeki nokta kırmızı olur ve soru kutusunun a
 çıkar: soru yine gönderilebilir, yaklaşık 5 dakika sonra `MODEL_UNAVAILABLE` ("Modele
 ulaşılamadı") görünebilir. Yedek komut: `python -m bist_harness.demo --replay data/demo/prova-2.jsonl`.
 
+Evrendeki bir hisse için tavsiye ya da tahmin sorulursa cevap bir ret değil araştırma cevabıdır: sabit açılış cümlesi, beş bölüm (geçmiş performans, teknik analiz, sektöre göre göreli güç, temel göstergeler, geçmiş strateji sonuçları), makro ve haber bağlamı ve modelin yorumu; sonuç etiketi yine ret kalır. Geçmiş strateji sonuçları yeniden hesaplanmaz, kaydedilmiş `runs/study-test-*.json` dosyasından okunur; dosya başka yerdeyse `BIST_STUDY_RESULTS` ortam değişkeni yolunu verir. Dosya yoksa bölüm "veri yok" der, diğer bölümler yine gelir.
+
 Aynı anda tek soru çalışır; ikincisi beklemeden reddedilir. Sayfa internete istek göndermez:
 CSP yalnız kendi kaynağına izin verir (28 Kasım'da tarayıcıda doğrulandı). Model ise bu
 bilgisayarda ya da öğrencinin kendi makinesinde çalışır; model başka makinedeyse o makineye

@@ -11,6 +11,7 @@ import hashlib
 from pathlib import Path
 
 from bist_harness.config import Settings
+from bist_harness.harness import machine
 
 DEPLOYED_TAG = "bist-r16-e2"
 BASE_MODEL = "Qwen/Qwen3.5-9B"
@@ -42,10 +43,11 @@ def adapter_sha256(adapter_dir: str | Path | None = None) -> str | None:
 
 
 def model_card(tag: str | None, adapter_dir: str | Path | None = None) -> dict:
-    """``{tag, base_model, base_revision, adapter_sha256, source, method}`` for a model tag."""
+    """``{tag, harness_version, base_model, ...}`` for a model tag (harness version always)."""
     if tag != DEPLOYED_TAG:
         return {
             "tag": tag,
+            "harness_version": machine.HARNESS_VERSION,
             "base_model": None,
             "base_revision": None,
             "adapter_sha256": None,
@@ -54,6 +56,7 @@ def model_card(tag: str | None, adapter_dir: str | Path | None = None) -> dict:
         }
     return {
         "tag": tag,
+        "harness_version": machine.HARNESS_VERSION,
         "base_model": BASE_MODEL,
         "base_revision": BASE_REVISION,
         "adapter_sha256": adapter_sha256(adapter_dir),

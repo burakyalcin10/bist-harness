@@ -24,7 +24,9 @@ CARD = {
     "adapter_sha256": "x",
     "source": "https://huggingface.co/Qwen/Qwen3.5-9B",
     "method": {"name": "QLoRA"},
+    "harness_version": "2026-11-29-research",
 }
+STUDY_TEXT = json.dumps({"results": [{"ticker": "AAA", "cumulative_return_pct": 1.5}]})
 
 
 def _w(path: Path, text: str | bytes) -> Path:
@@ -96,7 +98,9 @@ def inputs(tmp_path):
     wsp = root / "wsp"
     _w(wsp / "arm-a/edits.safetensors", b"\x00edits")
     _w(wsp / "arm-a/session.md", "notes")
+    study = _w(root / "runs/study-test-fixture.json", STUDY_TEXT)
     return bs.Inputs(
+        study_file=study,
         repo=repo,
         code_files=["src/pkg/mod.py", "scripts/run.py", "README.md", "configs/qlora/r16-e2.toml"],
         finetune_dir=ft,
@@ -425,3 +429,45 @@ def test_scan_catches(line, tmp_path):
 def test_scan_lets_through(line, tmp_path):
     _w(tmp_path / "f.txt", f"prefix\n{line}\nsuffix\n")
     bs._scan(tmp_path, ["gateway.example.test"])
+
+
+def test_manifest_has_harness_version_and_reference_section(inputs, tmp_path):
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    assert m["harness_version"] == "2026-11-29-research"
+    shipped = out / "reference" / "study-test-fixture.json"
+    assert shipped.read_text(encoding="utf-8") == STUDY_TEXT
+    assert m["reference"]["files"] == [
+        {
+            "path": "reference/study-test-fixture.json",
+            "size": shipped.stat().st_size,
+            "sha256": _sha(shipped),
+        }
+    ]
+    assert json.loads((out / "submission.json").read_text(encoding="utf-8")) == m
+
+
+def test_missing_study_file_refuses(inputs, tmp_path):
+    out = tmp_path / "submission"
+    inputs.study_file = tmp_path / "nope.json"
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(out, inputs)
+    assert "study" in str(err.value).lower()
+    assert not (out / "submission.json").exists()
+    inputs.study_file = None
+    with pytest.raises(bs.SubmissionRefused):
+        bs.build(out, inputs)
+    inputs.check_only = True
+    with pytest.raises(bs.SubmissionRefused):
+        bs.build(out, inputs)
+
+
+def test_scan_covers_the_study_file(inputs, tmp_path):
+    _w(inputs.study_file, json.dumps({"note": f"see {FAKE_URL}"}))
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(tmp_path / "submission", inputs)
+    assert "reference/study-test-fixture.json" in str(err.value)
+    assert "gateway.example.test" not in str(err.value)
+    _w(inputs.study_file, json.dumps({"host": "192.168.1.20"}))
+    with pytest.raises(bs.SubmissionRefused):
+        bs.build(tmp_path / "submission", inputs)

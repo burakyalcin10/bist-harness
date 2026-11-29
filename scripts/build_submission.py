@@ -88,6 +88,7 @@ class Inputs:
     card: dict
     commit: str
     secrets: list[str]
+    study_file: Path | None = None
     code_files: list[str] | None = None
     allow_no_endpoint: bool = False
     allow_dirty: bool = False
@@ -348,6 +349,14 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     code_files = inp.code_files if inp.code_files is not None else _git_code_files(inp.repo)
     for rel in code_files:
         copy(inp.repo / rel, stage, f"code/{rel}")
+    # reference: the recorded pre-registered test-period results the research answer reads
+    if inp.study_file is None or not Path(inp.study_file).is_file():
+        raise SubmissionRefused(
+            "Refusing to build the submission: the recorded study results file "
+            "(runs/study-test-*.json or BIST_STUDY_RESULTS) is missing, so the package could "
+            "not reproduce the Historical Strategy Results section. Nothing was published."
+        )
+    _copy(Path(inp.study_file), stage, f"reference/{Path(inp.study_file).name}")
     # finetune
     run = json.loads((inp.run_dir / "run.json").read_text(encoding="utf-8"))
     counts = {}
@@ -409,6 +418,7 @@ def _stage(stage: Path, inp: Inputs) -> dict:
         "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "universe_note": UNIVERSE_NOTE,
         "model_tag": card.get("tag"),
+        "harness_version": card.get("harness_version"),
         "address_scan": "full" if inp.secrets else "partial",
         "code": {
             "description": "Python source: tool definitions, agent/harness code, run scripts.",
@@ -452,6 +462,13 @@ def _stage(stage: Path, inp: Inputs) -> dict:
             "trace_files": trace_ids,
             "files": files["traces"],
         },
+        "reference": {
+            "description": (
+                "The recorded pre-registered test-period strategy results (never re-run); "
+                "the research answer's Historical Strategy Results section reads this file."
+            ),
+            "files": files["reference"],
+        },
         "wsp": {
             "label": WSP_LABEL,
             "description": "Weight-space-programming arms of the side experiment.",
@@ -464,7 +481,7 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     }
 
 
-_SECTIONS = ("code", "finetune", "adapter", "rag", "traces")
+_SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "reference")
 
 
 def build(out: Path, inp: Inputs) -> dict:
@@ -521,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
     from bist_harness.config import Settings
     from bist_harness.data import kap, snapshot
     from bist_harness.harness import model_card
+    from bist_harness.mcp_server import server
 
     sprint5 = ROOT.parent / "sprint-5"
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -585,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
         traces_dir=traces_dir,
         wsp_dir=args.wsp_dir,
         card=model_card.model_card(model_card.DEPLOYED_TAG, adapter_dir),
+        study_file=server.study_results_path(),
         commit=_git_commit(ROOT),
         secrets=_secrets(),
         allow_no_endpoint=args.allow_no_endpoint,
