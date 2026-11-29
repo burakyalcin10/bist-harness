@@ -160,6 +160,26 @@ Page behaviour (from the spec's "Page" section): header "BIST Harness · Trace",
 - [ ] **Step 5: Browser check** (Playwright MCP): start the UI server on a free port with the real store, `--no-browser`; open `/trace`; confirm the list shows CLI and UI rows, clicking a row shows the Tokens tables with the expected total (compare with `list_traces`), `#AN-…` reload keeps the selection, an unknown hash shows the no-trace state, width 400px stacks, console has no errors. Stop the server afterwards. Screenshots only under the allowed `.playwright-mcp` folder; delete them after.
 - [ ] **Step 6: Commit** — `feat(ui): trace page with the token breakdown and the header link`.
 
+### Task 5b: LangSmith-style runs view and trace view
+
+**Files:**
+- Modify: `src/bist_harness/trace_export.py` (`list_traces` rows gain `started`, `latency_ms`)
+- Modify: `src/bist_harness/ui/static/trace.html`, `trace.js`, `trace.css`
+- Test: `tests/test_trace.py`, `tests/test_ui_server.py` (and any page tests Task 5 added)
+
+**Interfaces:**
+- Consumes: `/api/traces`, `/api/trace?id=` (Task 4); the export's `calls` (messages, response, params, t_start, t_end, error), `tool_calls`, `trail`, `timestamps` (`trace_start`, `analysis_end`, `events`), `tokens` (Task 1 shape; `tokens.calls[n-1]` ↔ `calls[n-1]`).
+- Produces: list row keys `started` (str|None, the stored trace `t_start`) and `latency_ms` (int|None).
+
+Requirements: the spec section "Page revision — LangSmith-style layout" (all of it).
+
+- [ ] **Step 1: Write failing tests:** `test_list_traces_has_started_and_latency` (`started == stored t_start`, `latency_ms == round((t_end - t_start) in ms)`, `None` when `t_end` missing); page guards still pass (no `innerHTML` etc., no inline script/style); `trace.js` mentions the three tab names `Input`, `Output`, `Metadata` and the node types `LLM`, `TOOL`, `CHAIN`; a pure tree-building function in `trace.js` (exported for Node like Task 5's checks if that harness exists) builds root → RAN/FAILED states → LLM calls by `tokens.calls[i].state` and tools by `state`/`seq`, and hides NOT_APPLICABLE unless asked — test it with the AN-d55eab1e92ba shape: 4 LLM nodes under START, LOAD_MARKET_DATA, CALCULATE_TECHNICALS, GENERATE_EXPLANATION; tool nodes under their states; tool nodes have no duration.
+- [ ] **Step 2: Run** — expected: FAIL.
+- [ ] **Step 3: Implement** the runs table (sort, search, source filter, latency) and the trace view (tree with waterfall, keyboard navigation, detail tabs) per the spec revision.
+- [ ] **Step 4: Run** `uv run pytest -q tests/test_trace.py tests/test_ui_*.py` + ruff — expected: pass.
+- [ ] **Step 5: Commit** — `feat(ui): LangSmith-style runs table and trace view`.
+- [ ] **Step 6: Browser check** by the controller (as Task 5 Step 5, plus: tree rows match the token table, selecting an LLM node shows its messages and tokens, a tool node shows arguments/output, keyboard navigation works).
+
 ### Task 6: Docs, decision, submission
 
 **Files:**

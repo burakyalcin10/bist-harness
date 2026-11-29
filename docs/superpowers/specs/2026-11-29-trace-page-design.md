@@ -137,6 +137,57 @@ font so it looks like the main page):
 - Empty states: no traces yet; an analysis without a trace; a failed request (one line, retry).
 - Text is rendered with `textContent` only (questions and answers are user/model text).
 
+## Page revision — LangSmith-style layout (Burak, 29 Nov 2026)
+
+Burak asked for the page to follow the layout and way of working of the LangSmith trace UI.
+This section supersedes the page layout above (list + detail columns); the endpoints, the
+token rules and the hash behaviour stay. Only the layout and interaction are borrowed — no
+LangSmith name, logo, icons or colours.
+
+**Runs view** (`/trace`, no hash): a dense full-width table, one row per traced question,
+sticky header, row hover, click or Enter opens the trace view. Columns: Question (one line,
+ellipsis, full text in `title`), Source (`CLI`/`UI`/`—`), Outcome, Model, Started (local
+date and time), Latency (seconds, one decimal), Tokens (≥ prefix when incomplete). Columns
+sort on header click (aria-sort); a search box above filters by question text; a Source
+filter (All / CLI / UI); Refresh; the count line ("41 runs", "500 of 812 runs").
+`list_traces` rows gain `started` (the trace's `t_start`) and `latency_ms` (`t_end` −
+`t_start` of the stored trace, `None` when either is missing).
+
+**Trace view** (`/trace#AN-…`): a "← All runs" link, the question as the title with
+outcome/source/model/latency/tokens chips, then two panes (stacked below 960px):
+
+- **Left — run tree with waterfall.** Root node "Analysis" (whole trace) → one node per
+  state in `trail` order (RAN/FAILED shown; NOT_APPLICABLE hidden behind a "Show skipped
+  steps" toggle) → under each state its model calls (`token_summary.calls` with that
+  state, in order) and its tool calls (`tool_calls` with that state, by `seq`). Each row:
+  expand/collapse caret, a type chip (`CHAIN` for root/state, `LLM`, `TOOL`; tool chip also
+  says `harness` when `source == "harness"`), name, latency, tokens (LLM and roll-ups for
+  root/state), and a waterfall bar on a shared time axis from the trace start to its end.
+  Timing: root = `timestamps.trace_start`..`timestamps.analysis_end`; a state runs from the
+  previous state event's `t` (or trace start) to its own event `t`; an LLM call from its
+  `t_start` to `t_end`; a tool call has only its `t`, so it is drawn as a point (never an
+  invented duration). Rows are buttons; Up/Down move, Left/Right collapse/expand, Enter
+  selects; the selected row has `aria-selected` and a petrol left border.
+- **Right — selected node.** Tabs **Input / Output / Metadata** (root also **Tokens**):
+  - LLM: Input = the call's messages as role-labelled blocks (system collapsed when long);
+    Output = response content plus the chosen tool calls with arguments, or the error;
+    Metadata = model, api, params (temperature, seed, num_ctx, think, response_format),
+    tools offered, started, latency, tokens in/out/total.
+  - Tool: Input = arguments (and the model's original arguments when the harness adjusted
+    them); Output = the output as pretty JSON in a scrollable block; Metadata = source,
+    allowed, state, seq, time, and the tokens of the model call that chose it ("shared by N
+    tools" / "0 · harness tool").
+  - State: Output = status and detail (`key: value` text); Metadata = duration and child
+    counts.
+  - Root: Input = question; Output = final answer; Metadata = analysis id, model, outcome,
+    reference date, snapshot, harness version, source, answer by; Tokens = the calls table
+    with share bars and the per-tool table (as before).
+  The root is selected when the trace opens.
+
+**Look:** light neutral ground, white panels, thin grey borders, 13–14px Instrument Sans,
+a monospace stack for numbers, ids and JSON, petrol for selection and bars. All text via
+`textContent`; CSP unchanged; works at 400px.
+
 ## CLI
 
 `render.token_table(summary) -> RenderableType`: calls table (#, step, tools, in, out, total)
