@@ -227,6 +227,7 @@ def test_commands_table_has_every_command():
         "/trace",
         "/evidence",
         "/chart",
+        "/open",
         "/review",
         "/replay",
         "/model",
@@ -276,7 +277,7 @@ def test_unknown_command_suggests_help(tmp_path):
 
 
 # --- Review Focus 3: a command before any question ----------------------------------------------
-@pytest.mark.parametrize("line", ["/trace", "/evidence", "/replay", "/export"])
+@pytest.mark.parametrize("line", ["/trace", "/evidence", "/replay", "/export", "/open"])
 def test_commands_before_any_question(tmp_path, repo, line):
     s, console, _ = _session(tmp_path, lines=[line])
     assert s.run() == 0
@@ -328,6 +329,101 @@ def test_evidence_lists_the_last_view(tmp_path):
     commands.dispatch(s, "/evidence")
     out = _text(console)
     assert "[E1]" in out and "THYAO closed at 300.0 on 2025-06-30." in _flat(out)
+
+
+# --- /open: the last answer's page ---------------------------------------------------------------
+OPEN_VIEW = {
+    "analysis_id": "AN-open1",
+    "question": "How did THYAO do?",
+    "outcome_tr": "Watch",
+    "answer": [[{"t": "Up "}, {"e": "E1", "committed": True, "card_id": "card-r1"}]],
+    "cards": [{"card_id": "card-r1", "labels": ["E1"], "chart": None}],
+    "evidence": [{"label": "E1", "committed": True, "sentence": "S", "card_id": "card-r1"}],
+    "notices": [],
+}
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """``os.startfile`` and ``webbrowser.open`` recorded instead of opening anything."""
+    import webbrowser
+
+    seen: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        os, "startfile", lambda target: seen.append(("startfile", str(target))), raising=False
+    )
+    monkeypatch.setattr(webbrowser, "open", lambda uri: seen.append(("browser", uri)) or True)
+    return seen
+
+
+def _page(repo, name: str = "AN-open1.html"):
+    return repo / "runs" / "cli-pages" / name
+
+
+def _ends_with_page(target: str, name: str = "AN-open1.html") -> bool:
+    return target.replace("\\", "/").endswith(f"runs/cli-pages/{name}")
+
+
+def test_open_writes_the_missing_page_and_opens_it(tmp_path, repo, opened):
+    s, console, _ = _session(tmp_path)
+    s.last_view = dict(OPEN_VIEW)
+    assert commands.dispatch(s, "/open") is True
+    assert _page(repo).exists() and _page(repo, "AN-open1.card-r1.html").exists()
+    assert len(opened) == 1 and _ends_with_page(opened[0][1])
+    if sys.platform == "win32":
+        assert opened[0][0] == "startfile"
+    assert _text(console).strip() == "Opened runs/cli-pages/AN-open1.html"
+
+
+def test_open_keeps_an_existing_page(tmp_path, repo, opened):
+    s, _, _ = _session(tmp_path)
+    s.last_view = dict(OPEN_VIEW)
+    _page(repo).parent.mkdir(parents=True)
+    _page(repo).write_text("already written", encoding="utf-8")
+    commands.dispatch(s, "/open")
+    assert _page(repo).read_text(encoding="utf-8") == "already written"
+    assert len(opened) == 1 and _ends_with_page(opened[0][1])
+
+
+def test_open_falls_back_to_the_browser(tmp_path, repo, opened, monkeypatch):
+    def refused(target):
+        raise OSError("no association")
+
+    monkeypatch.setattr(os, "startfile", refused, raising=False)
+    s, _, _ = _session(tmp_path)
+    s.last_view = dict(OPEN_VIEW)
+    commands.dispatch(s, "/open")
+    assert len(opened) == 1 and opened[0][0] == "browser"
+    assert opened[0][1] == _page(repo).resolve().as_uri()
+
+
+def test_open_without_an_analysis_is_the_no_analysis_line(tmp_path, repo, opened):
+    s, console, _ = _session(tmp_path)
+    commands.dispatch(s, "/open")
+    assert _text(console).strip() == commands.NO_ANALYSIS
+    assert opened == [] and not _page(repo).parent.exists()
+
+
+def test_open_without_a_record_id_opens_nothing(tmp_path, repo, opened):
+    s, console, _ = _session(tmp_path)
+    s.last_view = {**OPEN_VIEW, "analysis_id": None}
+    commands.dispatch(s, "/open")
+    assert _text(console).strip() == commands.NO_RECORD
+    assert opened == [] and not _page(repo).parent.exists()
+
+
+def test_open_when_the_page_cannot_be_written_is_one_line(tmp_path, repo, opened, monkeypatch):
+    from bist_harness.cli import answer_page
+
+    def broken(view, series, out_dir, *, source):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(answer_page, "write", broken)
+    s, console, _ = _session(tmp_path)
+    s.last_view = dict(OPEN_VIEW)
+    commands.dispatch(s, "/open")
+    assert _text(console).strip() == "The answer page could not be written (OSError: disk full)"
+    assert opened == []
 
 
 def test_replay_shows_match(tmp_path, monkeypatch):

@@ -8,8 +8,14 @@ facts (``demo.facts_text``) and the model sources (``ui.models.ModelChoice``).
 
 Nothing here writes or changes answer text. Model sources are shown by label only; an error
 line goes through ``harness.machine._failure``, which takes any server address out. The only
-files written are ``/export`` (only inside the repository) and the chart PNGs of ``/chart``
-(only under ``runs/cli-charts``).
+files written are ``/export`` (only inside the repository), the chart PNGs of ``/chart``
+(only under ``runs/cli-charts``) and the answer pages (``cli.answer_page``, only under
+``runs/cli-pages``).
+
+The answer page: after every answer with an analysis id ``cli.app`` writes it
+(``write_answer_page``); on a colour terminal each answer badge that has a card is an OSC 8 link
+to the card's redirect file (``card_links``) and one line links to the page (``page_line``);
+plain mode prints the page's path. ``/open`` opens the page, ``/evidence`` links its labels.
 
 ``/chart`` draws the web UI's own display data (``ui.series.build_series`` and the evidence
 cards' ``chart`` dicts) with ``cli.charts``; it adds nothing to the answer. The Sixel image is
@@ -40,8 +46,8 @@ from rich.style import Style
 from rich.text import Text
 
 from bist_harness import demo, trace_export
+from bist_harness.cli import answer_page, render, status
 from bist_harness.cli import app as cli_app
-from bist_harness.cli import render, status
 from bist_harness.config import REPO_ROOT
 from bist_harness.eval import benchmark
 from bist_harness.harness import model_card, replay
@@ -70,6 +76,13 @@ NO_CHART = "No chart for this analysis."
 CHART_LINK = "↗ Click to expand (full-size PNG)"  # when the interactive page is missing
 INSPECT_LINK = "↗ Click to inspect (interactive chart)"  # the page: hover values, as on the web
 CHART_WORDS = ("list", "open")  # /chart list, /chart open
+PAGE_DIR = ("runs", "cli-pages")  # the answer pages, under the repository (outside git)
+# ``cli.charts.SOURCE``, repeated so that writing a page never loads matplotlib (a test keeps
+# the two equal)
+PAGE_SOURCE = "Display data from the analysis's own tool calls"
+PAGE_FAILED = "The answer page could not be written"
+OPEN_FULL = "↗ Open the full answer"  # the colour line, an OSC 8 link to the page
+FULL_ANSWER = "Full answer:"  # the plain line, with the page's path
 QUIT_NAMES = ("/quit", "/exit")
 LISTING_TTL_S = 30.0  # how long the completer reuses one model listing
 
@@ -172,10 +185,13 @@ def _trace(session: CliSession, args: list[str]) -> None:
 
 
 def _evidence(session: CliSession, args: list[str]) -> None:
-    if session.last_view is None:
+    view = session.last_view
+    if view is None:
         _say(session, NO_ANALYSIS, "muted")
         return
-    session.console.print(render.evidence_table(session.last_view))
+    page = page_path(view)
+    links = card_links(session, view, page if page is not None and page.exists() else None)
+    session.console.print(render.evidence_table(view, links=links))
 
 
 def _review(session: CliSession, args: list[str]) -> None:
@@ -712,6 +728,104 @@ def _chart(session: CliSession, args: list[str]) -> None:
     show_main(session, analysis_id, series)
 
 
+# --- the answer page and /open --------------------------------------------------------------------
+def page_dir() -> Path:
+    """``runs/cli-pages`` under the repository."""
+    return REPO_ROOT.joinpath(*PAGE_DIR)
+
+
+def page_path(view: dict | None) -> Path | None:
+    """Where the answer page of ``view`` is written, or None when it has no analysis id."""
+    analysis_id = (view or {}).get("analysis_id")
+    if not isinstance(analysis_id, str) or not analysis_id:
+        return None
+    return page_dir() / f"{answer_page._safe(analysis_id, 'analysis')}.html"
+
+
+def _page_source(series: dict | None) -> str:
+    """The page's source line, as under every chart (``cli.charts.source_line``)."""
+    snapshot = series.get("snapshot_id") if isinstance(series, dict) else None
+    return f"{PAGE_SOURCE} · snapshot {snapshot}" if snapshot else PAGE_SOURCE
+
+
+def write_answer_page(view: dict, series: dict | None) -> Path | None:
+    """Write the answer page of ``view`` (``series``: the main price series, else None); None
+    when the view has no analysis id. Errors are raised; ``page_failed`` prints them."""
+    return answer_page.write(view, series, page_dir(), source=_page_source(series))
+
+
+def page_failed(session: CliSession, exc: BaseException) -> None:
+    """The one muted line of a page that could not be written (any address taken out)."""
+    failure = _failure(exc)
+    detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
+    _say(session, f"{PAGE_FAILED} ({detail})", "muted")
+
+
+def card_links(session: CliSession, view: dict, page: Path | None) -> dict[str, str] | None:
+    """Card id → the URI of its redirect file next to ``page``, for the badges that link on a
+    colour terminal; None in plain mode or without a page. A card whose redirect is missing
+    gets no link."""
+    analysis_id = view.get("analysis_id")
+    if session.plain or page is None or not isinstance(analysis_id, str) or not analysis_id:
+        return None
+    links = {}
+    for card_id in answer_page._card_ids(view):
+        redirect = answer_page.card_link(page.parent, analysis_id, card_id)
+        if redirect.exists():
+            links[card_id] = redirect.resolve().as_uri()
+    return links or None
+
+
+def page_line(session: CliSession, view: dict, page: Path) -> None:
+    """Under the answer: the OSC 8 link to the page on a colour terminal, else its path."""
+    shown = _shown_path(page)
+    if session.plain:
+        _say(session, f"{FULL_ANSWER} {shown}")
+        return
+    evidence = len(view.get("evidence") or [])
+    cards = len(view.get("cards") or [])
+    noun = "card" if cards == 1 else "cards"
+    text = f"{OPEN_FULL} ({evidence} evidence · {cards} {noun})"
+    session.console.print(
+        Text.assemble((text, Style(link=page.resolve().as_uri())), "  ", (shown, "muted"))
+    )
+
+
+def _open_page(path: Path) -> None:
+    """Open the page in the default browser: ``os.startfile`` on Windows, else (or when that
+    fails) ``webbrowser``."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(str(path))  # noqa: S606 - a page this session wrote under runs/cli-pages
+            return
+        except OSError:
+            pass
+    webbrowser.open(path.resolve().as_uri())
+
+
+def _open(session: CliSession, args: list[str]) -> None:
+    """The last answer's page in the default browser, written first when it is missing."""
+    analysis_id = _last_id(session)
+    if analysis_id is None:
+        return
+    view = session.last_view or {}
+    page = page_path(view)
+    if page is None or not page.exists():
+        try:
+            series = main_series(session, view)
+        except Exception:  # noqa: BLE001 - the page is written without its price chart
+            series = None
+        try:
+            page = write_answer_page(view, series)
+        except Exception as exc:  # noqa: BLE001 - one muted line, nothing opened
+            page_failed(session, exc)
+            return
+        if page is None:
+            return
+    _open_page(page)
+    _say(session, f"Opened {_shown_path(page)}", "muted")
+
+
 def _facts(session: CliSession, args: list[str]) -> None:
     session.console.print(render.facts_panel(demo.facts_text()))
 
@@ -744,6 +858,7 @@ COMMANDS: dict[str, Command] = {
             "the last analysis's chart; n an evidence chart; list them; open the last PNG",
             _chart,
         ),
+        Command("/open", "", "open the last answer's full page in the browser", _open),
         Command("/review", "", "accept, modify or reject the last analysis", _review),
         Command(
             "/replay",

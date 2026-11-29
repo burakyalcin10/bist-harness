@@ -606,6 +606,12 @@ def test_drawable_kinds_match_the_drawing_module():
     assert commands.DRAWABLE_KINDS == cli_charts.DRAWABLE_KINDS
 
 
+def test_page_source_matches_the_chart_source_line():
+    assert commands.PAGE_SOURCE == cli_charts.SOURCE
+    assert commands._page_source({"snapshot_id": "snap-1"}) == cli_charts.source_line("snap-1")
+    assert commands._page_source(None) == cli_charts.source_line(None)
+
+
 def test_failed_redraw_leaves_no_stale_png(tmp_path, repo, drawn, with_series, monkeypatch):  # noqa: F811
     s, console, path = _session(tmp_path, view=_view())
     _store(path)
@@ -622,14 +628,14 @@ def test_failed_redraw_leaves_no_stale_png(tmp_path, repo, drawn, with_series, m
 
 
 # --- the chart after the answer ------------------------------------------------------------------
-def _answer_view(cards, notices=()):
+def _answer_view(cards, notices=(), answer=None, evidence=()):
     def build(a, *, today, review=None, data_until=None):
         return {
             "analysis_id": a.analysis_id,
             "question": a.question,
             "outcome": a.outcome,
             "outcome_tr": "Watch",
-            "answer": [[{"t": "THYAO rose over the period "}]],
+            "answer": answer or [[{"t": "THYAO rose over the period "}]],
             "code_line": "",
             "notices": list(notices),
             "steps": [
@@ -637,6 +643,7 @@ def _answer_view(cards, notices=()):
             ],
             "reviewable": True,
             "cards": cards,
+            "evidence": list(evidence),
         }
 
     return build
@@ -652,6 +659,8 @@ def _asking(
     images="auto",
     reader=None,
     notices=(),
+    answer=None,
+    evidence=(),
 ):
     path = tmp_path / "store.sqlite"
 
@@ -672,7 +681,7 @@ def _asking(
             conn.close()
         return a
 
-    monkeypatch.setattr(jobs.view, "build_view", _answer_view(cards, notices))
+    monkeypatch.setattr(jobs.view, "build_view", _answer_view(cards, notices, answer, evidence))
     console = _console(color=color, tty=tty)
     s = app.CliSession(
         console,
@@ -689,13 +698,18 @@ def _asking(
 
 
 ANSWER = "THYAO rose over the period"
+FULL_ANSWER = f"Full answer: runs/cli-pages/{AID}.html"  # plain mode
+OPEN_FULL = "↗ Open the full answer"  # colour mode, an OSC 8 link to the page
 
 
 def test_main_chart_is_drawn_after_the_answer(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
     s, console = _asking(tmp_path, monkeypatch, [])
     assert s.ask("How did THYAO do?") is not None
     out = console.export_text()
-    assert out.splitlines()[-1] == f"Chart saved: runs/cli-charts/{AID}-main.png"
+    assert out.splitlines()[-2:] == [
+        f"Chart saved: runs/cli-charts/{AID}-main.png",
+        FULL_ANSWER,  # the answer page's line follows the chart
+    ]
     assert out.index(ANSWER) < out.index("Chart saved")  # the answer first
     assert [c[0] for c in drawn] == ["main"] and _png(repo).exists()
     assert with_series == [(AID, TODAY)]  # computed once
@@ -829,9 +843,10 @@ def test_card_charts_are_never_drawn_only_counted(
     s, console = _asking(tmp_path, monkeypatch, CARDS)
     s.ask("How did THYAO do?")
     lines = _lines(console)
-    assert lines[-2:] == [
+    assert lines[-3:] == [
         f"Chart saved: runs/cli-charts/{AID}-main.png",
         "/chart list for 3 more charts",
+        FULL_ANSWER,
     ]
     assert [c[0] for c in drawn] == ["main"]
 
@@ -877,7 +892,10 @@ def test_auto_chart_failure_is_one_line_after_the_answer(
     assert view is not None and ANSWER in out
     assert "Traceback" not in out
     lines = [line for line in out.splitlines() if line.strip()]
-    assert lines[-1] == "The chart could not be drawn (RuntimeError: no prices)"
+    failed = "The chart could not be drawn (RuntimeError: no prices)"
+    # no series: the page line right after the answer panel; a failed drawing: after the chart
+    expected = [FULL_ANSWER, failed] if where == "series" else [failed, FULL_ANSWER]
+    assert lines[-2:] == expected
     assert out.index(ANSWER) < out.index("could not be drawn")
     assert s.history[-1]["analysis_id"] == AID  # the answer is recorded all the same
 
@@ -889,7 +907,7 @@ def test_auto_chart_interrupted_is_one_line(tmp_path, monkeypatch, repo, drawn, 
     monkeypatch.setattr(cli_charts, "main_png", interrupted)
     s, console = _asking(tmp_path, monkeypatch, [])
     assert s.ask("How did THYAO do?") is not None
-    assert _lines(console)[-1] == "Chart skipped."
+    assert _lines(console)[-2:] == ["Chart skipped.", FULL_ANSWER]
 
 
 def test_no_chart_and_no_hint_when_charts_are_off(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
@@ -924,6 +942,218 @@ def test_review_prompt_comes_after_the_chart(tmp_path, monkeypatch, repo, drawn,
     s.read_key = key
     assert s.run() == 0
     assert len(seen) == 1 and "Chart saved: runs/cli-charts/" in seen[0]
+
+
+# --- the answer page: badge links, the full-answer line, /evidence -------------------------------
+OSC8 = chr(27) + "]8;"
+LINKED_ANSWER = [
+    [
+        {"t": "THYAO rose over the period "},
+        {"e": "E1", "committed": True, "card_id": "card-r1"},
+        {"t": " while the index "},
+        {"e": "E2", "committed": False, "card_id": None},
+    ]
+]
+LINKED_EVIDENCE = [
+    {"label": "E1", "committed": True, "tool": "", "sentence": "S one", "card_id": "card-r1"},
+    {"label": "E2", "committed": False, "tool": "", "sentence": "S two", "card_id": None},
+]
+LINKED_CARDS = [{"card_id": "card-r1", "chart": None, "labels": ["E1"]}]
+
+
+def _pages(repo):  # noqa: F811
+    return repo / "runs" / "cli-pages"
+
+
+def _linked(tmp_path, monkeypatch, **kw):
+    return _asking(
+        tmp_path,
+        monkeypatch,
+        LINKED_CARDS,
+        answer=LINKED_ANSWER,
+        evidence=LINKED_EVIDENCE,
+        **kw,
+    )
+
+
+def test_colour_answer_links_badges_and_the_full_answer(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    s, console = _linked(tmp_path, monkeypatch, color=True, tty=True)
+    assert s.ask("How did THYAO do?") is not None
+    page = _pages(repo) / f"{AID}.html"
+    redirect = _pages(repo) / f"{AID}.card-r1.html"
+    assert page.exists() and redirect.exists()
+    raw = _raw(console)
+    card_uri, page_uri = redirect.resolve().as_uri(), page.resolve().as_uri()
+    assert raw.count(card_uri) == 1  # [E1] only: [E2] has no card
+    assert raw.index(card_uri) < raw.index("[E1]") < raw.index("[E2]")
+    assert page_uri in raw and raw.index("[E2]") < raw.index(page_uri) < raw.index(OPEN_FULL)
+    text = console.export_text()  # right after the answer panel when nothing else follows
+    assert text.splitlines()[-1] == f"{OPEN_FULL} (2 evidence · 1 card)  runs/cli-pages/{AID}.html"
+    assert "Full answer:" not in text
+
+
+def test_full_answer_link_sits_after_the_chart_and_before_the_notes(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+):
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _linked(tmp_path, monkeypatch, color=True, tty=True, notices=notices)
+    s.ask("How did THYAO do?")
+    raw = _raw(console)
+    assert raw.index(ANSWER) < raw.index(LINK) < raw.index(OPEN_FULL) < raw.index(NOTICE)
+
+
+def test_full_answer_line_follows_the_one_panel_when_no_chart_is_drawn(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    notices = [{"kind": "warning", "text": NOTICE}]
+    s, console = _linked(tmp_path, monkeypatch, notices=notices)
+    s.ask("How did THYAO do?")
+    out = console.export_text()
+    assert out.index(ANSWER) < out.index(NOTICE) < out.index(FULL_ANSWER)
+    assert out.splitlines()[-1] == FULL_ANSWER
+
+
+def test_images_off_puts_the_page_line_right_after_the_answer(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
+    s, console = _linked(tmp_path, monkeypatch, images="off")
+    s.ask("How did THYAO do?")
+    assert _lines(console)[-2:] == [FULL_ANSWER, app.CHART_HINT]
+
+
+def test_plain_mode_prints_the_path_and_no_escape_codes(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
+    s, console = _linked(tmp_path, monkeypatch, tty=True)
+    s.ask("How did THYAO do?")
+    raw = _raw(console)
+    assert chr(27) not in raw
+    assert FULL_ANSWER in console.export_text()
+    assert (_pages(repo) / f"{AID}.html").exists()
+
+
+@pytest.mark.parametrize("color", [True, False])
+def test_page_write_failure_is_one_muted_line_and_no_link(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+    color,
+):
+    from bist_harness.cli import answer_page
+
+    def broken(view, series, out_dir, *, source):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(answer_page, "write", broken)
+    s, console = _linked(tmp_path, monkeypatch, color=color, tty=color)
+    assert s.ask("How did THYAO do?") is not None
+    raw, out = _raw(console), console.export_text()
+    assert "The answer page could not be written (OSError: disk full)" in out
+    assert out.count("could not be written") == 1
+    assert "Full answer" not in out and OPEN_FULL not in out
+    assert "cli-pages" not in raw  # no badge link either
+    assert ANSWER in out and _png(repo).exists()  # the answer and the chart are unaffected
+    assert "Traceback" not in out
+
+
+def test_no_analysis_id_writes_no_page_and_prints_no_line(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    s, console = _linked(tmp_path, monkeypatch, color=True, tty=True)
+    build = jobs.view.build_view
+
+    def without_id(a, **kw):
+        view = build(a, **kw)
+        view["analysis_id"] = None
+        return view
+
+    monkeypatch.setattr(jobs.view, "build_view", without_id)
+    assert s.ask("How did THYAO do?") is not None
+    out = console.export_text()
+    assert OPEN_FULL not in out and "could not be written" not in out
+    assert OSC8 not in _raw(console)
+    assert not _pages(repo).exists()
+
+
+@pytest.mark.parametrize("color", [True, False])
+def test_answer_without_charts_follows_the_same_rule(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    color,
+):
+    s, console = _linked(tmp_path, monkeypatch, color=color, tty=color)
+    assert s.ask("How did THYAO do?", charts=False) is not None  # as ``bist --ask`` does
+    raw = _raw(console)
+    if color:
+        assert (_pages(repo) / f"{AID}.html").resolve().as_uri() in raw
+        assert _lines(console)[-1].startswith(OPEN_FULL)
+    else:
+        assert chr(27) not in raw and _lines(console)[-1] == FULL_ANSWER
+    assert with_series == []  # no chart, no series looked up for the page
+
+
+def test_evidence_labels_link_to_the_cards_in_colour(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    s, console = _linked(tmp_path, monkeypatch, color=True, tty=True)
+    s.ask("How did THYAO do?")
+    console.file.seek(0)
+    console.file.truncate()
+    commands.dispatch(s, "/evidence")
+    raw = _raw(console)
+    card_uri = (_pages(repo) / f"{AID}.card-r1.html").resolve().as_uri()
+    assert raw.count(card_uri) == 1
+    assert raw.index(card_uri) < raw.index("[E1]") < raw.index("[E2]")
+
+
+def test_evidence_in_plain_mode_has_no_links(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    s, console = _linked(tmp_path, monkeypatch)
+    s.ask("How did THYAO do?")
+    commands.dispatch(s, "/evidence")
+    assert chr(27) not in _raw(console)
 
 
 # --- completion ----------------------------------------------------------------------------------

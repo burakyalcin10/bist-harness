@@ -16,7 +16,7 @@ from rich.console import Console
 
 from bist_harness import demo
 from bist_harness.cli import __main__ as cli_main
-from bist_harness.cli import app, theme
+from bist_harness.cli import app, commands, theme
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.harness import review, session
 from bist_harness.storage import db
@@ -67,6 +67,12 @@ def _view(a, *, today, review=None, data_until=None):
 @pytest.fixture(autouse=True)
 def _simple_view(monkeypatch):
     monkeypatch.setattr(jobs.view, "build_view", _view)
+
+
+@pytest.fixture(autouse=True)
+def _pages_in_tmp(monkeypatch, tmp_path):
+    """Answer pages (``runs/cli-pages``) land in a temporary repository, never the real one."""
+    monkeypatch.setattr(commands, "REPO_ROOT", tmp_path / "repo")
 
 
 def _emit_steps(observer):
@@ -332,6 +338,8 @@ def offline_main(monkeypatch, tmp_path, no_network):  # noqa: F811
     monkeypatch.setattr(cli_main, "_last_price_date", lambda: "2024-06-28")
     monkeypatch.setattr(cli_main, "make_probe", lambda *a, **k: lambda: "down")
     monkeypatch.setattr(demo, "run_question", _fake_run_question)
+    # answer pages land in a temporary repository (this fixture is used by other modules too)
+    monkeypatch.setattr(commands, "REPO_ROOT", tmp_path / "repo")
     return monkeypatch
 
 
@@ -342,6 +350,15 @@ def test_ask_flag_runs_one_question(offline_main, capsys):
     assert ANSWER.strip() in out and "[E1]" in out
     assert "Review" not in out  # --ask never asks for a review
     assert "\x1b[" not in out  # no ANSI codes in piped / --no-color output
+
+
+def test_ask_flag_writes_the_answer_page_and_prints_its_path(offline_main, capsys, tmp_path):
+    assert cli_main.main(["--ask", QUESTION, "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "Full answer: runs/cli-pages/a1.html" in out
+    assert out.index(ANSWER.strip()) < out.index("Full answer:")
+    assert chr(27) not in out  # plain: no OSC 8 link, no colour
+    assert (tmp_path / "repo" / "runs" / "cli-pages" / "a1.html").exists()
 
 
 def test_cli_job_marks_the_surface_as_cli(offline_main, capsys):
@@ -489,11 +506,11 @@ def test_ctrl_c_outside_the_polling_loop_returns_to_the_prompt(tmp_path, monkeyp
     real = app.render.answer_panel
     fired = []
 
-    def panel(view):
+    def panel(view, **kw):
         if not fired:
             fired.append(1)
             raise KeyboardInterrupt
-        return real(view)
+        return real(view, **kw)
 
     monkeypatch.setattr(app.render, "answer_panel", panel)
     s, console, _ = _session(tmp_path, lines=[QUESTION, "/quit"])

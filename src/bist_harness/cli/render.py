@@ -8,6 +8,8 @@ printed here and no model or tool is called.
 Shown text is never rewritten: answer segments, evidence sentences, notices and stored answers
 are printed as they come; only evidence labels are drawn as ``[E3]`` badges, the way the web
 page draws them as pills. No address is ever rendered: models carry source labels only.
+A badge whose card has a link target (``links``: card id → URI, given by the caller only on a
+colour terminal) is drawn as an OSC 8 hyperlink; its text stays the same.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from rich.constrain import Constrain
 from rich.measure import Measurement
 from rich.panel import Panel
 from rich.spinner import Spinner
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -100,6 +103,15 @@ def _badge_style(committed: object) -> str:
     if committed is False:
         return "evidence.observed"
     return "evidence.unknown"
+
+
+def _badge(label: str, committed: object, card_id: object, links: Mapping | None) -> Text:
+    """``[E3]`` in its committed / observed style; an OSC 8 link when its card has a target."""
+    badge = Text(f"[{label}]", style=_badge_style(committed))
+    target = links.get(card_id) if links and isinstance(card_id, str) else None
+    if target:
+        badge.stylize(Style(link=str(target)))
+    return badge
 
 
 def _field(item: object, name: str, index: int) -> object:
@@ -332,13 +344,13 @@ class StepBoard:
 
 
 # --- the answer ------------------------------------------------------------------------------
-def _paragraph(segments: list[dict]) -> Text:
+def _paragraph(segments: list[dict], links: Mapping | None = None) -> Text:
     text = Text()
     for seg in segments or []:
         if isinstance(seg, dict) and isinstance(seg.get("t"), str):
             text.append(seg["t"])
         elif isinstance(seg, dict) and seg.get("e"):
-            text.append(f"[{seg['e']}]", style=_badge_style(seg.get("committed")))
+            text.append(_badge(seg["e"], seg.get("committed"), seg.get("card_id"), links))
     return text
 
 
@@ -374,11 +386,14 @@ def _notices(view: dict) -> list[RenderableType]:
     return [n for n in (_notice(x) for x in view.get("notices") or []) if n is not None]
 
 
-def answer_panel(view: dict, *, notices: bool = True) -> RenderableType:
+def answer_panel(
+    view: dict, *, notices: bool = True, links: Mapping | None = None
+) -> RenderableType:
     """The finished analysis: outcome label, answer paragraphs, code line and notices.
 
     ``notices=False`` (a chart follows the answer): the notices and the footer are left for
-    ``notes_panel``, printed under the chart; with no notices the footer stays here."""
+    ``notes_panel``, printed under the chart; with no notices the footer stays here.
+    ``links``: card id → URI; a badge with such a card is a terminal hyperlink."""
     body: list[RenderableType] = []
     question = view.get("question")
     if question:
@@ -388,7 +403,7 @@ def answer_panel(view: dict, *, notices: bool = True) -> RenderableType:
     for i, segments in enumerate(paragraphs):
         if i:
             body.append(Text(""))
-        text = _paragraph(segments)
+        text = _paragraph(segments, links)
         if i in headings:
             text.stylize("heading")
         body.append(text)
@@ -437,8 +452,9 @@ def notes_panel(view: dict) -> RenderableType | None:
     return Constrain(panel, READ_WIDTH)
 
 
-def evidence_table(view: dict) -> RenderableType:
-    """Label, kind, tool and the evidence sentence (as the harness wrote it)."""
+def evidence_table(view: dict, *, links: Mapping | None = None) -> RenderableType:
+    """Label, kind, tool and the evidence sentence (as the harness wrote it); ``links`` as
+    in ``answer_panel``."""
     items = view.get("evidence") or []
     if not items:
         return Text("No evidence for this analysis.", style="muted")
@@ -452,7 +468,7 @@ def evidence_table(view: dict) -> RenderableType:
         tool = item.get("tool") or ""
         _row(
             table,
-            Text(f"[{item.get('label')}]", style=_badge_style(committed)),
+            _badge(str(item.get("label")), committed, item.get("card_id"), links),
             "committed" if committed else "observed",
             labels.TOOL_TR.get(tool, tool),
             Text(str(item.get("sentence") or "")),

@@ -333,6 +333,74 @@ def test_answer_panel_model_unavailable_and_empty_answer():
     assert view.FALLBACK_COMMAND in _flat(text)
 
 
+# --- badge links (the answer page) -------------------------------------------------------------
+OSC8 = chr(27) + "]8;"  # the start of an OSC 8 hyperlink sequence
+CARD_URI = "file:///C:/repo/runs/cli-pages/AN-1.card-r1.html"
+LINKED_VIEW = {
+    "analysis_id": "AN-1",
+    "question": "q",
+    "outcome_tr": "Watch",
+    "answer": [
+        [
+            {"t": "THYAO rose "},
+            {"e": "E1", "committed": True, "card_id": "card-r1"},
+            {"t": " and the index fell "},
+            {"e": "E2", "committed": False, "card_id": None},
+            {"t": " "},
+            {"e": "E9", "committed": None, "card_id": None},
+        ]
+    ],
+    "notices": [],
+}
+LINKED_EVIDENCE = [
+    {"label": "E1", "committed": True, "tool": "", "sentence": "S1", "card_id": "card-r1"},
+    {"label": "E2", "committed": False, "tool": "", "sentence": "S2", "card_id": None},
+]
+
+
+def _raw(renderable) -> tuple[str, str]:
+    """The raw stream and the plain text of ``renderable`` on a colour terminal."""
+    console = Console(
+        record=True,
+        width=120,
+        color_system="truecolor",
+        force_terminal=True,
+        legacy_windows=False,
+        theme=theme.theme_for(True),
+        file=io.StringIO(),
+    )
+    console.print(renderable)
+    return console.file.getvalue(), console.export_text()
+
+
+def test_answer_badges_with_a_card_link_to_its_redirect_file():
+    raw, text = _raw(render.answer_panel(LINKED_VIEW, links={"card-r1": CARD_URI}))
+    assert raw.count(CARD_URI) == 1  # E1 only; E2 and E9 have no card
+    assert raw.count(OSC8 + "id=") == 1  # one link opened (Rich closes it with a bare OSC 8)
+    assert raw.index(CARD_URI) < raw.index("[E1]") < raw.index("[E2]")
+    # the text is never rewritten: the same answer as without links
+    assert text == _raw(render.answer_panel(LINKED_VIEW))[1]
+
+
+def test_answer_badges_without_links_are_plain():
+    raw, _ = _raw(render.answer_panel(LINKED_VIEW))
+    assert OSC8 not in raw
+
+
+def test_badge_links_only_for_cards_that_were_given():
+    raw, _ = _raw(render.answer_panel(LINKED_VIEW, links={"card-other": CARD_URI}))
+    assert OSC8 not in raw
+
+
+def test_evidence_table_labels_with_a_card_are_links():
+    view_ = {"evidence": LINKED_EVIDENCE}
+    raw, text = _raw(render.evidence_table(view_, links={"card-r1": CARD_URI}))
+    assert raw.count(CARD_URI) == 1 and raw.count(OSC8 + "id=") == 1
+    assert raw.index(CARD_URI) < raw.index("[E1]") < raw.index("[E2]")
+    assert text == _raw(render.evidence_table(view_))[1]
+    assert OSC8 not in _raw(render.evidence_table(view_))[0]
+
+
 # --- tables ----------------------------------------------------------------------------------
 def test_evidence_table_lists_labels_kinds_and_sentences():
     text = _text(render.evidence_table({"evidence": EV}))

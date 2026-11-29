@@ -209,25 +209,56 @@ class CliSession:
         chart, then the notices (``render.notes_panel``), so the chart sits next to the text it
         illustrates rather than under a long list of warnings. Without a drawn chart (none,
         ``--images off``, ``--ask``) the answer stays one panel and the hint or the evidence
-        chart count follows it."""
+        chart count follows it.
+
+        The answer page (``cli.answer_page``) is written first, so the badges can link to it;
+        its line closes the answer block: after the chart when one is drawn, before the Notes
+        panel, otherwise right after the answer panel."""
         if not charts:
-            self.console.print(render.answer_panel(view))
+            page, error = self._page(view, None)
+            self.console.print(self._panel(view, page))
+            self._page_line(view, page, error)
             return
         try:
             series = self._commands().main_series(self, view)
         except BaseException as exc:  # noqa: BLE001 - the answer is printed whatever happens
-            self.console.print(render.answer_panel(view))
+            page, error = self._page(view, None)
+            self.console.print(self._panel(view, page))
+            self._page_line(view, page, error)
             self._chart_failed(exc)
             return
+        page, error = self._page(view, series)
         if series is None or self.images == "off":
-            self.console.print(render.answer_panel(view))
+            self.console.print(self._panel(view, page))
+            self._page_line(view, page, error)
             self._chart_after(view, series)
             return
-        self.console.print(render.answer_panel(view, notices=False))
+        self.console.print(self._panel(view, page, notices=False))
         self._chart_after(view, series)
+        self._page_line(view, page, error)
         notes = render.notes_panel(view)
         if notes is not None:
             self.console.print(notes)
+
+    def _page(self, view: dict, series: dict | None) -> tuple[Path | None, BaseException | None]:
+        """Write the answer page: its path (None without an analysis id) and no error, or no
+        path and the error; never raises for an ordinary error or a Ctrl+C."""
+        try:
+            return self._commands().write_answer_page(view, series), None
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - one line, later
+            return None, exc
+
+    def _panel(self, view: dict, page: Path | None, *, notices: bool = True):
+        """The answer panel; on a colour terminal its badges link into the written page."""
+        links = self._commands().card_links(self, view, page)
+        return render.answer_panel(view, notices=notices, links=links)
+
+    def _page_line(self, view: dict, page: Path | None, error: BaseException | None) -> None:
+        """The full-answer line (link or path), the muted failure line, or nothing."""
+        if error is not None:
+            self._commands().page_failed(self, error)
+        elif page is not None:
+            self._commands().page_line(self, view, page)
 
     @staticmethod
     def _commands():
