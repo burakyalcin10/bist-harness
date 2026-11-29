@@ -34,7 +34,7 @@ def _chosen(call: dict) -> list[str]:
     response = call.get("response")
     raw = response.get("tool_calls") if isinstance(response, dict) else None
     names = []
-    for item in raw or []:
+    for item in raw if isinstance(raw, list) else []:
         name = item.get("name") if isinstance(item, dict) else None
         if isinstance(name, str):
             names.append(name)
@@ -42,10 +42,10 @@ def _chosen(call: dict) -> list[str]:
 
 
 def token_summary(export: dict) -> dict | None:
-    """Per-call and per-tool token breakdown, or ``None`` when the export has no ``calls``."""
+    """Per-call and per-tool token breakdown; ``None`` when ``calls`` is missing or not a list."""
     raw_calls = export.get("calls")
-    if raw_calls is None:
-        return None
+    if not isinstance(raw_calls, list):
+        return None  # missing or corrupt ``calls``: no data, never a raise
     states = _state_events(export)
 
     calls: list[dict] = []

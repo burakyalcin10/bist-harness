@@ -58,7 +58,10 @@ def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
         return None  # a read never creates the table
     if row is None:
         return None
-    stored = json.loads(row[0])
+    try:
+        stored = json.loads(row[0])
+    except RecursionError as exc:  # absurdly nested JSON
+        raise ValueError("unreadable trace") from exc
     return stored if isinstance(stored, dict) else None
 
 
@@ -174,7 +177,7 @@ def list_traces(conn: sqlite3.Connection, limit: int = 500) -> dict:
         try:
             stored = json.loads(text)
             summary = token_summary({"calls": stored["calls"]})
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
             continue
         if summary is None:
             continue

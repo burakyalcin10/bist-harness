@@ -194,3 +194,20 @@ def test_tolerates_none_tokens_none_response_and_missing_seq():
     s = _summary(calls=calls, tools=tools)
     assert s["calls"][0]["total"] is None
     assert s["tools"][0]["tokens"] is None
+
+
+def test_non_list_tool_calls_means_no_chosen_tools():
+    calls = [
+        {
+            "t_end": _ts("20.000"),
+            "tokens": {"prompt": 1, "completion": 2},
+            "response": {"tool_calls": 5},
+        }
+    ]
+    s = token_summary({"calls": calls})
+    assert s["calls"][0]["tools"] == [] and s["calls"][0]["total"] == 3
+
+
+def test_non_list_calls_is_no_data():
+    # a corrupt row whose ``calls`` is not a list is treated as no data (None), never a raise
+    assert token_summary({"calls": 5}) is None

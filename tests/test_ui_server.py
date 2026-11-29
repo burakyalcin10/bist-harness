@@ -1632,3 +1632,38 @@ def test_trace_js_counts_every_hidden_status_in_the_toggle():
     assert "Show skipped steps (" in toggle
     assert 'status === "NOT_APPLICABLE"' not in toggle  # SKIPPED and others are counted too
     assert "isShownStatus(" in toggle
+
+
+def _store_with_non_list_tool_calls(tmp_path):
+    path, aid = _traced_store(tmp_path)
+    conn = db.connect(path)
+    text = conn.execute("SELECT trace_json FROM traces WHERE analysis_id = ?", (aid,)).fetchone()[0]
+    stored = json.loads(text)
+    stored["calls"][0]["response"] = {"tool_calls": 5}
+    conn.execute(
+        "UPDATE traces SET trace_json = ? WHERE analysis_id = ?", (json.dumps(stored), aid)
+    )
+    conn.commit()
+    conn.close()
+    return path, aid
+
+
+def test_api_trace_non_list_tool_calls_never_500s(live, tmp_path):
+    path, aid = _store_with_non_list_tool_calls(tmp_path)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", f"/api/trace?id={aid}")
+    assert status == 200 and data["tokens"]["calls"][0]["tools"] == []
+    assert lv.json("GET", "/api/traces")[0] == 200
+
+
+def test_api_trace_token_summary_shape_error_is_404(live, tmp_path, monkeypatch):
+    path, aid = _traced_store(tmp_path)
+
+    def boom(export):
+        raise TypeError("corrupt row")
+
+    monkeypatch.setattr(server, "token_summary", boom)
+    lv = live(store=lambda: db.connect(path))
+    status, data = lv.json("GET", f"/api/trace?id={aid}")
+    assert status == 404 and data["error"] == "no_trace"
+    assert lv.json("GET", "/api/traces")[0] == 200

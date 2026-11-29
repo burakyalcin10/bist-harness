@@ -370,6 +370,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             try:
                 export = export_analysis(conn, ids[0])
+                tokens = token_summary(export)
             except (
                 KeyError,
                 ValueError,
@@ -380,7 +381,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
         finally:
             conn.close()
-        self._json(200, {**export, "tokens": token_summary(export)})
+        self._json(200, {**export, "tokens": tokens})
 
     # --- API ----------------------------------------------------------------------------------
     def _status(self) -> None:
