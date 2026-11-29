@@ -162,3 +162,81 @@ def test_eval_validates_the_refusal_record_without_the_section():
     _, record = _record("Should I buy ASELS now?", "ADVICE_REQUEST", "advice")
     assert disclosures.HEADERS["en"] in record["answer"]
     assert record["validation"] == []
+
+
+# --- fix wave M-2, M-3: a news answer with the KAP list and then the memory section --------
+EPISODE = {
+    "analysis_id": "AN-1",
+    "as_of": "2025-06-30",
+    "scenario": "NEWS_CONTEXT",
+    "action": "WATCH",
+    "outcome": "WATCH",
+    "human_result": "ACCEPT",
+    "reason": "ok",
+    "reviewed_at": "2000-01-01T00:00:00+00:00",
+    "backtest": "4321 trades",
+}
+NEWS_ROW = {
+    "id": "NC-X",
+    "question": "What did ASELS disclose on KAP in 2025?",
+    "lang": "en",
+    "expected": {
+        "scenarios": ["NEWS_CONTEXT"],
+        "outcomes": ["WATCH", "INVESTIGATE", "HOLD"],
+        "ticker": "ASELS",
+        "sector": None,
+        "start": "2025-01-02",
+        "end": "2025-12-15",
+        "as_of": None,
+        "reason": None,
+        "tools": [],
+    },
+}
+
+
+def _news_run_with_memory():
+    """A news answer as the machine builds it with memory on: the model text, the KAP list,
+    then the memory section (the episode is put into the trail as recall does)."""
+    import dataclasses
+
+    from bist_harness.harness import memory, session
+
+    client = InformClient(
+        intent(scenario="NEWS_CONTEXT", ticker="ASELS", start="2025-01-02", end="2025-12-15")
+    )
+    analysis = run(NEWS_ROW["question"], client)
+    trail = [
+        session.StateRecord(r.state, r.status, {**r.detail, "memory": [EPISODE]})
+        if r.state == "BUILD_EVIDENCE"
+        else r
+        for r in analysis.trail
+    ]
+    items = memory.memory_items([memory.Episode(**EPISODE)], language="en")
+    section = memory.answer_section(items, language="en")
+    kap = disclosures.answer_section(_news_outputs(analysis), language="en")
+    assert kap and analysis.answer.endswith("\n\n" + kap)
+    return dataclasses.replace(analysis, trail=trail, answer=f"{analysis.answer}\n\n{section}")
+
+
+def test_a_news_answer_loses_the_memory_section_then_the_kap_list():
+    from bist_harness.eval import run_eval
+    from bist_harness.harness import memory
+
+    analysis = _news_run_with_memory()
+    record = run_eval.make_record("E", NEWS_ROW, 1, analysis, latency_s=1.0)
+    assert record["answer_by"] == "model"
+    assert record["validation"] == []  # validated without either section
+    text = metrics._model_text(record)
+    for header in (memory.HEADERS["en"], disclosures.HEADERS["en"]):
+        assert header in record["answer"] and header not in text
+    assert "4321" not in text
+
+
+def test_shown_problems_revalidates_without_the_kap_list_too():
+    # an old record whose stored problems came from the sections appended after validation
+    from bist_harness.eval import run_eval
+
+    analysis = _news_run_with_memory()
+    record = run_eval.make_record("E", NEWS_ROW, 1, analysis, latency_s=1.0)
+    record = {**record, "validation": ["a problem of the appended sections"]}
+    assert metrics.shown_problems(record) == []

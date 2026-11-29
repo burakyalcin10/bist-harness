@@ -367,8 +367,10 @@ def make_record(
     if (answer_by == "model" and concluded) or refusal_part:
         eligible = eligible_actions(scored, evidence, quality_gate(scored, evidence))
         text, action = analysis.answer, str(analysis.outcome)
-        # a research answer: only the interpretation under its heading is model text
-        part = research.model_part(text, language)
+        # a research answer: only the interpretation under its heading is model text; a
+        # model-written answer is never cut to what follows a heading
+        research_run = refusal_part or machine.is_informational(analysis)
+        part = research.model_part(text, language) if research_run else None
         if refusal_part:
             if part is None:  # a K-151/K-152 record: the refusal line, then the model's text
                 text = text.replace(machine.REFUSAL_ANSWERS[language], "", 1).strip()

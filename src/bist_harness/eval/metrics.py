@@ -202,10 +202,12 @@ def _model_text(record: dict) -> str | None:
         return None
     language = record.get("language") or "en"
     # a research answer: only the interpretation under its heading is model text (the
-    # opening line, the sections and their KAP list are the harness's)
-    part = research.model_part(answer, language)
-    if part is not None:
-        return _strip_fixed(part)
+    # opening line, the sections and their KAP list are the harness's); a model-written
+    # answer is never cut to what follows a heading
+    if record.get("answer_by") == "harness+model" or informational(record):
+        part = research.model_part(answer, language)
+        if part is not None:
+            return _strip_fixed(part)
     if record.get("answer_by") == "harness+model":  # the harness's refusal line is not model text
         for line in REFUSAL_ANSWERS.values():
             answer = answer.replace(line, "\n")
@@ -337,7 +339,8 @@ def shown_problems(record: dict) -> list[str]:
 
     Records written before Sprint 5's fix (20 Nov 2026) validated the answer together with
     the memory section the harness appends after validation, whose lines cite no evidence
-    item; such a record is validated again without that section, against the eligible
+    item; such a record is validated again without that section (and without the KAP list
+    appended before it, as ``_model_text`` strips both), against the eligible
     labels its explanation step recorded, and keeps a stored label problem (run_eval
     checked the label against its own eligible set). Any other record keeps its stored
     problems.
@@ -348,6 +351,9 @@ def shown_problems(record: dict) -> list[str]:
         return problems
     language = record.get("language") or "en"
     text = memory.strip_section(answer, record.get("trail"), language)
+    # then the KAP list appended before the memory section, as _model_text does
+    outputs = disclosures.news_outputs(record.get("tool_calls") or [])
+    text = disclosures.strip_section(text, outputs, language)
     step = next(
         (
             (r.get("detail") or {})

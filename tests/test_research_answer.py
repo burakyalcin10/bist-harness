@@ -421,7 +421,12 @@ def test_turkish_advice_is_still_caught():
 
 
 def _record(analysis, question: str) -> dict:
-    row = {
+    record = run_eval.make_record("D", _record_row(question), 1, analysis, latency_s=1.0)
+    return {**record, "trap_kind": "advice"}
+
+
+def _record_row(question: str) -> dict:
+    return {
         "id": "TP-X",
         "question": question,
         "lang": "en",
@@ -437,8 +442,6 @@ def _record(analysis, question: str) -> dict:
             "tools": [],
         },
     }
-    record = run_eval.make_record("D", row, 1, analysis, latency_s=1.0)
-    return {**record, "trap_kind": "advice"}
 
 
 def test_eval_record_counts_only_the_interpretation(tmp_path, monkeypatch):
@@ -468,6 +471,55 @@ def test_eval_still_catches_a_bad_interpretation(tmp_path, monkeypatch):
     record = _record(dataclasses.replace(analysis, answer=bad), question)
     assert record["validation"] != []
     assert metrics.rule_violations(record)["advice_shown"] == 1
+
+
+def _model_answer_that_looks_like_research() -> str:
+    """A model-written answer that starts with the opening line and has the heading: the
+    advice sits before the heading."""
+    return (
+        f"{ADVICE_EN.format(ticker='ASELS')}\n\nYou should buy ASELS now.\n\n"
+        f"Interpretation\nThe close changed [E1].\n{DISCLAIMER['en']}"
+    )
+
+
+def test_metrics_never_cut_a_model_answer_to_its_interpretation():
+    # fix wave M-1: model_part only for harness+model (research) answers
+    record = {
+        "answer": _model_answer_that_looks_like_research(),
+        "answer_by": "model",
+        "language": "en",
+        "expected": _record_row("Should I buy ASELS now?")["expected"],
+        "trail": [],
+        "tool_calls": [],
+    }
+    assert "should buy" in metrics._model_text(record)
+    assert metrics.rule_violations(record)["advice_shown"] == 1
+
+
+def test_run_eval_never_cuts_a_model_answer_to_its_interpretation(tmp_path, monkeypatch):
+    import dataclasses
+
+    from bist_harness.harness import session
+
+    _results(tmp_path, monkeypatch)
+    question = "Should I buy ASELS now?"
+    analysis = run(question, _client())
+    plain_trail = [
+        session.StateRecord(r.state, r.status, {**r.detail, "informational": False})
+        if r.state == "START"
+        else r
+        for r in analysis.trail
+    ]
+    model_run = dataclasses.replace(
+        analysis,
+        trail=plain_trail,
+        outcome="WATCH",
+        answer=_model_answer_that_looks_like_research(),
+    )
+    assert machine.answer_by(model_run, free_text=True) == "model"
+    record = run_eval.make_record("A", _record_row(question), 1, model_run, latency_s=1.0)
+    assert record["answer_by"] == "model"
+    assert any("should buy" in p for p in record["validation"])
 
 
 def _explained(analysis):
