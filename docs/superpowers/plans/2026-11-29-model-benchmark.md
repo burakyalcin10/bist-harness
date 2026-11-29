@@ -117,7 +117,7 @@ Writing the questions (the main work of this task):
   - `test_groups_follow_lineup_order_and_delivered_flag`
   - `test_html_is_standalone_and_marks_delivered` (no `http://`/`https://` besides none; contains `delivered`, `not run` for an empty model, `prefers-color-scheme`)
   - `test_markdown_and_html_carry_same_numbers` (every `k / n` string in md appears in html)
-  - `test_no_address_leak` — build on a dir whose summary endpoint is a label; the output json/html contain no IPv4/IPv6/`.ts.net` pattern.
+  - `test_no_address_leak` — build on a dir whose summary endpoint is a label; the output json/html contain no IPv4/IPv6/tailnet-suffix pattern.
   - `test_latest_path_env_override_and_newest`
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.**

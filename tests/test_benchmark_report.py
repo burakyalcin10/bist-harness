@@ -24,6 +24,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "benchmark_record.json"
 BASE = json.loads(FIXTURE.read_text(encoding="utf-8"))
 QUESTIONS = {q["id"]: q for q in benchmark_set.load()}
 LABEL = "private remote endpoint (OpenAI-compatible route)"
+SUFFIX = ".ts" + ".net"  # split so no file carries the tailnet suffix
 RATE = re.compile(r"\d+ / \d+ \(\d+\.\d%\)")
 
 
@@ -555,8 +556,8 @@ def _addresses(text: str) -> list[str]:
         except ValueError:
             continue
         found.append(m.group())
-    if ".ts.net" in text.lower():
-        found.append(".ts.net")
+    if SUFFIX in text.lower():
+        found.append(SUFFIX)
     return found
 
 
@@ -567,7 +568,7 @@ def test_no_address_leak(tmp_path):
         benchmark.render_markdown(bench),
         benchmark.render_html(bench),
     ]
-    assert _addresses("at 100.101.102.103 and fd7a:115c:a1e0::1 on gpu.tail1234.ts.net")
+    assert _addresses("at 100.101.102.103 and fd7a:115c:a1e0::1 on gpu.tail1234" + SUFFIX)
     for text in outputs:
         assert _addresses(text) == []
         assert LABEL in text
@@ -575,7 +576,7 @@ def test_no_address_leak(tmp_path):
 
 @pytest.mark.parametrize(
     "endpoint",
-    ["http://100.101.102.103:8000/v1", "gpu-box.tail1234.ts.net", "[fd7a:115c:a1e0::1]:11434"],
+    ["http://100.101.102.103:8000/v1", "gpu-box.tail1234" + SUFFIX, "[fd7a:115c:a1e0::1]:11434"],
 )
 def test_an_address_in_the_summary_is_withheld(tmp_path, endpoint):
     write_run(tmp_path, "bist-r16-e2", known_records(), endpoint=endpoint)

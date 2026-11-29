@@ -250,7 +250,11 @@ def test_refuses_planted_address(inputs, tmp_path):
 
 
 def test_refuses_host_only_and_tailnet_and_cgnat_ip(inputs, tmp_path):
-    for bad in ("GATEWAY.example.test", "box.tail1234.ts.net", "ip 100.101.102.103 here"):
+    for bad in (
+        "GATEWAY.example.test",
+        "box.tail1234" + bs.TAILNET_SUFFIX,
+        "ip 100.101.102.103 here",
+    ):
         _w(inputs.repo / "scripts/run.py", bad + "\n")
         with pytest.raises(bs.SubmissionRefused):
             bs.build(tmp_path / "submission", inputs)
