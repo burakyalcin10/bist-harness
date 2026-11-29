@@ -199,8 +199,9 @@ Interpretation
    is recorded as an ordinary call (name, arguments `{file, sha256}`, output with a
    `result_id` derived from the SHA-256), so evidence, trace and replay need no new record
    type; replay re-reads the file and compares the id. `MANDATORY` is unchanged; the reader
-   runs in a research-only state just before `BUILD_EVIDENCE` (name left to the builder)
-   with its own `ALLOWED_TOOLS` entry; no other route contains that state.
+   runs inside `BUILD_EVIDENCE` of a research run, before `build_evidence_bundle` (plan
+   ruling: no new state, so `STATES`, the UI step list and the eval's model-state set stay
+   as they are). It takes no arguments.
 4. **Interventions metric.** Harness calls of a research run are by design, so
    `harness_interventions` does not count them (as it should not count the KAP call of a
    K-151 run either).
