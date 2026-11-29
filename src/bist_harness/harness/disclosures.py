@@ -1,8 +1,11 @@
 """CSE-481 Engineering Economics — Educational use only. Not investment advice.
 
-The latest KAP disclosures, listed after a past-record (refuse and inform) or news answer.
+The latest KAP disclosures: listed after a NEWS_CONTEXT answer, and inside the Macro & News
+section of a research answer (a refused advice or prediction question about a study stock).
 
-The harness appends this section after the checked explanation. Each line is the
+After a news answer the harness appends this section to the checked explanation; in a
+research answer it closes the Macro & News section, before the Interpretation heading
+(``harness.research``). Each line is the
 publication date and the official subject copied from a ``get_news_events`` output, so
 the model writes nothing in it and no number is calculated; the subjects stay in their
 official Turkish. The evaluation removes the section (rebuilt from the same outputs)
