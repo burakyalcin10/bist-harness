@@ -55,16 +55,24 @@ def test_render_height_and_width():
 
 
 def test_render_falls_back_to_ascii_on_error(monkeypatch):
-    logo.render.cache_clear()
+    logo._CACHE.clear()
+    real = logo.rasterize
 
     def boom(*a, **k):
         raise RuntimeError("no pillow today")
 
     monkeypatch.setattr(logo, "rasterize", boom)
-    try:
-        assert logo.render(16) == list(logo.ASCII_LOGO)
-    finally:
-        logo.render.cache_clear()
+    assert logo.render(16) == logo.ASCII_LOGO
+    # the failure is not cached: once the error is gone the real logo comes back
+    monkeypatch.setattr(logo, "rasterize", real)
+    assert logo.render(16) != logo.ASCII_LOGO
+    logo._CACHE.clear()
+
+
+def test_render_returns_immutable_tuple():
+    lines = logo.render(16)
+    assert isinstance(lines, tuple)
+    assert logo.render(16) is lines  # successful renders are cached
 
 
 def test_ascii_logo_is_plain_ascii():

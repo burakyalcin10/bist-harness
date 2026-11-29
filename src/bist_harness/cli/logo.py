@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -197,14 +196,24 @@ def half_blocks(mask: list[list[bool]]) -> list[str]:
     return lines
 
 
-@lru_cache(maxsize=8)
-def render(rows: int = 16) -> list[str]:
-    """The logo as text lines (cached; ``ASCII_LOGO`` if anything goes wrong)."""
+_CACHE: dict[int, tuple[str, ...]] = {}
+
+
+def render(rows: int = 16) -> tuple[str, ...]:
+    """The logo as immutable text lines.
+
+    Only successful renders are cached; any failure returns ``ASCII_LOGO`` without
+    pinning it, so a transient error does not stick.
+    """
+    cached = _CACHE.get(rows)
+    if cached is not None:
+        return cached
     try:
         shapes, viewbox = load_svg_shapes(ASSET)
-        lines = half_blocks(rasterize(shapes, viewbox, rows=rows))
+        lines = tuple(half_blocks(rasterize(shapes, viewbox, rows=rows)))
         if len(lines) != rows or not any(line.strip() for line in lines):
             raise ValueError("empty raster")
-        return lines
     except Exception:
-        return list(ASCII_LOGO)
+        return ASCII_LOGO
+    _CACHE[rows] = lines
+    return lines
