@@ -170,13 +170,19 @@ gösterim verisinden çizilir (fiyat grafiği `ui.series.build_series`, kanıt g
 kartlarının çubuk/seri türleri); cevaba sayı eklemez, cevabı değiştirmez. PNG
 `runs/cli-charts/<analysis_id>-main.png` (fiyat grafiği) ya da `<analysis_id>-<n>.png` (kanıt
 grafiği) olarak yazılır; aynı grafik yeniden çizilince kendi dosyasının üzerine yazar. Windows
-Terminal'de resim terminalin içinde (Sixel) görünür; altındaki "↗ Click to expand (full-size
-PNG)" bağlantısı Ctrl+tık ile tam boy PNG'yi açar, `/chart open` aynı şeyi klavyeden yapar
-(son analizin PNG'si; o analiz için henüz çizilmemişse önce ana grafiği çizer). Grafik renkleri
+Terminal'de resim terminalin içinde (Sixel) görünür. PNG'nin yanına aynı adla tek dosyalık bir
+HTML de yazılır (`<analysis_id>-main.html`): web arayüzünün kendi `charts.js`/`charts.css`'iyle
+çizilen, arayüzdeki gibi incelenebilir grafik (fareyle üzerine gelince o günün bütün değerleri,
+dikey çizgi, "Show as table"). Sunucu ve internet gerekmez; sayfanın güvenlik politikası her
+bağlantıyı reddeder. Resmin altındaki "↗ Click to inspect (interactive chart)" bağlantısı
+Ctrl+tık ile bu sayfayı tarayıcıda açar, `/chart open` aynı şeyi klavyeden yapar (son analizin
+grafiği; o analiz için henüz çizilmemişse önce ana grafiği çizer). Sayfa yazılamazsa bağlantı
+eskisi gibi "↗ Click to expand (full-size PNG)" olur ve PNG'yi açar. Grafik renkleri
 web arayüzünün grafik renkleridir (açık zemin). Sixel desteklemeyen terminalde (klasik konsol,
 VS Code terminali, WT'den açılmış olsa bile) yalnız bağlantı ve yol
 basılır; boruya giden ya da `--no-color` çıktıda kaçış dizisi yoktur, yalnız
-`Chart saved: runs/cli-charts/<dosya>` satırı basılır. Grafiği olmayan analizde (ret, kapsam
+`Interactive chart: runs/cli-charts/<dosya>.html` ve `Chart saved: runs/cli-charts/<dosya>.png`
+satırları basılır. Grafiği olmayan analizde (ret, kapsam
 dışı, model ulaşılamadı) `/chart` tek satır yazar: "No chart for this analysis."
 
 İnceleme tuşları: `a` kabul (sabit gerekçe "Accepted as shown in the terminal." kaydedilir),

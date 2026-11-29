@@ -67,7 +67,8 @@ EXPORT_DIR = ("runs", "cli-exports")  # the default /export folder, under the re
 EXAMPLE_TITLE = "Recorded example (no model call)"
 CHART_DIR = ("runs", "cli-charts")  # chart PNGs, under the repository (runs/ is outside git)
 NO_CHART = "No chart for this analysis."
-CHART_LINK = "↗ Click to expand (full-size PNG)"
+CHART_LINK = "↗ Click to expand (full-size PNG)"  # when the interactive page is missing
+INSPECT_LINK = "↗ Click to inspect (interactive chart)"  # the page: hover values, as on the web
 CHART_WORDS = ("list", "open")  # /chart list, /chart open
 QUIT_NAMES = ("/quit", "/exit")
 LISTING_TTL_S = 30.0  # how long the completer reuses one model listing
@@ -463,12 +464,16 @@ def _sixel_allowed(session: CliSession) -> bool:
 
 
 def _show(session: CliSession, path: Path) -> None:
-    """The drawn PNG in the terminal: Sixel when allowed, then the click-to-expand link and
-    the path; plain mode (and ``--images off``) prints the path only."""
+    """The drawn PNG in the terminal: Sixel when allowed, then the link: to the interactive page
+    next to the PNG (``cli.page``) when it was written, else to the PNG itself. Plain mode (and
+    ``--images off``) prints the paths only."""
     session.last_chart = path
     shown = _shown_path(path)
+    page = _page_of(path)
     mode = getattr(session, "images", "auto")
     if session.plain or mode == "off":
+        if page is not None:
+            _say(session, f"Interactive chart: {_shown_path(page)}")
         _say(session, f"Chart saved: {shown}")
         return
     if _sixel_allowed(session):
@@ -482,19 +487,27 @@ def _show(session: CliSession, path: Path) -> None:
         # the image's bottom pixels still cover; the link goes one row lower
         stream.write(data + "\n\n")
         stream.flush()
+    target, text = (page, INSPECT_LINK) if page is not None else (path, CHART_LINK)
     link = Text.assemble(
-        (CHART_LINK, Style(link=path.resolve().as_uri())),
+        (text, Style(link=target.resolve().as_uri())),
         "  ",
-        (shown, "muted"),
+        (_shown_path(target), "muted"),
     )
     session.console.print(link)
 
 
+def _page_of(png: Path) -> Path | None:
+    """The interactive page drawn with ``png`` (same name, ``.html``), when it exists."""
+    page = png.with_suffix(".html")
+    return page if page.exists() else None
+
+
 def _draw(session: CliSession, path: Path, draw: Callable[[], object]) -> Path:
-    """Draw the PNG at ``path``. The earlier PNG of that name goes first, so a failed redraw
-    never leaves an older chart behind under the current name."""
+    """Draw the PNG at ``path``. The earlier PNG and page of that name go first, so a failed
+    redraw never leaves an older chart behind under the current name."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
+    path.with_suffix(".html").unlink(missing_ok=True)
     if session.plain:
         draw()
     else:
@@ -503,11 +516,40 @@ def _draw(session: CliSession, path: Path, draw: Callable[[], object]) -> Path:
     return path
 
 
+def _write_page(png: Path, chart: dict, *, title: str, subtitle: str, source: str) -> None:
+    """The interactive page next to ``png``. It is a convenience: when it cannot be written the
+    link falls back to the PNG (no message, no traceback) and no half-written page is left."""
+    from bist_harness.cli import page  # the web UI's charts.js inside one HTML file
+
+    target = png.with_suffix(".html")
+    try:
+        page.write_page(chart, target, title=title, subtitle=subtitle, source=source)
+    except Exception:  # noqa: BLE001 - the PNG link is shown instead
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _caption(chart: dict) -> str:
+    """The page's subtitle as the web UI writes it: ``TICKER, caption``."""
+    parts = [str(chart.get(key) or "") for key in ("ticker", "caption")]
+    return ", ".join(part for part in parts if part)
+
+
 def _main_png(session: CliSession, analysis_id: str, series: dict) -> Path:
+    """The main chart's PNG and its interactive page."""
     from bist_harness.cli import charts as cli_charts  # matplotlib: only when drawing
 
     path = _chart_path(analysis_id, "main")
-    return _draw(session, path, lambda: cli_charts.main_png(series, path))
+    _draw(session, path, lambda: cli_charts.main_png(series, path))
+    title = str(series.get("title") or "Price chart")
+    if series.get("ticker"):
+        title = f"{series['ticker']} · {title}"
+    source = cli_charts.source_line(series.get("snapshot_id"))
+    subtitle = str(series.get("caption") or "")  # the ticker is already in the title
+    _write_page(path, series, title=title, subtitle=subtitle, source=source)
+    return path
 
 
 def show_main(session: CliSession, analysis_id: str, series: dict) -> None:
@@ -607,8 +649,9 @@ def _chart_open(session: CliSession) -> None:
             return
         path = _main_png(session, analysis_id, series)
         session.last_chart = path
-    _open_png(Path(path))
-    _say(session, f"Opened {_shown_path(Path(path))}", "muted")
+    target = _page_of(Path(path)) or Path(path)  # the interactive page when it was written
+    _open_png(target)
+    _say(session, f"Opened {_shown_path(target)}", "muted")
 
 
 def _is_number(word: str) -> bool:
@@ -649,7 +692,11 @@ def _chart(session: CliSession, args: list[str]) -> None:
         from bist_harness.cli import charts as cli_charts  # matplotlib: only when drawing
 
         path = _chart_path(analysis_id, str(number))
-        _draw(session, path, lambda: cli_charts.card_png(found[number], path, snapshot_id=snapshot))
+        chart = found[number]
+        _draw(session, path, lambda: cli_charts.card_png(chart, path, snapshot_id=snapshot))
+        title = str(chart.get("title") or f"Evidence chart {number}")
+        source = cli_charts.source_line(snapshot)
+        _write_page(path, chart, title=title, subtitle=_caption(chart), source=source)
         _show(session, path)
         return
     series = _series(session, _stored(session, analysis_id))

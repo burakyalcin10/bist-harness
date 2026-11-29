@@ -37,7 +37,8 @@ from .test_ui_series import analysis as series_analysis
 from .test_ui_series import bars as bars  # noqa: F401  (autouse fixture: synthetic bars)
 
 AID = "AN-chart00001"
-LINK = "↗ Click to expand (full-size PNG)"
+LINK = "↗ Click to inspect (interactive chart)"
+PNG_LINK = "↗ Click to expand (full-size PNG)"  # when the page cannot be written
 SIXEL = "\x1bPq"
 SIXEL_END = SIXEL[0] + chr(92)  # ESC + backslash: the end of the Sixel sequence
 SERIES = {"kind": "price_series", "title": "Close and averages", "ticker": "THYAO"}
@@ -258,7 +259,8 @@ def test_images_link_and_off_never_send_sixel(
     raw = _raw(console)
     assert "\x1bP" not in raw
     assert _png(repo).exists()  # the PNG is still written
-    assert f"runs/cli-charts/{AID}-main.png" in console.export_text()
+    out = console.export_text()  # link: the page; off: both paths
+    assert f"runs/cli-charts/{AID}-main.html" in out
 
 
 @pytest.mark.parametrize("images", ["auto", "sixel"])
@@ -268,7 +270,10 @@ def test_plain_mode_prints_only_the_path(tmp_path, repo, drawn, with_series, wt,
     commands.dispatch(s, "/chart")
     raw = _raw(console)
     assert "\x1b" not in raw  # no Sixel, no OSC 8, no colour
-    assert _lines(console) == [f"Chart saved: runs/cli-charts/{AID}-main.png"]
+    assert _lines(console) == [
+        f"Interactive chart: runs/cli-charts/{AID}-main.html",
+        f"Chart saved: runs/cli-charts/{AID}-main.png",
+    ]
 
 
 def test_colour_mode_link_has_the_file_uri(tmp_path, repo, drawn, with_series, no_wt):  # noqa: F811
@@ -276,10 +281,76 @@ def test_colour_mode_link_has_the_file_uri(tmp_path, repo, drawn, with_series, n
     _store(path)
     commands.dispatch(s, "/chart")
     raw = _raw(console)
-    uri = "file:///" + _png(repo).resolve().as_posix().lstrip("/")
+    page = _png(repo).with_suffix(".html")
+    uri = "file:///" + page.resolve().as_posix().lstrip("/")
     assert "\x1b]8;" in raw and uri in raw
     text = console.export_text()
-    assert LINK in text and f"runs/cli-charts/{AID}-main.png" in text
+    assert LINK in text and f"runs/cli-charts/{AID}-main.html" in text
+
+
+def test_chart_writes_the_interactive_page_next_to_the_png(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+):
+    s, console, path = _session(tmp_path, color=True, tty=True, view=_view(cards=CARDS))
+    _store(path)
+    commands.dispatch(s, "/chart")
+    html = _png(repo).with_suffix(".html").read_text(encoding="utf-8")
+    assert "BistCharts.draw(" in html and SERIES["title"] in html
+    commands.dispatch(s, "/chart 1")
+    card = _png(repo, f"{AID}-1.png").with_suffix(".html")
+    assert card.exists() and "BistCharts.draw(" in card.read_text(encoding="utf-8")
+
+
+def test_plain_mode_names_the_interactive_page(tmp_path, repo, drawn, with_series):  # noqa: F811
+    s, console, path = _session(tmp_path, view=_view())
+    _store(path)
+    commands.dispatch(s, "/chart")
+    lines = _lines(console)
+    assert f"Interactive chart: runs/cli-charts/{AID}-main.html" in lines
+    assert lines[-1] == f"Chart saved: runs/cli-charts/{AID}-main.png"
+
+
+def test_page_failure_falls_back_to_the_png_link(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+    monkeypatch,
+):
+    from bist_harness.cli import page
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(page, "write_page", broken)
+    s, console, path = _session(tmp_path, color=True, tty=True, view=_view())
+    _store(path)
+    commands.dispatch(s, "/chart")
+    text = console.export_text()
+    assert PNG_LINK in text and LINK not in text and "Traceback" not in text
+    assert not _png(repo).with_suffix(".html").exists()
+
+
+def test_redraw_removes_a_stale_page_first(tmp_path, repo, drawn, with_series, monkeypatch):  # noqa: F811
+    from bist_harness.cli import page
+
+    s, console, path = _session(tmp_path, view=_view())
+    _store(path)
+    commands.dispatch(s, "/chart")
+    stale = _png(repo).with_suffix(".html")
+    assert stale.exists()
+
+    def broken(*a, **k):
+        raise OSError("x")
+
+    monkeypatch.setattr(page, "write_page", broken)
+    commands.dispatch(s, "/chart")
+    assert not stale.exists()  # never an older drawing's page under the current name
 
 
 def test_sixel_width_follows_the_terminal(tmp_path, repo, drawn, with_series, wt):  # noqa: F811
@@ -328,7 +399,10 @@ def test_card_chart_by_number(tmp_path, repo, drawn, no_series):  # noqa: F811
     assert kind == "card" and chart["kind"] == "weekday_bars"
     assert png == _png(repo, f"{AID}-3.png") and png.exists()
     assert snapshot == "snap-1"  # the analysis's own snapshot
-    assert _lines(console) == [f"Chart saved: runs/cli-charts/{AID}-3.png"]
+    assert _lines(console) == [
+        f"Interactive chart: runs/cli-charts/{AID}-3.html",
+        f"Chart saved: runs/cli-charts/{AID}-3.png",
+    ]
 
 
 def test_lonely_return_pair_is_not_numbered(tmp_path, repo, drawn, no_series):  # noqa: F811
@@ -399,7 +473,7 @@ def test_repeated_chart_overwrites_its_own_png(tmp_path, repo, drawn, with_serie
     drawn.colour["value"] = (20, 200, 20)
     commands.dispatch(s, "/chart")
     files = sorted(p.name for p in (repo / "runs" / "cli-charts").iterdir())
-    assert files == [f"{AID}-main.png"]
+    assert files == [f"{AID}-main.html", f"{AID}-main.png"]
     with Image.open(_png(repo)) as img:
         assert img.convert("RGB").getpixel((5, 5)) == (20, 200, 20)
     assert sorted(p.name for p in (repo / "runs").iterdir()) == ["cli-charts"]
@@ -427,11 +501,11 @@ def test_chart_open_opens_the_last_png(tmp_path, repo, drawn, with_series, opene
     _store(path)
     commands.dispatch(s, "/chart open")  # nothing drawn yet: the main chart first
     assert len(opened) == 1
-    assert opened[0].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-main.png")
+    assert opened[0].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-main.html")
     commands.dispatch(s, "/chart 1")
     commands.dispatch(s, "/chart open")
     assert len(opened) == 2
-    assert opened[1].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-1.png")
+    assert opened[1].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-1.html")
 
 
 def test_chart_open_draws_the_current_analysis_first(
@@ -448,9 +522,9 @@ def test_chart_open_draws_the_current_analysis_first(
     s.last_view = _view(analysis_id="AN-chart00002")  # a newer analysis, nothing drawn yet
     commands.dispatch(s, "/chart open")
     assert len(opened) == 1
-    assert opened[0].replace("\\", "/").endswith("runs/cli-charts/AN-chart00002-main.png")
+    assert opened[0].replace("\\", "/").endswith("runs/cli-charts/AN-chart00002-main.html")
     assert [c[0] for c in drawn] == ["main", "main"]
-    assert "AN-chart00002-main.png" in _lines(console)[-1]
+    assert "AN-chart00002-main.html" in _lines(console)[-1]
 
 
 def test_chart_open_without_a_price_chart_is_one_line(
@@ -633,14 +707,18 @@ NOTICE = "Tool warning: the statement source restates earlier periods."
 
 
 def test_chart_sits_between_the_answer_and_its_notes(
-    tmp_path, monkeypatch, repo, drawn, with_series
-):  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
     notices = [{"kind": "warning", "text": NOTICE}]
     s, console = _asking(tmp_path, monkeypatch, [], notices=notices)
     s.ask("How did THYAO do?")
     out = console.export_text()
     assert out.index(ANSWER) < out.index("Chart saved") < out.index(NOTICE)
-    assert out.index("Chart saved") < out.index(AID)  # the analysis id closes the notes panel
+    assert out.index("Chart saved") < out.index(f"{AID}  ·")  # the id closes the notes panel
     assert out.count(NOTICE) == 1
 
 
