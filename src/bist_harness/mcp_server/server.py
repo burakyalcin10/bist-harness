@@ -19,8 +19,10 @@ import functools
 import hashlib
 import inspect
 import json
+import os
 import re
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -59,7 +61,7 @@ from bist_harness.tools.schemas import (
     validate_tool_call,
 )
 from bist_harness.tools.sector import rank_sector_relative_strength as rank_sector
-from bist_harness.universe import is_in_universe, load_universe, normalize_ticker
+from bist_harness.universe import REPO_ROOT, is_in_universe, load_universe, normalize_ticker
 
 FORWARD_DAYS = (1, 3, 5, 10)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -573,6 +575,60 @@ def get_news_events(
     versions["data_source"] = NEWS_SOURCE
     args = {"start": start, "end": end, "ticker": result["ticker"], "topic": topic}
     return _with_result_id("get_news_events", args, {**result, **versions})
+
+
+def study_results_path() -> Path | None:
+    """The recorded test-period result file: ``BIST_STUDY_RESULTS`` if set (a missing
+    file is ``None``), else the first ``runs/study-test-*.json``, else ``None``."""
+    override = os.environ.get("BIST_STUDY_RESULTS")
+    if override:
+        path = Path(override)
+        return path if path.is_file() else None
+    return next(iter(sorted((REPO_ROOT / "runs").glob("study-test-*.json"))), None)
+
+
+STRATEGY_METRICS = (
+    "trades",
+    "win_rate_pct",
+    "average_trade_return_pct",
+    "cumulative_return_pct",
+    "max_drawdown_pct",
+    "benchmark_xu100_return_pct",
+    "excess_vs_xu100_pct",
+    "benchmark_buy_and_hold_return_pct",
+    "excess_vs_buy_and_hold_pct",
+)
+
+
+def get_preregistered_strategy_results() -> dict:
+    """Read-only view of the recorded pre-registered test run. Harness only: not an MCP
+    tool and not in ``TOOL_SCHEMAS``; it never runs a backtest."""
+    path = study_results_path()
+    if path is None:
+        return _error("DATA_UNAVAILABLE", "No recorded study-test results file was found.")
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        backtests = data["backtests"]
+        first = next(iter(backtests.values()))
+        output = {
+            "source_file": path.name,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "start": data["start"],
+            "end": data["end"],
+            "universe_size": len(first["universe"]),
+            "holding_days": first["holding_days"],
+            "cost_per_side_pct": first["cost_per_side_pct"],
+            "universe_wide": True,
+            "strategies": [
+                {"strategy": name, **{m: row[m] for m in STRATEGY_METRICS}}
+                for name, row in backtests.items()
+            ],
+            "warnings": [],
+        }
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
+        return _error("DATA_UNAVAILABLE", f"{path.name} could not be read as study results.")
+    return _with_result_id("get_preregistered_strategy_results", {}, output)
 
 
 def _period_problem(start: str, end: str) -> dict | None:
