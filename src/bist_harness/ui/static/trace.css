@@ -1,0 +1,129 @@
+/* CSE-481 Engineering Economics — Educational use only. Not investment advice.
+ * The trace page (trace.html): list of traced questions on the left, the stored trace on the
+ * right; stacked below 960px. Uses the tokens and fonts of app.css (loaded first); no new
+ * colours, no new fonts. No inline styles (CSP style-src 'self'): the share bars get their
+ * width from trace.js through the CSSOM. */
+
+.tband { padding-bottom: 0; }
+
+.tmain { padding: 30px 48px 0; }
+
+/* ---- title row: heading, count, refresh --------------------------------------------------- */
+.tbar { display: flex; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 22px; }
+.tbar-text { min-width: 0; }
+.ttitle { font: 600 clamp(26px, 2.6vw, 34px)/1.1 var(--display); letter-spacing: -.2px; }
+.tcount { margin-top: 6px; font-size: 14.5px; color: var(--slate-ink); }
+.tbar .btn { margin-left: auto; padding: 10px 20px; min-height: 44px; }
+
+/* ---- two columns from 960px --------------------------------------------------------------- */
+.tgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (min-width: 960px) {
+  .tgrid { grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 32px; }
+  .tlist { position: sticky; top: 16px; max-height: calc(100vh - 32px); }
+}
+
+/* ---- list --------------------------------------------------------------------------------- */
+.tlist {
+  display: flex; flex-direction: column; min-width: 0; max-height: 26rem;
+  background: rgba(255, 255, 255, .6); box-shadow: inset 0 0 0 1px var(--border);
+}
+.trows { overflow-y: auto; overscroll-behavior: contain; }
+.trows:empty { display: none; }
+.trows li + li { border-top: 1px solid var(--border); }
+.trow {
+  display: grid; gap: 4px; width: 100%; min-height: 56px; padding: 11px 16px 11px 18px;
+  text-align: left; background: transparent; border: 0; cursor: pointer; color: var(--navy);
+  transition: background .18s var(--ease), box-shadow .18s var(--ease);
+}
+.trow:hover { background: var(--white); }
+/* inside a scrolling list an outer outline would be clipped: draw the ring inside */
+.trow:focus-visible { outline: 2px solid var(--petrol); outline-offset: -2px; }
+.trow[aria-current="true"] { background: var(--white); box-shadow: inset 4px 0 0 var(--petrol); }
+.trow[aria-current="true"] .tq { font-weight: 600; }
+.tq { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; line-height: 1.4; }
+.tmeta { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; color: var(--slate-ink); }
+.ttime { white-space: nowrap; }
+.tsurf {
+  flex: none; font-size: 12px; font-weight: 600; line-height: 1.5; letter-spacing: .04em;
+  padding: 0 7px; color: var(--navy); background: var(--petrol-tint);
+}
+.tsurf.none { background: transparent; color: var(--slate-ink); box-shadow: inset 0 0 0 1px var(--border); }
+.ttot { margin-left: auto; white-space: nowrap; }
+.tnum { font-weight: 600; color: var(--navy); }
+
+.tstate { padding: 18px; }
+.tempty { color: var(--slate-ink); font-size: 15px; max-width: 40em; }
+.tlink { color: var(--petrol); font-weight: 600; text-underline-offset: 3px; }
+.tstate .linkbtn { padding: 4px 2px; }
+
+/* ---- detail ------------------------------------------------------------------------------- */
+.tdetail { min-width: 0; padding: 26px 28px 30px; background: var(--white); box-shadow: inset 0 0 0 1px var(--border); scroll-margin-top: 16px; }
+.tdetail:focus { outline: none; }
+.tdetail:focus-visible { outline: 2px solid var(--petrol); outline-offset: 3px; }
+.tdetail .tstate { padding: 0; }
+.tdetail[aria-busy="true"] > * { opacity: .55; transition: opacity .2s var(--ease); }
+
+.dhead { padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.dkicker { font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--slate-ink); }
+.dq { margin-top: 6px; font: 600 clamp(20px, 2vw, 26px)/1.25 var(--display); overflow-wrap: anywhere; text-wrap: pretty; }
+.dfacts { margin-top: 16px; font-size: 14.5px; }
+
+.dsec { padding-top: 26px; }
+.dh { font: 600 19px/1.2 var(--display); margin-bottom: 12px; }
+.dsub { margin: 20px 0 8px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--slate-ink); }
+.dnote { margin-top: 10px; font-size: 13.5px; color: var(--slate-ink); max-width: 46em; }
+
+/* tables: wide ones scroll inside their own box, never the page */
+.tscroll { overflow-x: auto; max-width: 100%; }
+.tscroll:focus-visible { outline: 2px solid var(--petrol); outline-offset: 2px; }
+.ttable { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.ttable th, .ttable td { padding: 8px 12px 8px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.ttable th:last-child, .ttable td:last-child { padding-right: 0; }
+.ttable thead th { font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate-ink); white-space: nowrap; border-bottom-color: #CFCAC1; }
+.ttable tfoot th, .ttable tfoot td { font-weight: 600; border-bottom: 0; border-top: 1px solid #CFCAC1; }
+.ttable .num { text-align: right; white-space: nowrap; }
+.ttable .muted { color: var(--slate-ink); }
+.ttable .strong { font-weight: 600; }
+.ttable .step, .ttable .tool { white-space: nowrap; }
+.ttable .wrap { overflow-wrap: anywhere; min-width: 10ch; }
+.ttable .bad { color: var(--red-ink); font-weight: 600; }
+.ttable tfoot .calls { font-weight: 400; white-space: nowrap; }
+
+/* the share bar: thin, one hue, square at the baseline, rounded data end, value beside it */
+.ttable td.share { min-width: 140px; white-space: nowrap; vertical-align: middle; }
+.bar { display: inline-block; width: calc(100% - 4.5ch); max-width: 160px; height: 6px; vertical-align: middle; background: var(--petrol-tint); }
+.fill { display: block; height: 100%; min-width: 2px; background: var(--petrol); border-radius: 0 3px 3px 0; }
+.fill.zero { min-width: 0; }
+.pct { display: inline-block; min-width: 4ch; margin-left: .5ch; text-align: right; font-size: 13.5px; color: var(--navy); vertical-align: middle; }
+
+/* tool calls */
+.dcalls { display: grid; gap: 14px; }
+.dcall { padding: 12px 14px; background: var(--ivory); box-shadow: inset 3px 0 0 var(--border); min-width: 0; }
+.chead { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.cseq { font: 600 14px var(--display); color: var(--petrol); }
+.ctool { font-weight: 600; overflow-wrap: anywhere; }
+.cstate { font-size: 13px; color: var(--slate-ink); }
+.chead .tag { background: var(--petrol-tint); color: var(--navy); }
+.chead .tag.src { background: var(--border); color: var(--navy); }
+.chead .tag.bad { background: var(--red-tint); color: var(--red-ink); }
+.kv { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 4px 12px; align-items: baseline; font-size: 13.5px; }
+.kv + .kv { margin-top: 6px; }
+.kv .k { color: var(--slate-ink); }
+.code { font: 400 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--navy); min-width: 0; }
+details.kv { display: block; }
+details.kv summary { cursor: pointer; width: fit-content; padding: 2px 0; color: var(--petrol); font-weight: 600; text-underline-offset: 3px; }
+details.kv summary:hover { text-decoration: underline; }
+details.kv[open] summary { margin-bottom: 6px; }
+details.kv .code { max-height: 24rem; overflow: auto; padding: 10px 12px; background: var(--white); box-shadow: inset 0 0 0 1px var(--border); }
+
+/* final answer: model text, kept as written */
+.danswer { font-size: 16px; line-height: 1.6; max-width: 46em; overflow-wrap: break-word; white-space: pre-line; }
+.danswer p + p { margin-top: 10px; }
+
+/* ---- narrow ------------------------------------------------------------------------------- */
+@media (max-width: 700px) {
+  .tmain { padding-left: 18px; padding-right: 18px; padding-top: 22px; }
+  .tdetail { padding: 20px 16px 24px; }
+  .tbar .btn { margin-left: 0; }
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+}

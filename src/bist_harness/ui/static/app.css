@@ -327,6 +327,7 @@ svg text { font-family: var(--text); }
   /* the model state stays visible as a dot; its words remain for screen readers */
   .nav { gap: 0; }
   .navextra { display: none; }
+  .navlink + .navlink { margin-left: 16px; }  /* the gap is 0 here; keep page links apart */
   .modeltext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .figs { grid-template-columns: 1fr; }
   .steps { grid-template-columns: 1fr 1fr; }

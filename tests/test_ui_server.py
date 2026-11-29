@@ -1139,3 +1139,82 @@ def test_api_traces_without_a_traces_table_is_empty_and_read_only(live, tmp_path
     tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master")}
     raw.close()
     assert "traces" not in tables
+
+
+# --- the trace page (static/trace.html, trace.js, trace.css) ---------------------------------
+DISCLAIMER = "CSE-481 Engineering Economics — Educational use only. Not investment advice."
+
+
+def _static(name: str) -> str:
+    return (server.STATIC / name).read_text(encoding="utf-8")
+
+
+def test_trace_page_assets_are_served(live):
+    lv = live()
+    for path, ctype in (
+        ("/static/trace.js", "text/javascript; charset=utf-8"),
+        ("/static/trace.css", "text/css; charset=utf-8"),
+    ):
+        status, headers, body = lv.request("GET", path)
+        assert status == 200, path
+        assert headers["Content-Type"] == ctype
+        assert headers["Content-Security-Policy"] == server.CSP
+        assert len(body) > 2000, path  # the real page, not a placeholder
+
+
+def test_trace_js_never_writes_html():
+    source = _static("trace.js")
+    assert "textContent" in source and "createElement" in source
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert needle not in source, needle
+    assert "new Function" not in source
+    assert not re.search(r"""setAttribute\(\s*["']style["']""", source)
+    assert not re.search(r"""\bstyle\s*=\s*["']""", source)
+
+
+def test_trace_html_has_no_inline_script_or_style():
+    html = _static("trace.html")
+    scripts = re.findall(r"<script\b[^>]*>", html, re.IGNORECASE)
+    assert scripts and all("src=" in tag for tag in scripts)
+    assert not re.search(r"<script\b[^>]*>\s*[^\s<]", html, re.IGNORECASE)  # no script body
+    assert "<style" not in html.lower()
+    assert not re.search(r"\sstyle\s*=", html, re.IGNORECASE)
+    assert not re.search(r"\son[a-z]+\s*=", html, re.IGNORECASE)  # no inline handlers
+    # the main page's tokens and font first, then the page's own rules
+    assert html.index("/static/app.css") < html.index("/static/trace.css")
+    assert '<html lang="en">' in html and 'href="/"' in html
+    assert 'aria-live="polite"' in html
+
+
+def test_index_links_the_trace_page():
+    html = _static("index.html")
+    bench = html.index('<a class="navlink" href="/benchmark">Benchmark</a>')
+    trace = html.index('<a class="navlink" href="/trace">Trace</a>')
+    assert trace > bench
+
+
+def test_trace_files_carry_the_disclaimer():
+    for name in ("trace.html", "trace.js", "trace.css"):
+        assert DISCLAIMER in _static(name), name
+
+
+def test_trace_js_uses_the_cli_wording_and_states():
+    source = _static("trace.js")
+    for text in (
+        "traced questions",
+        "No traced questions yet.",
+        "No trace was stored for this analysis.",
+        "Could not load the traces.",
+        "Retry",
+        "shared by ",
+        "0 · harness tool",
+        "some counts were not reported",
+        "≥",
+        "hashchange",
+        "aria-current",
+        "/api/traces",
+        "/api/trace?id=",
+        '"details"',  # long tool results are collapsed
+    ):
+        assert text in source, text
+    assert re.search(r"\^AN-\[0-9a-f\]\{12\}\$", source)  # the server's id pattern

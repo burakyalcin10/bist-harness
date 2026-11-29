@@ -48,7 +48,9 @@ def test_index_loads_only_local_assets():
     for ref in refs:
         # "data:," is the empty favicon (CSP img-src allows data:), so no /favicon.ico 404
         assert (
-            ref.startswith("/static/") or ref.startswith("#") or ref in {"data:,", "/benchmark"}
+            ref.startswith("/static/")
+            or ref.startswith("#")
+            or ref in {"data:,", "/benchmark", "/trace"}
         ), ref
         if ref.startswith("/static/"):
             assert (STATIC / ref[len("/static/") :]).is_file(), ref

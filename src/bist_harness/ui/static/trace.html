@@ -4,12 +4,52 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trace · BIST Harness</title>
+<!-- CSE-481 Engineering Economics — Educational use only. Not investment advice. -->
+<!-- Read-only trace viewer: the stored trace of each question and its token counts.
+     Text is put in place by trace.js with textContent only; no inline script or style. -->
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/trace.css">
 <script src="/static/trace.js" defer></script>
 </head>
 <body>
-<!-- CSE-481 Engineering Economics — Educational use only. Not investment advice. -->
-<main id="main"></main>
+<a class="skip" href="#detail">Skip to the trace</a>
+
+<div class="band tband">
+  <header>
+    <div class="brand">BIST Harness · Trace</div>
+    <nav class="nav" aria-label="Pages">
+      <a class="navlink" href="/">Back to the harness</a>
+      <a class="navlink" href="/benchmark">Benchmark</a>
+    </nav>
+  </header>
+</div>
+
+<main id="main" class="tmain">
+  <div class="tbar">
+    <div class="tbar-text">
+      <h1 class="ttitle">Traced questions</h1>
+      <p class="tcount" id="count">Loading the traces…</p>
+    </div>
+    <button class="btn" id="refresh" type="button">Refresh</button>
+  </div>
+
+  <div class="tgrid">
+    <section class="tlist" aria-labelledby="list-h">
+      <h2 class="sr" id="list-h">Questions, newest first</h2>
+      <ol class="trows" id="rows"></ol>
+      <div class="tstate" id="liststate" hidden></div>
+    </section>
+
+    <section class="tdetail" id="detail" tabindex="-1" aria-live="polite" aria-labelledby="detail-h">
+      <h2 class="sr" id="detail-h">Trace</h2>
+      <div class="tstate" id="detailbody">
+        <p class="tempty">Pick a question to see how the model handled it and what each call cost in tokens.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<p class="foot">Educational use only, not investment advice. Read-only: this page shows stored traces and changes nothing. Token counts are the ones the model server reported.</p>
 </body>
 </html>
