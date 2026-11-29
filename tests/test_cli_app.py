@@ -557,3 +557,146 @@ def test_failing_model_through_the_real_harness_gives_an_answer(
     out = capsys.readouterr().out
     assert "Traceback" not in out and "127.0.0.1" not in out
     assert labels.outcome_tr("MODEL_UNAVAILABLE") in out
+
+
+# --- final review fixes ------------------------------------------------------------------------
+def test_one_key_flushes_typed_ahead_input_before_prompting():
+    """I1: keys typed while the analysis ran never answer the review prompt."""
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    with create_pipe_input() as pipe:
+        sent = []
+
+        def flush():  # stands in for the console flush: drops what was typed during the run
+            sent.append("flushed")
+            pipe.send_text("m")  # the reviewer's real key, after the flush
+
+        key = cli_main._one_key("Review: ", "amrs", input=pipe, output=DummyOutput(), flush=flush)
+    assert sent == ["flushed"] and key == "m"
+
+
+def test_one_key_drops_prompt_toolkit_typeahead():
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.input.typeahead import store_typeahead
+    from prompt_toolkit.key_binding import KeyPress
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.output import DummyOutput
+
+    with create_pipe_input() as pipe:
+        # "what about asels⏎" left over from the question prompt
+        store_typeahead(pipe, [KeyPress(c) for c in "what about asels"] + [KeyPress(Keys.ControlM)])
+        pipe.send_text("r")
+        key = cli_main._one_key("Review: ", "amrs", input=pipe, output=DummyOutput(), flush=None)
+    assert key == "r"
+
+
+def test_one_key_bare_enter_does_nothing():
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    with create_pipe_input() as pipe:
+        pipe.send_text("\r\r\ns")
+        key = cli_main._one_key("Review: ", "amrs", input=pipe, output=DummyOutput())
+    assert key == "s"
+
+
+def test_flush_console_input_drains_the_windows_buffer(monkeypatch):
+    pending = list("what about asels\r")
+
+    class FakeMsvcrt:
+        @staticmethod
+        def kbhit():
+            return bool(pending)
+
+        @staticmethod
+        def getwch():
+            return pending.pop(0)
+
+    monkeypatch.setattr(cli_main.sys, "platform", "win32")
+    monkeypatch.setitem(__import__("sys").modules, "msvcrt", FakeMsvcrt)
+    cli_main._flush_console_input()
+    assert pending == []
+
+
+def test_flush_console_input_never_raises(monkeypatch):
+    class Broken:
+        @staticmethod
+        def kbhit():
+            raise OSError("no console")
+
+    monkeypatch.setattr(cli_main.sys, "platform", "win32")
+    monkeypatch.setitem(__import__("sys").modules, "msvcrt", Broken)
+    cli_main._flush_console_input()  # no exception
+
+
+def test_empty_review_key_asks_again(tmp_path):
+    s, _, path = _session(tmp_path, keys=["", "  ", "a"])
+    s.ask(QUESTION)
+    s.review_last()
+    assert len(s.read_key.prompts) == 3
+    conn = db.connect(path)
+    try:
+        assert review.latest_review("a1", conn)[0] == "ACCEPT"
+    finally:
+        conn.close()
+
+
+class _BrokenRunner:
+    def start(self, question):
+        raise RuntimeError("boom at http://100.101.102.103:11434/api/chat")
+
+
+def test_unexpected_error_while_asking_is_one_line_and_the_session_continues(tmp_path):
+    s, console, _ = _session(
+        tmp_path, runner=_BrokenRunner(), lines=["first question", "second question"]
+    )
+    assert s.run() == 0  # both lines read, Ctrl+D ends
+    out = _text(console)
+    assert out.count("RuntimeError") == 2
+    assert "Traceback" not in out and "100.101.102.103" not in out and "://" not in out
+    assert len([line for line in out.splitlines() if "RuntimeError" in line]) == 2
+
+
+def test_question_over_the_web_limit_is_refused(tmp_path):
+    from bist_harness.ui.server import MAX_QUESTION
+
+    started = []
+
+    def run(question, observer):
+        started.append(question)
+        raise AssertionError("must not run")
+
+    s, console, _ = _session(tmp_path, run, lines=["x" * (MAX_QUESTION + 1)])
+    assert s.run() == 0
+    out = _text(console)
+    assert started == [] and s.history == []
+    assert f"at most {MAX_QUESTION} characters" in out
+    assert s.ask("y" * (MAX_QUESTION + 1)) is None
+
+
+def test_question_at_the_web_limit_runs(tmp_path):
+    from bist_harness.ui.server import MAX_QUESTION
+
+    s, _, _ = _session(tmp_path)
+    assert s.ask("q" * MAX_QUESTION) is not None
+
+
+def test_second_ctrl_c_while_warning_still_shows_the_answer(tmp_path):
+    """M3: a Ctrl+C that lands while the 'still running' line is printed keeps waiting."""
+    path = tmp_path / "store.sqlite"
+    runner = _InterruptingRunner(jobs.JobRunner(_saving_run(path), today=TODAY), 1)
+    s, console, _ = _session(tmp_path, runner=runner)
+    real_print = console.print
+    fired = []
+
+    def print_(*objects, **kw):
+        if objects and app.STILL_RUNNING in str(objects[0]) and not fired:
+            fired.append(1)
+            raise KeyboardInterrupt
+        return real_print(*objects, **kw)
+
+    console.print = print_
+    view = _in_thread(lambda: s.ask(QUESTION))
+    assert fired and view is not None and view["analysis_id"] == "a1"
+    assert ANSWER.strip() in _text(console)

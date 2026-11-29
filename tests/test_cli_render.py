@@ -628,3 +628,84 @@ def test_plain_delivered_warning_lines_up_with_the_other_facts():
     warn = next(line for line in lines if "Not the delivered model: m-x" in line)
     dates = next(line for line in lines if "Reference date" in line)
     assert warn.index("Not the delivered") == dates.index("Reference date")
+
+
+# --- final review fixes ------------------------------------------------------------------------
+def _long_names_trace() -> dict:
+    """Calls with the longest state and tool names of a stored example (E-01)."""
+
+    def call(seq, state, tool, source, arguments, result_id):
+        output = {"result_id": result_id} if result_id else {"rows": 0}
+        return {
+            "seq": seq,
+            "state": state,
+            "tool": tool,
+            "arguments": arguments,
+            "output": output,
+            "allowed": True,
+            "source": source,
+        }
+
+    window = {"start": "2025-03-03", "end": "2025-09-30"}
+    return {
+        "question": "ASELS ve TRALT 2025 teknik görünüm?",
+        "analysis_id": "AN-d79e72b6f2ea",
+        "tool_calls": [
+            call(
+                1,
+                "LOAD_MARKET_DATA",
+                "get_index_history",
+                "model",
+                {"index": "XBANK", **window},
+                "99b62aab819e",
+            ),
+            call(
+                7,
+                "RUN_SECTOR_RELATIVE_ANALYSIS",
+                "rank_sector_relative_strength",
+                "model",
+                {"sector": "Banking", "horizon_days": 60, "as_of": "2025-09-30"},
+                "a3baf2ef6654",
+            ),
+            call(
+                8,
+                "BUILD_EVIDENCE",
+                "build_evidence_bundle",
+                "harness",
+                {"analysis_id": "AN-d79e72b6f2ea"},
+                "cb90615435d7",
+            ),
+            call(
+                9,
+                "RUN_BACKTEST",
+                "run_backtest",
+                "model",
+                {"strategy": "B_TECH_SECTOR", "universe": [], **window},
+                "c07e115a31cc",
+            ),
+        ],
+        "trail": [],
+    }
+
+
+@pytest.mark.parametrize("width", [80, 120])
+def test_trace_keeps_arguments_and_results_at_narrow_widths(width):
+    trace = _long_names_trace()
+    text = _text(render.trace_table(trace), width=width)
+    flat = _flat(text).replace(" ", "")
+    for result_id in ("99b62aab819e", "a3baf2ef6654", "cb90615435d7", "c07e115a31cc"):
+        assert result_id in flat, (width, result_id)
+    for value in (
+        "start=2025-03-03",
+        "end=2025-09-30",
+        "index=XBANK",
+        "sector=Banking",
+        "strategy=B_TECH_SECTOR",
+        "analysis_id=AN-d79e72b6f2ea",
+    ):
+        assert value in flat, (width, value)
+    for name in ("RUN_SECTOR_RELATIVE_ANALYSIS", "rank_sector_relative_strength"):
+        assert name in flat, (width, name)
+
+    assert "…" not in text
+    assert all(len(line) <= width for line in text.splitlines())

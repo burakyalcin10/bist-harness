@@ -52,15 +52,66 @@ def _isatty(stream) -> bool:
         return False
 
 
-def _one_key(prompt: str, keys: str, *, input=None, output=None) -> str:  # noqa: A002
-    """One key press from ``keys`` (other keys are ignored); Ctrl+C / Ctrl+D raise."""
+FLUSH_LIMIT = 10_000  # key events dropped at most by one flush (a guard, never reached)
+
+
+def _flush_console_input() -> None:
+    """Drop the keys typed while an analysis ran (they wait in the console's input buffer and
+    would otherwise answer the review prompt). Never raises: no console, nothing to drop."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            for _ in range(FLUSH_LIMIT):
+                if not msvcrt.kbhit():
+                    break
+                msvcrt.getwch()
+        else:
+            import termios
+
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except Exception:  # noqa: BLE001 - a console that cannot be flushed is left as it is
+        pass
+
+
+_CONSOLE_FLUSH = object()  # ``_one_key``'s default: flush the real console when it reads it
+
+
+def _one_key(
+    prompt: str,
+    keys: str,
+    *,
+    input=None,  # noqa: A002
+    output=None,
+    flush=_CONSOLE_FLUSH,
+) -> str:
+    """One key press from ``keys`` (other keys, Enter included, are ignored); Ctrl+C / Ctrl+D
+    raise. Keys typed before the prompt appears are dropped first: the console buffer
+    (``flush``, by default only when reading the real console) and prompt_toolkit's own
+    typeahead (keys read past the end of the previous prompt)."""
     from prompt_toolkit import PromptSession
+    from prompt_toolkit.application.current import get_app_session
+    from prompt_toolkit.input.typeahead import clear_typeahead
     from prompt_toolkit.key_binding import KeyBindings
+
+    if flush is _CONSOLE_FLUSH:
+        flush = _flush_console_input if input is None else None
+    if flush is not None:
+        flush()
+    try:
+        clear_typeahead(input if input is not None else get_app_session().input)
+    except Exception:  # noqa: BLE001 - nothing kept, nothing to clear
+        pass
 
     bindings = KeyBindings()
 
     @bindings.add("<any>")
     def _ignore(event) -> None:  # neither typed nor accepted
+        pass
+
+    @bindings.add("enter")
+    @bindings.add("c-j")
+    def _no_accept(event) -> None:  # a reflexive Enter neither skips nor accepts
         pass
 
     for key in keys:

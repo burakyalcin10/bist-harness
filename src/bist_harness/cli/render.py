@@ -420,9 +420,10 @@ def _model_tag(model: object) -> str:
 
 
 def _arguments(arguments: object) -> str:
+    """One ``k=v`` per line, so the column is as wide as the longest argument, not all of them."""
     if not isinstance(arguments, dict):
         return _plain(arguments) if arguments else ""
-    return ", ".join(f"{k}={_plain(v)}" for k, v in arguments.items())
+    return "\n".join(f"{k}={_plain(v)}" for k, v in arguments.items())
 
 
 def _call_result(call: dict) -> Text:
@@ -439,6 +440,41 @@ def _call_result(call: dict) -> Text:
     if summary:
         text.append(f"\n{summary}", style="muted")
     return text
+
+
+def _calls_layouts(tool_calls: list) -> tuple[RenderableType, RenderableType]:
+    """The tool calls twice: one table (chosen when every cell fits on its line) and, for a
+    narrow terminal, one block per call, so no column (arguments, result) is ever dropped."""
+    wide = _table("Tool calls", collapse_padding=True)
+    wide.add_column("Seq", justify="right", style="muted", no_wrap=True)
+    wide.add_column("State", no_wrap=True)
+    wide.add_column("Tool", no_wrap=True)
+    wide.add_column("Arguments", overflow="fold")
+    wide.add_column("Source", no_wrap=True, style="muted")
+    # the result id sets the width; a result summary wraps under it instead of widening it
+    results = [_call_result(call) for call in tool_calls]
+    first = max((Text(r.plain.splitlines()[0]).cell_len for r in results if r.plain), default=0)
+    wide.add_column("Result", overflow="fold", max_width=max(first, 14))
+    blocks = Table.grid(padding=(0, 1))
+    blocks.add_column(justify="right", style="muted", no_wrap=True)
+    blocks.add_column(overflow="fold")
+    for i, (call, result) in enumerate(zip(tool_calls, results, strict=True)):
+        seq, state, tool = str(call.get("seq")), str(call.get("state")), str(call.get("tool"))
+        source = str(call.get("source") or DASH)
+        arguments = _arguments(call.get("arguments"))
+        _row(wide, seq, state, tool, arguments, source, result)
+        lines = [Text.assemble(state, (" · ", "muted"), tool, (f" · {source}", "muted"))]
+        if arguments:
+            lines.append(Text(arguments))
+        lines.append(Text.assemble(("result ", "muted"), result.copy()))
+        if i:
+            blocks.add_row("", "")
+        blocks.add_row(Text(seq), Text("\n").join(lines))
+    if not tool_calls:
+        _row(wide, "", Text("No tool calls.", style="muted"), "", "", "", "")
+        blocks.add_row("", Text("No tool calls.", style="muted"))
+    narrow = Group(Text("Tool calls", style="brand"), Text(""), blocks)
+    return wide, narrow
 
 
 def trace_table(trace: dict) -> RenderableType:
@@ -479,25 +515,7 @@ def trace_table(trace: dict) -> RenderableType:
             _scalars(row.get("detail")),
         )
 
-    calls = _table("Tool calls")
-    calls.add_column("Seq", justify="right", style="muted", no_wrap=True)
-    calls.add_column("State", no_wrap=True)
-    calls.add_column("Tool", no_wrap=True)
-    calls.add_column("Arguments", ratio=1, overflow="fold")
-    calls.add_column("Source", no_wrap=True, style="muted")
-    calls.add_column("Result", overflow="fold")
-    for call in trace.get("tool_calls") or []:
-        _row(
-            calls,
-            str(call.get("seq")),
-            str(call.get("state")),
-            str(call.get("tool")),
-            _arguments(call.get("arguments")),
-            str(call.get("source") or DASH),
-            _call_result(call),
-        )
-    if not trace.get("tool_calls"):
-        _row(calls, "", Text("No tool calls.", style="muted"), "", "", "", "")
+    calls = _Fit(*_calls_layouts(trace.get("tool_calls") or []))
 
     answer = trace.get("final_answer")
     final = Panel(

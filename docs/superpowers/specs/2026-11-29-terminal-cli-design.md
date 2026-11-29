@@ -46,7 +46,7 @@ Burak A'yı seçti.
 - `pyproject.toml`'a `[project.scripts] bist = "bist_harness.cli.__main__:main"`; ayrıca
   `python -m bist_harness.cli`.
 - Seçenekler web arayüzüyle aynı adlar: `--model`, `--today` (varsayılan arayüzün
-  `labels.DEFAULT_TODAY`'i, 2026-11-28), `--constrained-tools`, `--lock-model`; ek olarak
+  `labels.DEFAULT_TODAY`'i, 2024-06-28; düzeltme 29 Kasım: sunum komutu `--today 2026-11-28` verir), `--constrained-tools`, `--lock-model`; ek olarak
   `--no-color` (düz metin, ASCII logo) ve `--ask "soru"` (tek soru sor, cevabı yazıp çık; betik
   ve test için).
 - Model kaynakları arayüzdekiyle aynı: uzak makine (`BIST_LLM_BASE_URL`, `BIST_LLM_API`) ve bu

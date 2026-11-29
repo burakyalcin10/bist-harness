@@ -23,9 +23,11 @@ from rich.text import Text
 
 from bist_harness.cli import render
 from bist_harness.harness import review
+from bist_harness.harness.machine import _failure
 from bist_harness.ui import jobs
 from bist_harness.ui import view as ui_view
 from bist_harness.ui.models import ModelChoice
+from bist_harness.ui.server import MAX_QUESTION
 
 POLL_S = 0.2  # the longest wait for runner events between two board refreshes
 PROMPT = "› "
@@ -42,6 +44,7 @@ STILL_RUNNING = "Analysis still running… Ctrl+C does not stop it; the answer f
 BUSY = "An analysis is already running; wait for it to finish."
 DB_BUSY = "The database is busy, try again shortly."
 UNKNOWN_COMMAND = "Unknown command. Type /help."
+TOO_LONG = f"The question is too long: at most {MAX_QUESTION} characters, as on the web page."
 
 
 class CliSession:
@@ -106,10 +109,17 @@ class CliSession:
                     self.review_last()
             except KeyboardInterrupt:  # outside the polling loop: no traceback, back to the prompt
                 self._say("Interrupted.", "muted")
+            except Exception as exc:  # noqa: BLE001 - one line, never a traceback; the session goes on
+                failure = _failure(exc)  # any address taken out
+                detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
+                self._say(f"The question failed ({detail})", "bad")
 
     # --- one question --------------------------------------------------------------------
     def ask(self, question: str) -> dict | None:
         """Run one question with live steps; the finished view, or None when it stopped."""
+        if len(question) > MAX_QUESTION:  # the web page's limit (ui.server)
+            self._say(TOO_LONG, "bad")
+            return None
         try:
             job_id = self.runner.start(question)
         except jobs.Busy:
@@ -144,8 +154,11 @@ class CliSession:
                 except KeyboardInterrupt:
                     # The harness holds its lock until the run ends: keep waiting (spec).
                     if not warned:
-                        live.console.print(Text(STILL_RUNNING, style="accent"))
                         warned = True
+                        try:  # a second Ctrl+C on this line must not leave the loop either
+                            live.console.print(Text(STILL_RUNNING, style="accent"))
+                        except KeyboardInterrupt:
+                            pass
             live.update(board.render(self.now() - started), refresh=True)
         seconds = round(self.now() - started, 1)
         if final.get("type") == "done":
@@ -217,11 +230,13 @@ class CliSession:
             self._say("This analysis has no record id, so it cannot be reviewed.", "muted")
             return
         prompt = PLAIN_REVIEW_PROMPT if self.plain else REVIEW_PROMPT
-        try:
-            # only an exact key counts: "ASELS ..." on the next line is not an ACCEPT
-            key = str(self.read_key(prompt, REVIEW_KEYS) or "").strip().lower()
-        except (KeyboardInterrupt, EOFError):
-            key = "s"
+        key = ""
+        while not key:  # a bare Enter decides nothing: ask again
+            try:
+                # only an exact key counts: "ASELS ..." on the next line is not an ACCEPT
+                key = str(self.read_key(prompt, REVIEW_KEYS) or "").strip().lower()
+            except (KeyboardInterrupt, EOFError):
+                key = "s"
         verdict = VERDICT_OF_KEY.get(key)
         if verdict is None:
             self._say("Review skipped.", "muted")

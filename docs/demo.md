@@ -89,6 +89,9 @@ uv run bist --model bist-r16-e2 --today 2026-11-28 --lock-model
 Seçenekler:
 
 - `--today`, `--model`, `--constrained-tools`: arayüzdekiyle aynı (aşağıdaki "Arayüz" bölümü).
+  `--today` verilmezse referans tarih web arayüzünün varsayılanıdır (`ui.labels.DEFAULT_TODAY`,
+  2024-06-28): düz `uv run bist` 28 Haziran 2024'te açılır. Sunum komutu bu yüzden
+  `--today 2026-11-28` verir; sunumda yukarıdaki komutu kullanın.
 - `--lock-model`: oturumdan model değiştirilemez (K-148).
 - `--no-color`: düz metin, ASCII logo. Çıktı boruya ya da dosyaya gidiyorsa (TTY değilse) renk
   ve renkli logo zaten kapalıdır.
@@ -100,10 +103,25 @@ Seçenekler:
 Uzak modelde 5070 makinesi açık olmalı; yerel modeller yerel Ollama'dan çalışır. TTY olmayan
 oturumda cevaptan sonraki otomatik inceleme sorusu atlanır; `/review` ile yapılır.
 
+Analiz sürerken:
+
+- Ctrl+C analizi durdurmaz: harness kilidini çalışma bitene kadar tutar. Ekranda "Analysis still
+  running…" yazar, oturum bekler ve cevap yine gelir. Bekleyin; ikinci Ctrl+C de bir şey değiştirmez.
+- Analiz sürerken yazılan tuşlar inceleme sorusundan önce atılır (Windows konsolunda yazılanlar
+  zaten görünmez). Sonraki soruyu cevap ve inceleme bittikten sonra yazın.
+- İnceleme sorusunda boş Enter bir şey yapmaz; yalnız `a`, `m`, `r` ya da `s` tuşu karar verir.
+- Soru en çok 500 karakter olabilir (web sayfasıyla aynı sınır); daha uzun soru tek satırla
+  reddedilir.
+- Beklenmeyen bir hata tek satır olarak yazılır (adres içermez) ve oturum devam eder.
+
+Windows PowerShell 5.1: boruya verilen girdi ve çıktı OEM/ASCII kodlamasıyla gider; borudan verilen
+Türkçe soru ya da kutu karakterleri bozulabilir. Etkileşimli oturum (boru olmadan) etkilenmez.
+Boruyla deneme gerekiyorsa PowerShell 7 ya da Windows Terminal'de Git Bash kullanın.
+
 | Komut | Ne yapar |
 | --- | --- |
 | `/help` | komut listesi |
-| `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap |
+| `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap (dar terminalde her çağrı ayrı blok) |
 | `/evidence` | son cevabın kanıtı: etiket, tür, cümle |
 | `/review` | son analizi kabul et, değiştir ya da reddet |
 | `/replay` | son analizi yeniden oynat: MATCH ya da MISMATCH ve farklar |
