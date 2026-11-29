@@ -312,3 +312,22 @@ uv run python scripts/run_benchmark.py --run-dir runs/benchmark-<stamp> --group 
 
 Teslim paketi (`scripts/build_submission.py`) en yeni benchmark'ı `reference/benchmark/` altına
 kopyalar; benchmark yoksa paket yine kurulur ve manifestte `"benchmark": null` yazar.
+
+## Trace
+
+Arayüz üst çubuğundaki "Trace" bağlantısı `/trace` sayfasını açar; sayfa salt okunurdur
+(`/api/traces`, `/api/trace?id=`). Hem terminalden hem arayüzden sorulan soruların kayıtları
+tek tabloda listelenir: Question, Source, Outcome, Model, Started, Latency, Tokens. Sütun
+başlığına tıklayarak sıralayın, arama kutusu ve Source süzgeciyle daraltın, Refresh ile
+yenileyin. Bir satıra tıklayınca koşunun ağacı açılır: Analysis → adımlar → model çağrıları
+ve araçlar, zaman çizelgesi çubuklarıyla (araçlar nokta olarak). `NOT_APPLICABLE` gibi atlanan
+adımlar "Show skipped steps" arkasındadır. Sağdaki Input/Output/Metadata sekmeleri seçili
+düğümün ayrıntısını gösterir; kökte ayrıca Tokens sekmesi vardır.
+
+Token kuralı: bir model çağrısının token'ı araçlara bölünmez. Aynı çağrıdan sonra birden çok
+araç çalıştıysa tabloda "shared by N tools" yazar; model çağrısı olmayan harness araçları
+"0 · harness tool" gösterir. "Source" sütunu kaydın geldiği yüzeydir ("cli" ya da "ui");
+29 Kasım'dan önceki kayıtlarda "—" görünür.
+
+Terminalde `/trace` (ve `/examples`) son analizin aynı token tablolarını basar: model çağrısı
+başına ve araç başına token ile toplam.
