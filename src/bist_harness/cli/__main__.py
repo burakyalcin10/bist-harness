@@ -33,8 +33,12 @@ HISTORY_PATH = REPO_ROOT / "runs" / "cli-history"  # runs/ is outside git
 
 
 def _utf8_streams() -> None:
-    """UTF-8 out and err where the stream allows it; unencodable characters become ``?``."""
-    for stream in (sys.stdout, sys.stderr):
+    """UTF-8 out and err (and piped in) where the stream allows it; unencodable characters
+    become ``?``. A console stdin is left to prompt_toolkit."""
+    streams = [sys.stdout, sys.stderr]
+    if not _isatty(sys.stdin):
+        streams.append(sys.stdin)  # a question piped from a UTF-8 file keeps its letters
+    for stream in streams:
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError, OSError):  # a replaced or detached stream
@@ -77,7 +81,8 @@ def _one_key(prompt: str, keys: str, *, input=None, output=None) -> str:  # noqa
 
 
 def _terminal_input(cli: CliSession):
-    """``read_line`` and ``read_key`` on a real console (prompt_toolkit, history file)."""
+    """``read_line``, ``read_key`` and ``read_reason`` on a real console (prompt_toolkit);
+    only questions and commands go to the history file, never review reasons."""
     from prompt_toolkit import PromptSession
     from prompt_toolkit.history import FileHistory
 
@@ -91,14 +96,22 @@ def _terminal_input(cli: CliSession):
         completer = make_completer(cli)
     HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     prompt_session = PromptSession(history=FileHistory(str(HISTORY_PATH)), completer=completer)
-    return prompt_session.prompt, _one_key
+    return prompt_session.prompt, _one_key, PromptSession().prompt
 
 
 def _piped_key(prompt: str, keys: str) -> str:
-    return input(prompt).strip().lower()[:1]
+    """The whole line; the session accepts it only when it is exactly one key."""
+    return input(prompt).strip().lower()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:  # Ctrl+C at startup (the model probe) or between steps
+        return 130
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = argparse.ArgumentParser(prog="bist", description="BIST Harness in the terminal")
     parser.add_argument("--today", default=labels.DEFAULT_TODAY, help="reference date YYYY-MM-DD")
     parser.add_argument("--model", default=None, help="model tag (default: BIST_LLM_MODEL)")
@@ -187,11 +200,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         store=lambda: db.connect(session._store_path()),
         read_line=input,
         read_key=_piped_key,
+        auto_review=_isatty(sys.stdin),  # piped: the next line is a question, not a key
     )
     if args.ask is not None:
         return 0 if cli.ask(args.ask) is not None else 1
     if _isatty(sys.stdin) and _isatty(sys.stdout):
-        cli.read_line, cli.read_key = _terminal_input(cli)
+        cli.read_line, cli.read_key, cli.read_reason = _terminal_input(cli)
     return cli.run()
 
 

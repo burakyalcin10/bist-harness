@@ -23,6 +23,7 @@ from bist_harness.storage import db
 from bist_harness.ui import jobs, labels
 from bist_harness.ui.models import ModelChoice, Source
 
+from .test_demo import snapshot_verifies  # noqa: F401  (fixture)
 from .test_offline import no_network  # noqa: F401  (fixture)
 
 TODAY = "2024-06-28"
@@ -30,6 +31,8 @@ QUESTION = "How did THYAO do in 2024?"
 ANSWER = "THYAO rose 12.0% over the period "
 TAILNET = ".ts" + ".net"  # split: no file may carry the tailnet suffix literal
 IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+REAL_BUILD_VIEW = jobs.view.build_view  # taken before any test patches it
+REAL_RUN_QUESTION = demo.run_question
 
 
 def _analysis(aid: str = "a1", outcome: str = "WATCH", question: str = QUESTION):
@@ -360,3 +363,197 @@ def test_no_address_in_output(offline_main, capsys, url):
     assert "cannot reach" in out
     assert TAILNET not in out and "gpu-box" not in out
     assert "100.101.102.103" not in out and not IPV4.search(out)
+
+
+# --- fix round 1 -------------------------------------------------------------------------------
+def _in_thread(fn, seconds: float = 10.0):
+    import threading
+
+    result: dict = {}
+    thread = threading.Thread(target=lambda: result.setdefault("v", fn()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert not thread.is_alive(), "the session hung"
+    return result.get("v")
+
+
+def test_ctrl_c_while_the_done_event_is_applied_still_finishes(tmp_path, monkeypatch):
+    real = app.render.StepBoard.apply
+    fired = []
+
+    def apply(self, event):
+        if event.get("type") == "done" and not fired:
+            fired.append(1)
+            raise KeyboardInterrupt
+        return real(self, event)
+
+    monkeypatch.setattr(app.render.StepBoard, "apply", apply)
+    s, console, _ = _session(tmp_path)
+    view = _in_thread(lambda: s.ask(QUESTION))
+    assert fired and view is not None and view["analysis_id"] == "a1"
+    out = _text(console)
+    assert out.count("Analysis still running") == 1 and ANSWER.strip() in out
+
+
+class _FinishedWithoutTerminal:
+    """A runner whose job is finished but whose events never carry a terminal event."""
+
+    def start(self, question):
+        return "j"
+
+    def events(self, job_id, after=0, timeout=15.0):
+        return []
+
+    def finished(self, job_id):
+        return True
+
+
+def test_finished_job_without_terminal_event_does_not_spin(tmp_path):
+    s, console, _ = _session(tmp_path, runner=_FinishedWithoutTerminal())
+    assert _in_thread(lambda: s.ask(QUESTION)) is None
+    assert "JobLost" in _text(console)
+
+
+def test_ctrl_c_outside_the_polling_loop_returns_to_the_prompt(tmp_path, monkeypatch):
+    real = app.render.answer_panel
+    fired = []
+
+    def panel(view):
+        if not fired:
+            fired.append(1)
+            raise KeyboardInterrupt
+        return real(view)
+
+    monkeypatch.setattr(app.render, "answer_panel", panel)
+    s, console, _ = _session(tmp_path, lines=[QUESTION, "/quit"])
+    assert s.run() == 0
+    assert fired and "Interrupted." in _text(console)
+
+
+def test_no_automatic_review_with_piped_input(tmp_path):
+    path = tmp_path / "store.sqlite"
+    s, console, _ = _session(tmp_path, lines=[QUESTION, "ASELS: what happened in 2023?"])
+    s.auto_review = False
+    assert s.run() == 0
+    assert [h["question"] for h in s.history] == [QUESTION, "ASELS: what happened in 2023?"]
+    assert s.read_key.prompts == []
+    conn = db.connect(path)
+    try:
+        assert review.latest_review("a1", conn) is None
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("key", ["accept", "ASELS", "ax", ""])
+def test_review_key_must_be_exactly_one_key(tmp_path, key):
+    s, console, path = _session(tmp_path, keys=[key])
+    s.ask(QUESTION)
+    s.review_last()
+    conn = db.connect(path)
+    try:
+        assert review.latest_review("a1", conn) is None
+    finally:
+        conn.close()
+    assert "Review skipped." in _text(console)
+
+
+def test_review_key_with_spaces_and_capital_counts(tmp_path):
+    s, _, path = _session(tmp_path, keys=["  A \n"])
+    s.ask(QUESTION)
+    s.review_last()
+    conn = db.connect(path)
+    try:
+        assert review.latest_review("a1", conn)[0] == "ACCEPT"
+    finally:
+        conn.close()
+
+
+def test_piped_main_asks_every_line_and_records_no_review(offline_main, capsys, tmp_path):
+    offline_main.setattr("sys.stdin", io.StringIO(f"{QUESTION}\nASELS: what happened?\n"))
+    assert cli_main.main(["--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert out.count(ANSWER.strip()) == 2
+    assert "Review" not in out
+    conn = db.connect(tmp_path / "store.sqlite")
+    try:
+        assert review.latest_review("a1", conn) is None
+    finally:
+        conn.close()
+
+
+def test_review_reason_is_read_without_the_question_history(tmp_path):
+    reasons = _reader(["Changed the wording."])
+    s, _, path = _session(tmp_path, keys=["r"])
+    s.read_reason = reasons
+    s.ask(QUESTION)
+    s.review_last()
+    assert reasons.prompts == [app.REASON_PROMPT]
+    assert s.read_line.prompts == []
+    conn = db.connect(path)
+    try:
+        assert review.latest_review("a1", conn) == ("REJECT", "Changed the wording.")
+    finally:
+        conn.close()
+
+
+def test_view_without_record_id_names_the_right_cause(tmp_path):
+    s, console, _ = _session(tmp_path, keys=["a"])
+    s.last_view = {"reviewable": True, "analysis_id": None}
+    s.review_last()
+    out = _text(console)
+    assert "no record id" in out and "model was unavailable" not in out
+    assert s.read_key.prompts == []
+
+
+def test_ctrl_c_during_the_startup_probe_exits_130(offline_main, capsys):
+    def probe(*a, **k):
+        def interrupted():
+            raise KeyboardInterrupt
+
+        return interrupted
+
+    offline_main.setattr(cli_main, "make_probe", probe)
+    assert cli_main.main(["--ask", QUESTION, "--no-color"]) == 130
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_piped_stdin_is_reconfigured_to_utf8(monkeypatch):
+    class Stream:
+        def __init__(self, tty):
+            self.tty, self.config = tty, None
+
+        def isatty(self):
+            return self.tty
+
+        def reconfigure(self, **kw):
+            self.config = kw
+
+    piped, console_in = Stream(False), Stream(True)
+    monkeypatch.setattr("sys.stdin", piped)
+    cli_main._utf8_streams()
+    assert piped.config == {"encoding": "utf-8", "errors": "replace"}
+    monkeypatch.setattr("sys.stdin", console_in)
+    cli_main._utf8_streams()
+    assert console_in.config is None
+
+
+def test_failing_model_through_the_real_harness_gives_an_answer(
+    offline_main,
+    capsys,
+    tmp_path,
+    snapshot_verifies,  # noqa: F811
+):
+    """Review Focus 2: the model machine is asleep (a refused loopback port, no network);
+    the harness itself turns that into its MODEL_UNAVAILABLE answer, not a traceback."""
+    from .test_finetune_build import synthetic
+
+    offline_main.setattr(jobs.view, "build_view", REAL_BUILD_VIEW)
+    offline_main.setattr(demo, "run_question", REAL_RUN_QUESTION)
+    with synthetic(tmp_path):
+        offline_main.setattr(cli_main, "_last_price_date", lambda: None)
+        offline_main.setattr(cli_main, "make_probe", lambda *a, **k: lambda: "down")
+        offline_main.setenv("BIST_LLM_BASE_URL", "http://127.0.0.1:9")
+        assert cli_main.main(["--ask", "THYAO 2023 nasıl?", "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "Traceback" not in out and "127.0.0.1" not in out
+    assert labels.outcome_tr("MODEL_UNAVAILABLE") in out

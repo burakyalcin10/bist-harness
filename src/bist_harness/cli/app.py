@@ -59,6 +59,8 @@ class CliSession:
         read_line: Callable[[str], str],
         read_key: Callable[[str, str], str],
         now: Callable[[], float] = time.monotonic,
+        read_reason: Callable[[str], str] | None = None,
+        auto_review: bool = True,
     ) -> None:
         self.console = console
         self.runner = runner
@@ -68,6 +70,10 @@ class CliSession:
         self.store = store
         self.read_line = read_line
         self.read_key = read_key
+        # reasons are read without the question history (they must not land in it)
+        self.read_reason = read_reason or read_line
+        # piped input: no automatic review, the next line is a question, not a key
+        self.auto_review = auto_review
         self.now = now
         self.last_view: dict | None = None
         self.history: list[dict] = []
@@ -94,9 +100,12 @@ class CliSession:
                 if not dispatch(self, text):
                     return 0
                 continue
-            view = self.ask(text)
-            if view is not None and view.get("reviewable", True):
-                self.review_last()
+            try:
+                view = self.ask(text)
+                if self.auto_review and view is not None and view.get("reviewable", True):
+                    self.review_last()
+            except KeyboardInterrupt:  # outside the polling loop: no traceback, back to the prompt
+                self._say("Interrupted.", "muted")
 
     # --- one question --------------------------------------------------------------------
     def ask(self, question: str) -> dict | None:
@@ -124,10 +133,13 @@ class CliSession:
                         board.apply(final)
                         break
                     for event in batch:
-                        after += 1
-                        board.apply(event)
+                        # the terminal event is kept before anything a Ctrl+C can cut short
                         if event.get("type") in ("done", "error"):
                             final = event
+                        after += 1
+                        board.apply(event)
+                    if final is None and not batch and self.runner.finished(job_id):
+                        final = self._terminal(job_id)
                     live.update(board.render(self.now() - started), refresh=True)
                 except KeyboardInterrupt:
                     # The harness holds its lock until the run ends: keep waiting (spec).
@@ -166,6 +178,13 @@ class CliSession:
         )
         return None
 
+    def _terminal(self, job_id: str) -> dict:
+        """The finished job's terminal event, read again from the start (a safety net)."""
+        for event in reversed(self.runner.events(job_id, 0, timeout=0) or []):
+            if event.get("type") in ("done", "error"):
+                return event
+        return {"type": "error", "error": "JobLost", "message": ""}
+
     # --- the human review ----------------------------------------------------------------
     def _say(self, text: str, style: str = "") -> None:
         self.console.print(Text(text, style=style))
@@ -174,7 +193,7 @@ class CliSession:
         """The reviewer's reason; None when the review is abandoned (Ctrl+C / Ctrl+D)."""
         while True:
             try:
-                reason = self.read_line(REASON_PROMPT).strip()
+                reason = self.read_reason(REASON_PROMPT).strip()
             except (KeyboardInterrupt, EOFError):
                 return None
             if reason:
@@ -191,12 +210,16 @@ class CliSession:
             self._say("No analysis yet. Ask a question first.", "muted")
             return
         analysis_id = view.get("analysis_id")
-        if not view.get("reviewable", True) or not isinstance(analysis_id, str):
+        if not view.get("reviewable", True):
             self._say("This analysis cannot be reviewed: the model was unavailable.", "muted")
+            return
+        if not isinstance(analysis_id, str) or not analysis_id.strip():
+            self._say("This analysis has no record id, so it cannot be reviewed.", "muted")
             return
         prompt = PLAIN_REVIEW_PROMPT if self.plain else REVIEW_PROMPT
         try:
-            key = str(self.read_key(prompt, REVIEW_KEYS) or "").strip().lower()[:1]
+            # only an exact key counts: "ASELS ..." on the next line is not an ACCEPT
+            key = str(self.read_key(prompt, REVIEW_KEYS) or "").strip().lower()
         except (KeyboardInterrupt, EOFError):
             key = "s"
         verdict = VERDICT_OF_KEY.get(key)
