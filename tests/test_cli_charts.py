@@ -220,6 +220,84 @@ def test_drawable_cards_numbering_skips_other_kinds():
     assert cli_charts.drawable_cards({}) == []
 
 
+def _value_labels(frame) -> list:
+    ax = frame.fig.axes[0]
+    return [t for t in ax.texts if t.get_text().endswith("%")]
+
+
+def _ref_hits(frame, refs: list[float], axis: str) -> list[str]:
+    """Value labels whose box a reference line passes through (2 px margin)."""
+    ax = frame.fig.axes[0]
+    renderer = frame.fig.canvas.get_renderer()
+    hits = []
+    for text in _value_labels(frame):
+        box = text.get_window_extent(renderer)
+        lo, hi = (box.x0, box.x1) if axis == "x" else (box.y0, box.y1)
+        for ref in refs:
+            px = ax.transData.transform((ref, 0) if axis == "x" else (0, ref))
+            if lo - 2 <= px[0 if axis == "x" else 1] <= hi + 2:
+                hits.append(text.get_text())
+    return hits
+
+
+def test_bar_labels_do_not_sit_on_reference_lines():
+    # the recorded case (+11.53% next to a +13.62% median, -0.31% next to XU100 at -1.88%)
+    # and crafted ones where a line falls right where the label would go
+    sector = dict(_card_charts()["sector_bars"])
+    cases = [sector]
+    for median, bench, values in (
+        (10.4, -0.5, [20.0, 10.0, 4.0, -0.3]),
+        (2.2, -1.2, [2.0, 1.0, -1.0, -0.2]),
+    ):
+        members = [
+            {"ticker": f"T{i}", "return_pct": v, "lag_score_pct": 0.0, "subject": i == 0}
+            for i, v in enumerate(values)
+        ]
+        cases.append(dict(sector, members=members, median_pct=median, benchmark_pct=bench))
+    for chart in cases:
+        frame = cli_charts._Frame("t", "c")
+        cli_charts._draw_sector_bars(frame, chart, "en")
+        numeric = [m for m in chart["members"] if m["return_pct"] is not None]
+        assert len(_value_labels(frame)) == len(numeric)
+        refs = [chart["median_pct"], chart["benchmark_pct"]]
+        assert _ref_hits(frame, refs, "x") == []
+
+    weekdays = json.loads(json.dumps(_card_charts()["weekday_bars"]))
+    for day, value in zip(weekdays["days"], [0.08, -0.28, 0.11, 0.75, 0.09], strict=True):
+        day["average_pct"] = value
+    weekdays["cost_pct"] = 0.1
+    frame = cli_charts._Frame("t", "c")
+    cli_charts._draw_weekday_bars(frame, weekdays, "en")
+    assert len(_value_labels(frame)) == len(weekdays["days"])
+    assert _ref_hits(frame, [0.1], "y") == []
+
+
+def test_repeated_renders_do_not_keep_figures_or_grow_memory(tmp_path):
+    import gc
+    import tracemalloc
+
+    from matplotlib.figure import Figure
+
+    chart = _card_charts()["sector_bars"]
+
+    def figures() -> int:
+        gc.collect()
+        return sum(isinstance(o, Figure) for o in gc.get_objects())
+
+    for _ in range(3):  # warm caches (fonts, text layout)
+        cli_charts.card_png(chart, tmp_path / "s.png")
+    before = figures()
+    tracemalloc.start()
+    start = tracemalloc.get_traced_memory()[0]
+    for _ in range(15):
+        cli_charts.card_png(chart, tmp_path / "s.png")
+    gc.collect()
+    grown = tracemalloc.get_traced_memory()[0] - start
+    tracemalloc.stop()
+    assert figures() <= before
+    assert grown < 3_000_000
+
+
 def test_source_line_text():
     assert cli_charts.source_line("snap-1") == (
         "Display data from the analysis's own tool calls · snapshot snap-1"

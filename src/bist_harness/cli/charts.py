@@ -329,8 +329,12 @@ class _Frame:
         self._draw_tiles()
         self._draw_footer()
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.fig.savefig(path, dpi=DPI, facecolor=SURFACE, format="png")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.fig.savefig(path, dpi=DPI, facecolor=SURFACE, format="png")
+        finally:
+            self.fig.clear()  # drop every artist now; nothing keeps the figure afterwards
+            self.handles = []
         return path
 
 
@@ -591,6 +595,52 @@ def card_png(chart: dict, path: Path, *, snapshot_id: str | None = None) -> Path
         return frame.save(Path(path))
 
 
+def _place_label(
+    ax: Axes,
+    renderer: Any,
+    common: dict,
+    candidates: list[dict],
+    refs_px: list[float],
+    *,
+    axis: str,
+) -> Any:
+    """Put a value label at the first candidate spot that no reference line crosses.
+
+    ``axis`` is the direction the reference lines sit on: "x" for vertical lines (measured at
+    x pixel positions), "y" for horizontal ones. A candidate with ``inside_of=(a, b)`` must also
+    fit inside the bar between data values ``a`` and ``b``. If every spot collides, the first
+    one is kept.
+    """
+
+    def extent(text: Any) -> tuple[float, float]:
+        box = text.get_window_extent(renderer)
+        return (box.x0, box.x1) if axis == "x" else (box.y0, box.y1)
+
+    def data_px(value: float) -> float:
+        point = (value, 0.0) if axis == "x" else (0.0, value)
+        return float(ax.transData.transform(point)[0 if axis == "x" else 1])
+
+    def fits(text: Any, spec: dict) -> bool:
+        lo, hi = extent(text)
+        if any(lo - 2 <= px <= hi + 2 for px in refs_px):
+            return False
+        if "inside_of" in spec:
+            a, b = sorted(data_px(v) for v in spec["inside_of"])
+            return a + 3 <= lo and hi <= b - 3
+        return True
+
+    def make(spec: dict) -> Any:
+        kw = {k: v for k, v in {**common, **spec}.items() if k not in ("inside_of", "text")}
+        return ax.annotate(common["text"], textcoords="offset points", **kw)
+
+    for spec in candidates:
+        label = make(spec)
+        if fits(label, spec):
+            return label
+        label.remove()
+    return make(candidates[0])
+
+
 def _hbars(frame: _Frame, rows: list[dict], refs: list[dict], lang: str) -> None:
     """Horizontal bars from zero, the signed value at the bar end; refs as dashed lines."""
     for ref in refs:
@@ -619,6 +669,7 @@ def _hbars(frame: _Frame, rows: list[dict], refs: list[dict], lang: str) -> None
     row_in = box[3] * frame.height / len(rows)
     height = min(0.66, 0.34 / row_in)  # bars at most 0.34 in thick
     size = 7.5 if many else 8.5
+    labels: list[tuple[float, float, str, bool]] = []
     for y, row in zip(ys, rows, strict=True):
         bold = "bold" if row.get("subject") else "normal"
         if row.get("subject"):
@@ -638,21 +689,7 @@ def _hbars(frame: _Frame, rows: list[dict], refs: list[dict], lang: str) -> None
             continue
         color, alpha = _TONES[row["tone"]]
         ax.barh(y, float(value), height=height, color=color, alpha=alpha, linewidth=0, zorder=3)
-        neg = float(value) < 0
-        halo = SUBJECT_HALO if row.get("subject") else HALO
-        ax.annotate(
-            _pct(value, lang, signed=True),
-            xy=(float(value), y),
-            xytext=(-5 if neg else 5, 0),
-            textcoords="offset points",
-            ha="right" if neg else "left",
-            va="center",
-            fontsize=size,
-            color=INK,
-            fontweight=bold,
-            path_effects=halo,
-            zorder=6,
-        )
+        labels.append((float(value), y, bold, bool(row.get("subject"))))
     for ref in refs:
         if _is_num(ref["value"]):
             ax.axvline(
@@ -666,6 +703,41 @@ def _hbars(frame: _Frame, rows: list[dict], refs: list[dict], lang: str) -> None
             label.set_fontweight("bold")
     ax.set_ylim(len(rows) - 0.5, -0.5)  # first row on top
     _value_axis(ax, lang, percent=True, axis="x")
+    # labels last: the limits are final, so their extents are the drawn ones
+    renderer = frame.fig.canvas.get_renderer()
+    refs_px = [ax.transData.transform((v, 0))[0] for v in ref_nums]
+    for value, y, bold, subject in labels:
+        halo = SUBJECT_HALO if subject else HALO
+        out = 1 if value >= 0 else -1  # away from zero
+        common = {
+            "text": _pct(value, lang, signed=True),
+            "fontsize": size,
+            "fontweight": bold,
+            "va": "center",
+            "zorder": 6,
+        }
+        outside = {
+            "xy": (value, y),
+            "xytext": (5 * out, 0),
+            "ha": "left" if out > 0 else "right",
+            "color": INK,
+            "path_effects": halo,
+        }
+        inside = {
+            "xy": (value, y),
+            "xytext": (-5 * out, 0),
+            "ha": "right" if out > 0 else "left",
+            "color": SURFACE if subject else INK,  # white only on the dark petrol bar
+            "fontweight": "bold",
+            "path_effects": [],
+            "inside_of": (0.0, value),
+        }
+        beyond = [
+            {**outside, "xy": (ref, y)}
+            for ref in sorted(ref_nums, key=lambda r: r * out)
+            if ref * out > value * out
+        ]
+        _place_label(ax, renderer, common, [outside, inside, *beyond], refs_px, axis="x")
 
 
 def _vcols(
@@ -692,6 +764,7 @@ def _vcols(
     xs = np.arange(len(items))
     slot_in = box[2] * WIDTH_IN / len(items)
     width = min(0.58, 1.1 / slot_in)  # columns at most 1.1 in wide
+    labels: list[tuple[float, float]] = []
     for x, item in zip(xs, items, strict=True):
         value = item["value"]
         if not _is_num(value):
@@ -709,19 +782,7 @@ def _vcols(
         neg = float(value) < 0
         color, alpha = _TONES["neg" if neg else "pos"]
         ax.bar(x, float(value), width=width, color=color, alpha=alpha, linewidth=0, zorder=3)
-        ax.annotate(
-            _pct(value, lang, signed=True),
-            xy=(x, float(value)),
-            xytext=(0, -4 if neg else 4),
-            textcoords="offset points",
-            ha="center",
-            va="top" if neg else "bottom",
-            fontsize=8.5,
-            fontweight="bold",
-            color=INK,
-            path_effects=HALO,
-            zorder=6,
-        )
+        labels.append((x, float(value)))
         if sub_row and item.get("sub"):
             ax.annotate(
                 _clip(item["sub"], 24),
@@ -742,6 +803,39 @@ def _vcols(
     ax.tick_params(axis="x", labelcolor=INK, labelsize=9)
     ax.set_xlim(-0.6, len(items) - 0.4)
     _value_axis(ax, lang, percent=True)
+    # labels last: the limits are final, so their extents are the drawn ones
+    renderer = frame.fig.canvas.get_renderer()
+    refs_px = [ax.transData.transform((0, v))[1] for v in ref_nums]
+    for x, value in labels:
+        out = 1 if value >= 0 else -1  # away from zero
+        common = {
+            "text": _pct(value, lang, signed=True),
+            "fontsize": 8.5,
+            "fontweight": "bold",
+            "ha": "center",
+            "zorder": 6,
+        }
+        outside = {
+            "xy": (x, value),
+            "xytext": (0, 4 * out),
+            "va": "bottom" if out > 0 else "top",
+            "color": INK,
+            "path_effects": HALO,
+        }
+        inside = {
+            "xy": (x, value),
+            "xytext": (0, -4 * out),
+            "va": "top" if out > 0 else "bottom",
+            "color": INK,  # navy reads better than white on the light green/red fills
+            "path_effects": [],
+            "inside_of": (0.0, value),
+        }
+        beyond = [
+            {**outside, "xy": (x, ref)}
+            for ref in sorted(ref_nums, key=lambda r: r * out)
+            if ref * out > value * out
+        ]
+        _place_label(ax, renderer, common, [outside, inside, *beyond], refs_px, axis="y")
 
 
 def _draw_sector_bars(frame: _Frame, chart: dict, lang: str) -> None:
