@@ -8,7 +8,6 @@ model address stays in the environment and is never printed, only its source lab
 from __future__ import annotations
 
 import argparse
-import contextlib
 import sys
 from collections.abc import Sequence
 
@@ -239,25 +238,16 @@ def _main(argv: Sequence[str] | None) -> int:
     data_until = _last_price_date()
     runner = JobRunner(run, today=args.today, data_until=data_until)
 
-    probe = make_probe(probe_client, client.model, settings.llm_api)
-    with console.status("Checking the model…") if color else contextlib.nullcontext():
-        state = probe()
-    # Interactive start: a listed model must also answer one tiny chat before it counts as
-    # connected (this also loads it for the first question). ``--ask`` skips it: the question
-    # itself is the check.
-    model_status = status.ModelStatus(state)
-    if state == "ready" and args.ask is None:
-        spin = f"Connecting to {client.model}… (Ctrl+C to skip)"
-        with console.status(spin) if color else contextlib.nullcontext():
-            model_status = status.handshake(choice.client())
+    source_label = choice.source_label(choice.current()[0])
+    # The logo first (the model row without a verdict yet), then the connection steps under it,
+    # one at a time; the prompt comes after "Ready". The model state appears only once checked.
     console.print(
         render.splash(
             render.SplashInfo(
                 model=client.model,
-                source_label=choice.source_label(choice.current()[0]),
+                source_label=source_label,
                 delivered=client.model.removesuffix(":latest") == model_card.DEPLOYED_TAG,
-                model_state=model_status.state,
-                connect_seconds=model_status.seconds,
+                model_state="unknown",
                 today=args.today,
                 data_until=data_until,
                 harness_version=HARNESS_VERSION,
@@ -265,6 +255,18 @@ def _main(argv: Sequence[str] | None) -> int:
                 color=color,
             )
         )
+    )
+    # Interactive start: a listed model must also answer one tiny chat before it counts as
+    # connected (this also loads it for the first question). ``--ask`` skips the chat: the
+    # question itself is the check.
+    model_status = status.startup(
+        console,
+        model=client.model,
+        source_label=source_label,
+        probe=make_probe(probe_client, client.model, settings.llm_api),
+        client_factory=choice.client,
+        chat=args.ask is None,
+        color=color,
     )
 
     cli = CliSession(

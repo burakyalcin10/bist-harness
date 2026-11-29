@@ -362,7 +362,8 @@ def test_interactive_start_checks_the_model_and_keeps_the_status(offline_main, c
     assert cli_main.main(["--no-color"]) == 0
     assert started["status"] == status.ModelStatus("connected", 3.2)
     out = capsys.readouterr().out
-    assert "Connected" in out and "answered in 3.2 s" in out
+    assert "answered in 3.2 s" in out and "Ready" in out
+    assert out.index("BIST Harness") < out.index("Reaching")  # the logo first, then the steps
 
 
 def test_terminal_prompt_has_the_model_toolbar(tmp_path):

@@ -130,3 +130,95 @@ def test_toolbar_styles_are_prompt_toolkit_classes():
     assert any("bad" in style for style, text in fragments if "unreachable" in text)
     style = status.toolbar_style()
     assert style is not None  # a prompt_toolkit Style built from the terminal palette
+
+
+# --- the startup sequence under the logo ------------------------------------------------------
+def _console():
+    from rich.console import Console
+
+    return Console(record=True, width=120, color_system=None, force_terminal=False)
+
+
+def _startup(console, *, probe="ready", chat=True, color=False, **kw):
+    models, _ = _models()
+    return status.startup(
+        console,
+        model=model_card.DEPLOYED_TAG,
+        source_label="Remote machine",
+        probe=lambda: probe,
+        client_factory=models.client,
+        chat=chat,
+        color=color,
+        **kw,
+    )
+
+
+def test_startup_shows_each_step_in_order_then_ready(monkeypatch):
+    monkeypatch.setattr(status, "handshake", lambda client: status.ModelStatus("connected", 9.2))
+    console = _console()
+    result = _startup(console)
+    out = console.export_text()
+    assert result == status.ModelStatus("connected", 9.2)
+    order = ["Reaching Remote machine", "Remote machine reachable", "answered in 9.2 s", "Ready"]
+    positions = [out.index(word) for word in order]
+    assert positions == sorted(positions)
+    assert "secret-gpu-host" not in out
+
+
+def test_startup_stops_at_an_unreachable_source(monkeypatch):
+    monkeypatch.setattr(status, "handshake", lambda client: __import__("pytest").fail("no chat"))
+    console = _console()
+    assert _startup(console, probe="down").state == "down"
+    out = console.export_text()
+    assert "unreachable" in out and "/examples" in out and "Ready" not in out
+
+
+def test_startup_names_a_missing_model(monkeypatch):
+    console = _console()
+    assert _startup(console, probe="missing").state == "missing"
+    assert "not on Remote machine" in console.export_text()
+
+
+def test_startup_without_chat_for_ask_mode(monkeypatch):
+    monkeypatch.setattr(status, "handshake", lambda client: __import__("pytest").fail("no chat"))
+    console = _console()
+    assert _startup(console, chat=False).state == "ready"
+    assert "Ready" not in console.export_text()
+
+
+def test_startup_says_when_the_model_does_not_answer(monkeypatch):
+    monkeypatch.setattr(status, "handshake", lambda client: status.ModelStatus("silent"))
+    console = _console()
+    assert _startup(console).state == "silent"
+    out = console.export_text()
+    assert "did not answer" in out and "/examples" in out
+
+
+def test_ctrl_c_while_waiting_skips_and_the_session_still_opens(monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def slow(client):
+        release.wait(5)
+        return status.ModelStatus("connected", 5.0)
+
+    def interrupt(elapsed):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(status, "handshake", slow)
+    console = _console()
+    try:
+        assert _startup(console, on_wait=interrupt).state == "skipped"
+    finally:
+        release.set()
+    assert "skipped" in console.export_text()
+
+
+def test_steps_are_paced_only_in_colour(monkeypatch):
+    monkeypatch.setattr(status, "handshake", lambda client: status.ModelStatus("connected", 0.1))
+    naps = []
+    _startup(_console(), color=False, sleep=naps.append)
+    assert naps == []
+    _startup(_console(), color=True, sleep=naps.append)
+    assert naps and all(0 < nap <= status.PACE_S for nap in naps)
