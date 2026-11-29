@@ -138,7 +138,7 @@ Boruyla deneme gerekiyorsa PowerShell 7 ya da Windows Terminal'de Git Bash kulla
 | Komut | Ne yapar |
 | --- | --- |
 | `/help` | komut listesi |
-| `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap (dar terminalde her çağrı ayrı blok) |
+| `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap ve token tabloları (dar terminalde her çağrı ayrı blok) |
 | `/evidence` | son cevabın kanıtı: etiket, tür, cümle |
 | `/chart [n\|list\|open]` | son analizin fiyat grafiği; `n` ile n'inci kanıt grafiği; `list` çizilebilir grafikleri listeler; `open` son analizin son çizilen PNG'sini varsayılan görüntüleyicide açar (henüz çizilmemişse önce ana grafiği çizer) |
 | `/review` | son analizi kabul et, değiştir ya da reddet |
@@ -327,7 +327,8 @@ düğümün ayrıntısını gösterir; kökte ayrıca Tokens sekmesi vardır.
 Token kuralı: bir model çağrısının token'ı araçlara bölünmez. Aynı çağrıdan sonra birden çok
 araç çalıştıysa tabloda "shared by N tools" yazar; model çağrısı olmayan harness araçları
 "0 · harness tool" gösterir. "Source" sütunu kaydın geldiği yüzeydir ("cli" ya da "ui");
-29 Kasım'dan önceki kayıtlarda "—" görünür.
+"—" soru CLI'dan ya da web arayüzünden sorulmadı demektir (betikler, benchmark, hazır örnekler
+veya bu değişiklikten önceki kayıtlar); bu satırlar CLI/UI süzgecine hiç girmez.
 
-Terminalde `/trace` (ve `/examples`) son analizin aynı token tablolarını basar: model çağrısı
-başına ve araç başına token ile toplam.
+Terminalde `/trace` son analizin aynı token tablolarını basar: model çağrısı başına ve araç
+başına token ile toplam; `/examples` de gösterdiği kayıtlı örnek için aynı tabloları basar.
