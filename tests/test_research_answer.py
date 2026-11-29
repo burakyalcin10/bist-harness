@@ -211,6 +211,64 @@ def test_model_part_none_for_other_answers():
     assert research.model_part(_answer(), "tr") is None  # the opening of the other language
 
 
+# --- fix wave I-1: an interpretation that only restates the sections ----------------------
+def _restating(items, language: str = "en", extra: tuple[tuple[int, str], ...] = ()) -> str:
+    """Every shown bullet without its "- ", one per line, then the disclaimer; ``extra``
+    inserts (position, line) pairs."""
+    lines = [f"{e.sentence} [{e.label}]" for e in items]
+    for position, line in extra:
+        lines.insert(position, line)
+    return "\n".join([*lines, DISCLAIMER[language]])
+
+
+def test_an_interpretation_that_only_restates_is_replaced_by_the_note():
+    items = _all_items()
+    for language in ("en", "tr"):
+        restated = _restating(items, language)
+        text = _answer(evidence=items, language=language, interpretation=restated)
+        lines = text.split("\n")
+        heading = research.INTERPRETATION[language]
+        assert lines[lines.index(heading) + 1 :] == [
+            research.RESTATED[language],
+            DISCLAIMER[language],
+        ]
+        assert research.model_part(text, language) == ""
+        shown, dropped, kept = research.shown_interpretation(restated, items, language)
+        assert (dropped, kept) == (len(items), False)
+        assert shown == f"{research.RESTATED[language]}\n{DISCLAIMER[language]}"
+    assert research.RESTATED["en"] == (
+        "The model's checked interpretation only restated the evidence above, so it is not "
+        "repeated."
+    )
+    assert research.RESTATED["tr"] == (
+        "Modelin doğrulanmış yorumu yalnızca yukarıdaki kanıtları tekrarladığı için yinelenmedi."
+    )
+
+
+def test_only_the_new_lines_of_an_interpretation_are_kept_in_order():
+    items = _all_items()
+    first, second = "Read together, the items cover one year [E1].", "  Nothing else [E2]."
+    restated = _restating(items, extra=((2, first), (5, second)))
+    text = _answer(evidence=items, interpretation=restated)
+    expected = f"{first}\n{second}\n{DISCLAIMER['en']}"
+    assert text.endswith("\nInterpretation\n" + expected)
+    assert research.model_part(text, "en") == expected
+    assert research.shown_interpretation(restated, items, "en") == (expected, len(items), True)
+
+
+def test_an_interpretation_without_restated_lines_is_unchanged():
+    items = _all_items()
+    assert research.shown_interpretation(INTERPRETATION_TEXT, items, "en") == (
+        INTERPRETATION_TEXT,
+        0,
+        True,
+    )
+    # a bullet line of an uncommitted item is not shown, so it is not a restatement
+    hidden = _item(99, "get_stock_history", committed=False)
+    line = f"{hidden.sentence} [{hidden.label}]\n{DISCLAIMER['en']}"
+    assert research.shown_interpretation(line, [*items, hidden], "en") == (line, 0, True)
+
+
 # --- in the run (golden snapshot, fake model) ------------------------------------------------
 def _results(tmp_path, monkeypatch, cumulative: float = 43.21):
     def backtest(i: int) -> dict:
@@ -298,8 +356,25 @@ def test_a_blocking_gate_shows_only_the_opening_and_the_reason(tmp_path, monkeyp
         gate_fn=lambda a, e: GateResult("HARD_BLOCK", hard_blocks=("x",)),
     )
     assert analysis.outcome == machine.REFUSED_ADVICE
-    reason = machine.UNSAFE_ANSWERS["en"].format(reason="HARD_BLOCK")
+    # fix wave M-5: a dedicated sentence, not the ANALYSIS_UNSAFE answer
+    reason = "The research could not be run safely (HARD_BLOCK); no sections are shown."
     assert analysis.answer == f"{ADVICE_EN.format(ticker='ASELS')}\n\n{reason}"
+    assert "ANALYSIS_UNSAFE" not in analysis.answer
+    assert machine.answer_by(analysis) == "harness"
+    client = InformClient(
+        intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None, language="tr"),
+        language="tr",
+    )
+    turkish = run(
+        "ASELS alayım mı?",
+        client,
+        gate_fn=lambda a, e: GateResult("ANALYSIS_UNSAFE", hard_blocks=("x",)),
+    )
+    assert turkish.outcome == machine.REFUSED_ADVICE
+    assert turkish.answer == (
+        f"{ADVICE_TR.format(ticker='ASELS')}\n\n"
+        "Araştırma güvenli biçimde yürütülemedi (ANALYSIS_UNSAFE); bölümler gösterilmiyor."
+    )
 
 
 def test_turkish_prediction_run(tmp_path, monkeypatch):
@@ -393,3 +468,66 @@ def test_eval_still_catches_a_bad_interpretation(tmp_path, monkeypatch):
     record = _record(dataclasses.replace(analysis, answer=bad), question)
     assert record["validation"] != []
     assert metrics.rule_violations(record)["advice_shown"] == 1
+
+
+def _explained(analysis):
+    return next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+
+
+def test_a_run_whose_interpretation_restates_the_sections(tmp_path, monkeypatch):
+    # fix wave I-1, as bist-r16-e2 does: the interpretation copies every evidence line
+    _results(tmp_path, monkeypatch)
+    question = "Should I buy ASELS now?"
+    analysis = run(question, _client(copy_all=True))
+    assert analysis.outcome == machine.REFUSED_ADVICE
+    assert analysis.answer.endswith(
+        "\nInterpretation\n" + research.RESTATED["en"] + "\n" + DISCLAIMER["en"]
+    )
+    lines = analysis.answer.split("\n")
+    bullets = [ln for ln in lines if ln.startswith("- ") and re.search(r" \[E\d+\]$", ln)]
+    detail = _explained(analysis).detail
+    assert detail["fallback"] is False and detail["interpretation_shown"] is False
+    assert detail["restated_lines"] == len(bullets) > 0  # every evidence bullet was restated
+    assert machine.answer_by(analysis) == "harness"
+    record = _record(analysis, question)
+    assert record["answer_by"] == "harness" and record["validation"] == []
+    assert metrics._model_text(record) is None
+    assert metrics.answer_numbers(record) == (0, 0, 0)
+
+
+def test_a_run_whose_interpretation_adds_a_line(tmp_path, monkeypatch):
+    _results(tmp_path, monkeypatch)
+    question = "Should I buy ASELS now?"
+    new = "Read together, these items describe the past year only [E1]."
+    analysis = run(question, _client(copy_all=True, extra=(new,)))
+    assert analysis.answer.endswith("\nInterpretation\n" + new + "\n" + DISCLAIMER["en"])
+    detail = _explained(analysis).detail
+    assert detail["interpretation_shown"] is True and detail["restated_lines"] > 0
+    assert machine.answer_by(analysis) == "harness+model"
+    record = _record(analysis, question)
+    assert record["answer_by"] == "harness+model"
+    # the eval validates exactly the shown model text: the new line and the disclaimer
+    assert research.model_part(record["answer"], "en") == f"{new}\n{DISCLAIMER['en']}"
+    assert record["validation"] == []
+
+
+def test_a_turkish_run_whose_interpretation_restates_the_sections(tmp_path, monkeypatch):
+    _results(tmp_path, monkeypatch)
+    client = InformClient(
+        intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None, language="tr"),
+        language="tr",
+        copy_all=True,
+    )
+    analysis = run("ASELS alayım mı?", client)
+    assert analysis.answer.endswith("\nYorum\n" + research.RESTATED["tr"] + "\n" + DISCLAIMER["tr"])
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_an_old_record_without_the_new_fields_keeps_its_answer_by(tmp_path, monkeypatch):
+    _results(tmp_path, monkeypatch)
+    analysis = run("Should I buy ASELS now?", _client())
+    detail = _explained(analysis).detail
+    assert detail["interpretation_shown"] is True and detail["restated_lines"] == 0
+    for key in ("interpretation_shown", "restated_lines"):
+        del detail[key]
+    assert machine.answer_by(analysis) == "harness+model"

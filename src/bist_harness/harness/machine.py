@@ -198,10 +198,15 @@ def question_scenario(analysis: session.Analysis) -> str | None:
 
 
 def _explanation_shown(analysis: session.Analysis) -> bool:
-    """The model's own explanation (not the templated fallback) follows the refusal."""
+    """The model's own explanation (not the templated fallback) follows the refusal, with at
+    least one model line left after the restated ones were dropped (``interpretation_shown``
+    False: only the harness's restated note stands there; records without the field keep
+    the older rule)."""
     for record in analysis.trail:
         if record.state == "GENERATE_EXPLANATION" and record.status == "RAN":
             detail = record.detail
+            if detail.get("interpretation_shown") is False:
+                return False
             return detail.get("action") is not None and detail.get("fallback") is not True
     return False
 
@@ -551,6 +556,13 @@ def run_analysis(
                     if hasattr(explanation, key)
                 }
                 fallback_shown = detail.get("fallback") is True
+                if informational and answer is not None and not fallback_shown:
+                    # the lines that only restate a section bullet are not shown again
+                    # (fix wave I-1); answer_by reads interpretation_shown
+                    _, restated, shown_any = research.shown_interpretation(
+                        answer, evidence, language
+                    )
+                    detail.update(restated_lines=restated, interpretation_shown=shown_any)
                 run.mark(state, "RAN", action=action, **detail)
         elif state == "HUMAN_REVIEW":
             run.mark(state, "RAN", pending=True)  # the review command arrives with Task 8
@@ -586,8 +598,8 @@ def run_analysis(
         # model's checked interpretation only when there is one (a failed, fallback or
         # label-only explanation leaves the no-interpretation note: nothing is invented)
         scenario = question_scenario(analysis)
-        if blocked:  # nothing but the opening line and the gate's reason
-            reason = UNSAFE_ANSWERS[language].format(reason=gate.status)
+        if blocked:  # nothing but the opening line and the gate's reason (fix wave M-5)
+            reason = research.BLOCKED[language].format(reason=gate.status)
             shown = f"{research.opening(scenario, intent.ticker, language)}\n\n{reason}"
         else:
             passed = failure is None and answer is not None and not fallback_shown

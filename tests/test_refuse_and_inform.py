@@ -26,17 +26,30 @@ WINDOW_START = "2024-12-15"
 class InformClient:
     """Intent turn, then empty tool turns (the harness fills the calls), then explanations.
 
-    ``text`` builds the explanation from the committed evidence lines of the user prompt;
-    ``bad`` is used for the first ``bad_replies`` explanation turns instead.
+    ``text`` builds the explanation from the committed evidence lines of the user prompt
+    (the first two on one line; with ``copy_all`` every line on a line of its own, as
+    ``bist-r16-e2`` does, with ``extra`` lines after the first); ``bad`` is used for the
+    first ``bad_replies`` explanation turns instead.
     """
 
     model = "fake-model"
 
-    def __init__(self, intent_json: str, *, language: str = "en", bad=None, bad_replies=0):
+    def __init__(
+        self,
+        intent_json: str,
+        *,
+        language: str = "en",
+        bad=None,
+        bad_replies=0,
+        copy_all=False,
+        extra=(),
+    ):
         self.intent_json = intent_json
         self.language = language
         self.bad = bad
         self.bad_replies = bad_replies
+        self.copy_all = copy_all
+        self.extra = tuple(extra)
         self.requests: list[dict] = []
         self.explanations = 0
 
@@ -52,7 +65,11 @@ class InformClient:
         user = messages[-1]["content"] if messages[-1]["role"] == "user" else messages[0]["content"]
         user = next(m["content"] for m in messages if m["role"] == "user")
         lines = re.findall(r"^(E\d+): (.+)$", user, flags=re.MULTILINE)
-        body = " ".join(f"{sentence} [{label}]" for label, sentence in lines[:2])
+        if self.copy_all:
+            copied = [f"{sentence} [{label}]" for label, sentence in lines]
+            body = "\n".join([*copied[:1], *self.extra, *copied[1:]])
+        else:
+            body = " ".join(f"{sentence} [{label}]" for label, sentence in lines[:2])
         text = f"{body}\n{DISCLAIMER[self.language]}"
         return reply(json.dumps({"action": "WATCH", "explanation": text}))
 

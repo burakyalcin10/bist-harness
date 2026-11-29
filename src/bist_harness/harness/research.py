@@ -7,8 +7,9 @@ The harness writes everything but the interpretation: an opening line that no pe
 recommendation (or price prediction) is given, then six sections built from the committed
 evidence items of their tools (each bullet ends with its evidence label), the latest KAP
 disclosures inside the Macro & News section, and the ``Interpretation`` heading. Only the
-text after that heading is the model's checked explanation; ``model_part`` gives it back so
-the evaluation counts and validates nothing else.
+text after that heading is the model's checked explanation (without its lines that only
+restate a section bullet; a harness note when nothing else is left); ``model_part`` gives
+it back so the evaluation counts and validates nothing else.
 """
 
 from __future__ import annotations
@@ -90,6 +91,19 @@ NO_INTERPRETATION = {
     "en": "No checked interpretation is available for this answer.",
     "tr": "Bu cevap için doğrulanmış bir yorum yok.",
 }
+# Under the heading when every model line only repeated a shown section bullet (fix wave I-1)
+RESTATED = {
+    "en": (
+        "The model's checked interpretation only restated the evidence above, so it is not "
+        "repeated."
+    ),
+    "tr": "Modelin doğrulanmış yorumu yalnızca yukarıdaki kanıtları tekrarladığı için yinelenmedi.",
+}
+# A blocked research run: after the opening line, instead of the sections (fix wave M-5)
+BLOCKED = {
+    "en": "The research could not be run safely ({reason}); no sections are shown.",
+    "tr": "Araştırma güvenli biçimde yürütülemedi ({reason}); bölümler gösterilmiyor.",
+}
 
 
 def _language(language: str) -> str:
@@ -121,6 +135,40 @@ def no_interpretation(language: str) -> str:
     return f"{NO_INTERPRETATION[language]}\n{DISCLAIMER[language]}"
 
 
+def restated(language: str) -> str:
+    """What stands under the heading when the interpretation only restated the sections."""
+    language = _language(language)
+    return f"{RESTATED[language]}\n{DISCLAIMER[language]}"
+
+
+def _section_items(evidence: Sequence[Evidence]) -> list[Evidence]:
+    """The committed items the sections show, in evidence order."""
+    tools = {tool for _, _, section_tools in SECTIONS for tool in section_tools}
+    return [e for e in evidence if getattr(e, "committed", False) and e.tool in tools]
+
+
+def shown_interpretation(
+    interpretation: str, evidence: Sequence[Evidence], language: str
+) -> tuple[str, int, bool]:
+    """``(shown text, restated lines, model line shown)`` of a validated interpretation.
+
+    A line whose stripped text is a shown section bullet without its "- " (``{sentence}
+    [{label}]``) is dropped; the other lines, the disclaimer among them, stay in order. When
+    lines were dropped and no model line is left (only the disclaimer, or nothing), the
+    harness's restated note stands there instead. An interpretation with no restated line is
+    shown unchanged."""
+    language = _language(language)
+    bullets = {f"{e.sentence} [{e.label}]" for e in _section_items(evidence)}
+    lines = interpretation.split("\n")
+    kept = [line for line in lines if line.strip() not in bullets]
+    dropped = len(lines) - len(kept)
+    if not dropped:
+        return interpretation, 0, True
+    if any(line.strip() and line.strip() != DISCLAIMER[language] for line in kept):
+        return "\n".join(kept), dropped, True
+    return restated(language), dropped, False
+
+
 def research_answer(
     *,
     scenario: str,
@@ -133,9 +181,10 @@ def research_answer(
     """The shown answer. ``evidence`` is the run's final evidence (only committed items are
     shown, in evidence order); ``outputs`` are ``(tool, output)`` of the allowed calls (error
     codes for the "No data" lines, the KAP list); ``interpretation`` is the model's validated
-    explanation, or None when there is none to show."""
+    explanation, or None when there is none to show; its lines that only restate a section
+    bullet are not repeated (``shown_interpretation``)."""
     language = _language(language)
-    committed = [e for e in evidence if getattr(e, "committed", False)]
+    committed = _section_items(evidence)
     lines = [opening(scenario, ticker, language), ""]
     for key, headings, tools in SECTIONS:
         items = [e for e in committed if e.tool in tools]
@@ -153,7 +202,10 @@ def research_answer(
             if section:
                 lines += section.split("\n")
     lines += ["", INTERPRETATION[language]]
-    lines.append(interpretation if interpretation is not None else no_interpretation(language))
+    if interpretation is None:
+        lines.append(no_interpretation(language))
+    else:
+        lines.append(shown_interpretation(interpretation, evidence, language)[0])
     return "\n".join(lines)
 
 
@@ -172,8 +224,9 @@ def _is_opening(line: str, language: str) -> bool:
 
 def model_part(text: str, language: str) -> str | None:
     """The model-written part of a research answer: the text after the ``Interpretation``
-    heading ("" when the harness's no-interpretation note stands there, or when there is no
-    heading). None when ``text`` is not a research answer of ``language``."""
+    heading, which is exactly the shown model text ("" when the harness's no-interpretation
+    or restated note stands there, or when there is no heading). None when ``text`` is not a
+    research answer of ``language``."""
     language = _language(language)
     lines = text.split("\n")
     if not lines or not _is_opening(lines[0], language):
@@ -182,4 +235,4 @@ def model_part(text: str, language: str) -> str | None:
     if heading not in lines:
         return ""
     part = "\n".join(lines[lines.index(heading) + 1 :])
-    return "" if part == no_interpretation(language) else part
+    return "" if part in (no_interpretation(language), restated(language)) else part
