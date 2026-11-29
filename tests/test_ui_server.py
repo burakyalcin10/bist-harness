@@ -11,6 +11,7 @@ import http.client
 import json
 import re
 import sqlite3
+import subprocess
 import threading
 import time
 
@@ -28,6 +29,7 @@ from bist_harness.ui import jobs, server
 from .test_demo import snapshot_verifies, synthetic  # noqa: F401
 from .test_finetune_build import TODAY_RANGE
 from .test_offline import no_network  # noqa: F401  (fixture)
+from .test_ui_english import NODE as _NODE
 
 TODAY = "2024-06-28"
 
@@ -1218,3 +1220,58 @@ def test_trace_js_uses_the_cli_wording_and_states():
     ):
         assert text in source, text
     assert re.search(r"\^AN-\[0-9a-f\]\{12\}\$", source)  # the server's id pattern
+
+
+def _js_function(source: str, name: str) -> str:
+    """The text of ``function name(`` up to the next function of the IIFE."""
+    start = source.index(f"function {name}(")
+    end = source.find("\n  function ", start + 1)
+    return source[start:end]
+
+
+def test_trace_js_renders_state_details_as_text_not_objects():
+    # a trail detail is usually a dict: it must never reach the page as "[object Object]"
+    source = _static("trace.js")
+    assert "detailText(row.detail)" in source
+    assert "row.detail ||" not in source and "String(row.detail" not in source
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_trace_detail_text_mirrors_the_cli_scalars(tmp_path):
+    source = _static("trace.js")
+    script = tmp_path / "detail.js"
+    script.write_text(
+        _js_function(source, "json")
+        + "\n"
+        + _js_function(source, "detailText")
+        + """
+const cases = [
+  null, undefined, "", {}, "plain text", 7,
+  {ticker: "THYAO", rows: 120, ok: true, missing: null},
+  {gate: {passed: false, reasons: ["gap"]}, items: [1, 2]},
+];
+for (const c of cases) console.log(JSON.stringify(detailText(c)));
+""",
+        encoding="utf-8",
+    )
+    out = subprocess.run(
+        [_NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",  # the " · " separator; the Windows default codec would garble it
+        check=True,
+        timeout=60,
+    ).stdout
+    lines = [json.loads(line) for line in out.strip().splitlines()]
+    assert lines[:6] == ["", "", "", "", "plain text", "7"]
+    assert lines[6] == "ticker: THYAO · rows: 120 · ok: true · missing: null"
+    assert lines[7] == 'gate: {"passed":false,"reasons":["gap"]} · items: [1,2]'
+    assert all("[object Object]" not in line for line in lines)
+
+
+def test_trace_detail_header_is_not_the_page_header():
+    # app.css styles every <header> as the flex page header; the detail head must not be one
+    source = _static("trace.js")
+    assert 'el("header"' not in source
+    css = _static("trace.css")
+    assert "auto-fill" in css and ".dfacts" in css

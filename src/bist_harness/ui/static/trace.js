@@ -76,6 +76,21 @@
     }
   }
 
+  // A state's detail as one line, like the CLI's render._scalars: "key: value" for scalar
+  // fields joined with " · ", nested values as compact JSON; nothing for an empty detail.
+  function detailText(detail) {
+    if (detail === null || detail === undefined || detail === "") return "";
+    if (typeof detail !== "object") return String(detail);
+    if (Array.isArray(detail)) return detail.length ? json(detail) : "";
+    var parts = [];
+    Object.keys(detail).forEach(function (key) {
+      var value = detail[key];
+      var text = value !== null && typeof value === "object" ? json(value) : String(value);
+      parts.push(key + ": " + text);
+    });
+    return parts.join(" · ");
+  }
+
   function getJSON(url) {
     return fetch(url, { cache: "no-store", headers: { Accept: "application/json" } }).then(
       function (resp) {
@@ -271,18 +286,22 @@
   }
 
   function facts(data) {
-    var dl = el("dl", "facts dfacts");
-    function add(term, value) {
-      dl.appendChild(el("dt", null, term));
-      dl.appendChild(el("dd", null, value === undefined || value === null || value === "" ? DASH : value));
+    // label/value pairs in a wrapping grid; ids, dates and versions never break mid-token
+    var dl = el("dl", "dfacts");
+    function add(term, value, token) {
+      var pair = el("div", "dfact");
+      pair.appendChild(el("dt", null, term));
+      var empty = value === undefined || value === null || value === "";
+      pair.appendChild(el("dd", token && !empty ? "token" : null, empty ? DASH : value));
+      dl.appendChild(pair);
     }
-    add("Analysis", data.analysis_id);
-    add("Model", modelTag(data.model));
-    add("Outcome", data.outcome);
-    add("Reference date", data.today);
-    add("Surface", surfaceText(data.surface));
-    add("Harness", data.harness_version);
-    if (data.answer_by) add("Answer by", data.answer_by);
+    add("Analysis", data.analysis_id, true);
+    add("Model", modelTag(data.model), true);
+    add("Outcome", data.outcome, true);
+    add("Reference date", data.today, true);
+    add("Surface", surfaceText(data.surface), false);
+    add("Harness", data.harness_version, true);
+    if (data.answer_by) add("Answer by", data.answer_by, false);
     return dl;
   }
 
@@ -398,7 +417,7 @@
       cell(tr, row.state || DASH, "step");
       var status = String(row.status || DASH);
       cell(tr, status, /fail|block|reject|error/i.test(status) ? "bad" : null);
-      cell(tr, row.detail || "", "muted wrap");
+      cell(tr, detailText(row.detail), "muted wrap");
       body.appendChild(tr);
     });
     s.appendChild(scroller(t));
@@ -471,7 +490,7 @@
 
   function renderDetail(data) {
     clear(detailBody);
-    var head = el("header", "dhead");
+    var head = el("div", "dhead"); // not <header>: app.css lays every header out as the page band
     head.appendChild(el("p", "dkicker", "Question"));
     head.appendChild(el("p", "dq", data.question || DASH));
     head.appendChild(facts(data));
