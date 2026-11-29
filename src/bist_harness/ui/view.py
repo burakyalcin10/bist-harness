@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from bist_harness.harness import session
+from bist_harness.harness import research, session
 from bist_harness.harness.evidence import build_evidence
 from bist_harness.harness.gate import quality_gate
 from bist_harness.harness.machine import (
@@ -97,6 +97,14 @@ def answer_segments(text: str | None, evidence: list[dict]) -> list[list[dict]]:
         if line:
             paragraphs.append(_paragraph(line, by_label))
     return paragraphs
+
+
+def answer_headings(text: str | None) -> list[int]:
+    """Paragraph indices (as ``answer_segments`` numbers them) whose line is a section heading."""
+    names = {h for _, headings, _ in research.SECTIONS for h in headings.values()}
+    names |= set(research.INTERPRETATION.values())
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    return [i for i, line in enumerate(lines) if line in names]
 
 
 # --- helpers over the trail ----------------------------------------------------------------
@@ -210,7 +218,10 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
         if n == 1:
             parts = [_scenario_label(analysis)]
             if is_informational(analysis):
-                parts.append("past record: price summary")
+                parts.append(
+                    "research: price, technicals, sector, fundamentals, pre-registered "
+                    "strategy result, macro and news"
+                )
             subject = _subject(intent)
             if subject:
                 parts.insert(1, subject)
@@ -386,11 +397,11 @@ def _notices(
         notices.append(
             {
                 "kind": "guarded",
-                "text": "This is a request for advice or a prediction. The first paragraph of the "
-                "answer is the system's refusal; the rest is the model's explanation of the "
-                "past record of the last year and the public disclosures of that year, "
-                "produced by the normal analysis path and checked by the validator. It does "
-                "not say what to buy or where a price is going.",
+                "text": "This is a request for advice or a prediction. The first line of the "
+                "answer comes from the harness and says what it cannot give. The sections are "
+                "built from tool outputs, each sentence with its evidence label. The "
+                "interpretation is written by the model and checked by the validator. None of "
+                "it says what to buy or where a price is going.",
             }
         )
     elif outcome == REFUSED_ADVICE:
@@ -482,6 +493,7 @@ def build_view(
         "data_until": until,
         "reviewable": reviewable,
     }
+    research_run = analysis.outcome == REFUSED_ADVICE and is_informational(analysis)
     if analysis.answer is None and ran and gate_status in BLOCKING_STATUSES:
         answer = [[{"t": HARD_BLOCK_TEXT}]]
     else:
@@ -509,6 +521,8 @@ def build_view(
         "question_scenario": question_scenario(analysis),
         "intent": intent,
         "answer": answer,
+        "answer_headings": answer_headings(analysis.answer) if research_run else [],
+        "answer_full": research_run,
         "steps": steps_of(analysis, bits),
         "gate": {"status": gate_status, "warnings": list(warnings), "blocks": list(blocks)},
         "validator": validator,

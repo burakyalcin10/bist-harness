@@ -753,7 +753,7 @@
     ui.label.className = "label";
     ui.label.textContent = v.outcome_tr || "No result";
     renderCode((v.code_line || "") + (v.model ? " Model: " + v.model + "." : ""), v.outcome || "");
-    renderAnswer(v.answer || []);
+    renderAnswer(v.answer || [], v.answer_headings || [], !!v.answer_full);
     renderNotices(v.notices || []);
     show(ui.retryWrap, false);
     renderMain(v);
@@ -831,11 +831,11 @@
     });
   }
 
-  function renderAnswer(paragraphs) {
+  function renderAnswer(paragraphs, headings, full) {
     ui.answer.replaceChildren();
     ui.answer.classList.remove("open");
     paragraphs.forEach(function (segments, i) {
-      const p = el("p", i >= MAX_PARAGRAPHS ? "extra" : null);
+      const p = el("p", !full && i >= MAX_PARAGRAPHS ? "extra" : (headings.indexOf(i) >= 0 ? "heading" : null));
       let pending = "";
       (segments || []).forEach(function (seg) {
         if (seg && typeof seg.t === "string") {
@@ -850,7 +850,7 @@
     });
     // A long answer would push a centred chart out of view; the chart then sits at the top.
     ui.stage.classList.toggle("tall", paragraphs.length > 4);
-    const long = paragraphs.length > MAX_PARAGRAPHS;
+    const long = !full && paragraphs.length > MAX_PARAGRAPHS;
     show(ui.more, long);
     ui.more.setAttribute("aria-expanded", "false");
     ui.more.textContent = "Show more";

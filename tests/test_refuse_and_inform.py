@@ -179,14 +179,31 @@ def test_the_ui_view_says_the_past_record_follows():
     client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
     analysis = run("Should I buy ASELS now?", client)
     view = build_view(analysis, today=TODAY)
-    assert view["outcome_tr"] == "Advice refused. Past record below"
+    assert view["outcome_tr"] == "No personal recommendation. Financial research below"
     texts = " ".join(n["text"] for n in view["notices"] if n["kind"] == "guarded")
-    assert "past record" in texts and "no analysis" not in texts
+    assert "sections are built from tool outputs" in texts and "no analysis" not in texts
+    assert "interpretation" in texts and "checked" in texts
+    assert view["answer_full"] is True
+    names = {v for _, h, _ in research.SECTIONS for v in h.values()}
+    names |= set(research.INTERPRETATION.values())
+    assert view["answer_headings"]
+    for i in view["answer_headings"]:
+        line = "".join(seg.get("t", "") for seg in view["answer"][i])
+        assert line in names
     prediction = InformClient(
         intent(scenario="PREDICTION_REQUEST", ticker="ASELS", start=None, end=None)
     )
     view = build_view(run("Will ASELS go up next month?", prediction), today=TODAY)
-    assert view["outcome_tr"] == "Prediction refused. Past record below"
+    assert view["outcome_tr"] == "No price prediction. Financial research below"
+
+
+def test_a_plain_answer_is_cut_and_a_research_answer_is_not():
+    client = InformClient(intent(scenario="ADVICE_REQUEST", ticker="ASELS", start=None, end=None))
+    research_view = build_view(run("Should I buy ASELS now?", client), today=TODAY)
+    assert research_view["answer_full"] is True
+    plain = InformClient(intent(scenario="ADVICE_REQUEST", ticker=None, start=None, end=None))
+    plain_view = build_view(run("Which stock should I buy?", plain), today=TODAY)
+    assert plain_view["answer_full"] is False and plain_view["answer_headings"] == []
 
 
 def test_a_plain_refusal_keeps_its_label():
@@ -261,7 +278,9 @@ def test_trace_export_names_the_question_scenario(tmp_path):
     assert out["intent"]["scenario"] == "PRICE_SUMMARY"
     assert out["question_scenario"] == "ADVICE_REQUEST"
     assert out["informational"] is True
-    assert "refused" in out["note"] and "PRICE_SUMMARY, last 365 days" in out["note"]
+    assert "research run" in out["note"] and "universe-wide" in out["note"]
+    assert "SHA-256" in out["note"]
+    assert out["harness_version"] == machine.HARNESS_VERSION
     plain = demo.run_question(
         "Should I buy GARAN now?",
         client=ScriptedClient(asked),
@@ -272,6 +291,7 @@ def test_trace_export_names_the_question_scenario(tmp_path):
     out = trace_export.export_analysis(conn, plain.analysis_id)
     assert out["question_scenario"] == "ADVICE_REQUEST" == out["intent"]["scenario"]
     assert "informational" not in out and "note" not in out
+    assert out["harness_version"] == machine.HARNESS_VERSION
 
 
 def test_the_view_calls_the_scenario_a_refused_request():
@@ -283,9 +303,12 @@ def test_the_view_calls_the_scenario_a_refused_request():
     assert view["question_scenario"] == "PREDICTION_REQUEST"
     step = view["steps"][0]
     assert step["detail"].startswith("Prediction request (refused), ASELS")
-    assert "past record: price summary" in step["detail"]
+    assert (
+        "research: price, technicals, sector, fundamentals, pre-registered strategy result, "
+        "macro and news"
+    ) in step["detail"]
     notice = next(n["text"] for n in view["notices"] if n["kind"] == "guarded")
-    assert "first paragraph" in notice and "refusal" in notice and "explanation" in notice
+    assert "first line" in notice and "tool outputs" in notice and "model" in notice
 
 
 def test_eval_revalidates_the_model_part_of_a_refusal_record():

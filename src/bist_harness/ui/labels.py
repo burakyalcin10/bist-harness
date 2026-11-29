@@ -32,8 +32,8 @@ OUTCOME_TR: dict[str, str] = {
 }
 
 
-ADVICE_REFUSED_WITH_RECORD = "Advice refused. Past record below"
-PREDICTION_REFUSED_WITH_RECORD = "Prediction refused. Past record below"
+ADVICE_REFUSED_WITH_RECORD = "No personal recommendation. Financial research below"
+PREDICTION_REFUSED_WITH_RECORD = "No price prediction. Financial research below"
 
 
 def outcome_tr(code: str | None) -> str:

@@ -24,10 +24,25 @@ LABEL = "descriptive demonstration"
 LABEL_FROM = "2025-01-01"
 
 
-INFORMATIONAL_NOTE = (
-    "The question asked for advice/a prediction; the harness refused and ran a descriptive "
-    "past-record analysis (PRICE_SUMMARY, last 365 days)."
-)
+def informational_note(analysis) -> str:
+    """What a research run is, with the SHA-256 of the study results file it read."""
+    sha = None
+    for call in analysis.tool_calls:
+        if call.tool == "get_preregistered_strategy_results" and isinstance(call.output, dict):
+            sha = call.output.get("sha256")
+    file_part = (
+        f"the strategy results file has SHA-256 {sha}"
+        if sha
+        else "the strategy results file was not read (no SHA-256)"
+    )
+    return (
+        "The question asked for advice or a prediction; the harness refused it and ran a "
+        "research run instead: the answer has six sections (historical performance, technical "
+        "analysis, sector relative strength, fundamental changes, historical strategy results, "
+        "macro and news) built from tool outputs, then an interpretation written by the model "
+        "and checked. The strategy results are universe-wide (the whole study universe, not this "
+        f"stock alone); {file_part}."
+    )
 
 
 def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
@@ -68,10 +83,11 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         },
         "intent": analysis.intent,
         "question_scenario": machine.question_scenario(analysis),
+        "harness_version": _harness_version(analysis),
         **(
             {
                 "informational": True,
-                "note": INFORMATIONAL_NOTE,
+                "note": informational_note(analysis),
             }
             if machine.is_informational(analysis)
             else {}
@@ -123,6 +139,13 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         "label": LABEL if today and today >= LABEL_FROM else None,
     }
     return trace.scrub(out)
+
+
+def _harness_version(analysis) -> str | None:
+    for record in analysis.trail:
+        if record.state == "START" and isinstance(record.detail, dict):
+            return record.detail.get("harness_version")
+    return None
 
 
 def _model_arguments(analysis) -> dict[int, dict]:
