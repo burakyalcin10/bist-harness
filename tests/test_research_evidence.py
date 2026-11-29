@@ -22,9 +22,16 @@ METRICS = (
 )
 
 
+RULES = {
+    "A_TECHNICAL": "Enter after a bullish reversal event: an RSI local trough.",
+    "B_TECH_SECTOR": "Rule A, and the stock's 20-day return is below its peer-group median.",
+}
+
+
 def strategy_output() -> dict:
     def row(name: str, seed: float) -> dict:
-        return {"strategy": name, **{m: seed + i * 1.37 for i, m in enumerate(METRICS)}}
+        metrics = {m: seed + i * 1.37 for i, m in enumerate(METRICS)}
+        return {"strategy": name, "rule": RULES[name], **metrics}
 
     return {
         "source_file": "study-test-x.json",
@@ -170,10 +177,70 @@ def test_numbers_come_from_the_fields():
                         "excess_vs_buy_and_hold_pct",
                     )
                 ]
+                if language == "en":  # the rule text is quoted verbatim, digits included
+                    allowed += extract_numbers(row["rule"])
             else:
                 allowed += [2025.0, 1.0, 1.0, 2026.0, 11.0, 13.0]  # the dates
             for number in extract_numbers(item.sentence):
                 assert any(numbers_match(number, a) for a in allowed), item.sentence
+
+
+def _strategy_rows(language: str) -> list:
+    items = build_evidence(analysis_of(informational=True), language=language)
+    return [i for i in items if i.tool == TOOL and i.field.startswith("strategies[")]
+
+
+def test_each_strategy_sentence_says_what_the_strategy_is():
+    # fix wave I-3: English quotes the file's rule, Turkish a fixed description per code
+    en = _strategy_rows("en")
+    assert RULES["A_TECHNICAL"] in en[0].sentence
+    assert RULES["B_TECH_SECTOR"] in en[1].sentence
+    tr = _strategy_rows("tr")
+    assert ev.STRATEGY_DESCRIPTIONS_TR["A_TECHNICAL"] in tr[0].sentence
+    assert ev.STRATEGY_DESCRIPTIONS_TR["B_TECH_SECTOR"] in tr[1].sentence
+    assert RULES["A_TECHNICAL"] not in tr[0].sentence
+
+
+def test_an_unknown_strategy_falls_back_to_its_code():
+    output = strategy_output()
+    output["strategies"] = [{**output["strategies"][0], "strategy": "Z_NEW"}]
+    del output["strategies"][0]["rule"]
+    analysis = make_analysis(tools=(TOOL,), scenario="PRICE_SUMMARY", outputs={TOOL: output})
+    for language in ("en", "tr"):
+        rows = [
+            i
+            for i in build_evidence(analysis, language=language)
+            if i.field.startswith("strategies[")
+        ]
+        assert len(rows) == 1 and "Z_NEW" in rows[0].sentence
+
+
+def test_the_turkish_descriptions_carry_no_number():
+    assert set(ev.STRATEGY_DESCRIPTIONS_TR) >= {
+        "A_TECHNICAL",
+        "B_TECH_SECTOR",
+        "C_TECH_SECTOR_FUND",
+        "D_FULL_STRUCTURED",
+        "E_FULL_CONTEXTUAL",
+    }
+    for text in ev.STRATEGY_DESCRIPTIONS_TR.values():
+        assert extract_numbers(text) == [] and not any(
+            ch.isdigit() for ch in text.replace("XU100", "")
+        )
+
+
+def test_the_descriptions_cover_the_real_file_when_present(monkeypatch):
+    import pytest
+
+    from bist_harness.mcp_server import server
+
+    monkeypatch.delenv("BIST_STUDY_RESULTS", raising=False)
+    if server.study_results_path() is None:
+        pytest.skip("no recorded test-period file")
+    out = server.get_preregistered_strategy_results()
+    codes = [s["strategy"] for s in out["strategies"]]
+    assert len(codes) == 5 and set(codes) <= set(ev.STRATEGY_DESCRIPTIONS_TR)
+    assert all(s["rule"] for s in out["strategies"])
 
 
 def test_an_error_output_gives_no_strategy_item():

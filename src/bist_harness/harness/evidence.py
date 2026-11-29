@@ -272,9 +272,11 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "Önceden kayıtlı test sonucu {universe_size} hisselik evrenin tamamı içindir ({start} – {end}, {holding_days} günlük elde tutma, işlem başına her yönde %{cost_per_side_pct} maliyet); tek bir hissenin backtest'i değildir (yalnızca bağlam).",
         "The pre-registered test result covers the whole universe of {universe_size} stocks ({start} to {end}, {holding_days}-day holding, {cost_per_side_pct}% cost per side); it is not a backtest of a single stock (context only).",
     ),
+    # what the strategy is: the file's rule verbatim (en), a fixed description (tr); see
+    # _strategy_rows
     ("get_preregistered_strategy_results", "strategies.trades"): _t(
-        "Evren genelinde {strategy} stratejisi: {trades} işlem, kazanan oranı %{win_rate_pct}, işlem başına ortalama getiri %{average_trade_return_pct}, kümülatif getiri %{cumulative_return_pct}, en büyük düşüş %{max_drawdown_pct}; XU100'e göre {excess_vs_xu100_pct} puan, eşit ağırlıklı al-ve-tut'a göre {excess_vs_buy_and_hold_pct} puan fark.",
-        "Across the universe the {strategy} strategy made {trades} trades with a win rate of {win_rate_pct}%, an average trade return of {average_trade_return_pct}%, a cumulative return of {cumulative_return_pct}% and a maximum drawdown of {max_drawdown_pct}%; it differed by {excess_vs_xu100_pct} points from XU100 and by {excess_vs_buy_and_hold_pct} points from equal-weight buy-and-hold.",
+        "Evren genelinde {strategy} stratejisi{about_tr}: {trades} işlem, kazanan oranı %{win_rate_pct}, işlem başına ortalama getiri %{average_trade_return_pct}, kümülatif getiri %{cumulative_return_pct}, en büyük düşüş %{max_drawdown_pct}; XU100'e göre {excess_vs_xu100_pct} puan, eşit ağırlıklı al-ve-tut'a göre {excess_vs_buy_and_hold_pct} puan fark.",
+        "Across the universe the {strategy} strategy{rule_en} made {trades} trades with a win rate of {win_rate_pct}%, an average trade return of {average_trade_return_pct}%, a cumulative return of {cumulative_return_pct}% and a maximum drawdown of {max_drawdown_pct}%; it differed by {excess_vs_xu100_pct} points from XU100 and by {excess_vs_buy_and_hold_pct} points from equal-weight buy-and-hold.",
     ),
     # --- speech (context only; the numbers of an unverified claim are never evidence) ---
     ("get_speech_features", "verified_claims.upper"): _t(
@@ -502,8 +504,40 @@ def _transcript_facts(output: dict) -> list[tuple[str, dict]]:
     return [("facts", row)]
 
 
+# What each pre-registered strategy is, in Turkish and without numbers (the English sentence
+# quotes the file's rule text instead); a code not listed here is named by its code only.
+STRATEGY_DESCRIPTIONS_TR: dict[str, str] = {
+    "A_TECHNICAL": "boğa yönlü dönüş olayı — RSI yerel dibi ya da alt Bollinger dönüşü",
+    "B_TECH_SECTOR": (
+        "A kuralı ve hisse sektör medyanının gerisinde, sektör medyanı XU100'ün önünde"
+    ),
+    "C_TECH_SECTOR_FUND": "B kuralı ve son açıklanan çeyrekte iyileşen temel görünüm",
+    "D_FULL_STRUCTURED": "C kuralı ve yakın dönemde politika faizi artırılmamış",
+    "E_FULL_CONTEXTUAL": ("D kuralı ve yakın dönemde düzenleme/hukuk etiketli KAP bildirimi yok"),
+}
+
+
 def _strategy_rows(output: dict) -> list[tuple[str, dict]]:
-    return [(r["strategy"], r) for r in output.get("strategies") or [] if "strategy" in r]
+    """Each strategy row, with ``rule_en`` (" (rule: <the file's rule>)") and ``about_tr``
+    (" (<the Turkish description>)"); each is empty when there is nothing to say."""
+    rows = []
+    for row in output.get("strategies") or []:
+        if "strategy" not in row:
+            continue
+        code = row["strategy"]
+        rule = row.get("rule")
+        description = STRATEGY_DESCRIPTIONS_TR.get(code)
+        rows.append(
+            (
+                code,
+                {
+                    **row,
+                    "rule_en": f" (rule: {rule})" if isinstance(rule, str) and rule else "",
+                    "about_tr": f" ({description})" if description else "",
+                },
+            )
+        )
+    return rows
 
 
 ROWS = {

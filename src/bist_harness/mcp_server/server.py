@@ -620,11 +620,22 @@ def get_preregistered_strategy_results() -> dict:
             "holding_days": first["holding_days"],
             "cost_per_side_pct": first["cost_per_side_pct"],
             "universe_wide": True,
+            # each rule verbatim (None when the file has none); each recorded caveat
+            # prefixed with its strategy code
             "strategies": [
-                {"strategy": name, **{m: row[m] for m in STRATEGY_METRICS}}
+                {
+                    "strategy": name,
+                    "rule": row.get("rule"),
+                    **{m: row[m] for m in STRATEGY_METRICS},
+                }
                 for name, row in backtests.items()
             ],
-            "warnings": [],
+            "warnings": [
+                f"{name}: {text}"
+                for name, row in backtests.items()
+                for text in row.get("warnings") or []
+                if isinstance(text, str) and text
+            ],
         }
     except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
         return _error("DATA_UNAVAILABLE", f"{path.name} could not be read as study results.")
