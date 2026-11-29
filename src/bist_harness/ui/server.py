@@ -7,8 +7,11 @@ model server address.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import hashlib
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -19,6 +22,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import demo
+from ..config import REPO_ROOT
+from ..eval import benchmark
 from ..harness import model_card, replay, review, session
 from ..harness.machine import MODEL_UNAVAILABLE, _failure
 from ..trace_export import LABEL_FROM
@@ -39,6 +44,13 @@ CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
     "connect-src 'self'; font-src 'self'; frame-ancestors 'none'"
 )
+NO_BENCHMARK = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    "<title>Benchmark</title></head><body><main>"
+    '<p><a href="/">Back to the harness</a></p><p>No benchmark results yet.</p>'
+    "</main></body></html>"
+)
+_STYLE_BLOCK = re.compile(r"<style>(.*?)</style>", re.S)
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -76,8 +88,10 @@ class UIServer(ThreadingHTTPServer):
         store: Callable[[], sqlite3.Connection],
         models: ModelChoice | None = None,
         lock_model: bool = False,
+        runs_root: Path | None = None,
     ) -> None:
         super().__init__(address, _Handler)
+        self.runs_root = runs_root if runs_root is not None else REPO_ROOT / "runs"
         self.runner = runner
         self._model_label = model_label
         self.models = models
@@ -153,6 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
     server: UIServer
     server_version = "BISTHarnessUI"
     sys_version = ""
+    _csp: str | None = None  # a per-response policy, set only by the benchmark page
     timeout = 30  # a Content-Length larger than the bytes sent must not block forever
 
     # --- logging: method, path without query, status; never the question or an address -----
@@ -170,7 +185,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def end_headers(self) -> None:
         # every response, including the stdlib's own error pages, carries both headers
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", self._csp or CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
@@ -242,6 +257,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "/api/stream": self._stream,
                 "/api/models": self._models,
                 "/api/series": self._series,
+                "/api/benchmark": self._benchmark_api,
+                "/benchmark": self._benchmark_page,
             }
         )
 
@@ -281,6 +298,35 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, "bad_json")
             return None
         return data
+
+    # --- benchmark (read-only: no runner, no model choice) -----------------------------------
+    def _benchmark(self) -> dict | None:
+        path = benchmark.latest_path(self.server.runs_root)
+        if path is None:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _benchmark_api(self) -> None:
+        bench = self._benchmark()
+        if bench is None:
+            self._error(404, "no_benchmark")
+        else:
+            self._json(200, bench)
+
+    def _benchmark_page(self) -> None:
+        bench = self._benchmark()
+        page = NO_BENCHMARK if bench is None else benchmark.render_html(bench, back_href="/")
+        match = _STYLE_BLOCK.search(page)
+        style_src = "'self'"
+        if match:  # allow exactly the page's one inline style block, by hash
+            digest = hashlib.sha256(match.group(1).encode("utf-8")).digest()
+            style_src = f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
+        self._csp = CSP.replace("style-src 'self'", f"style-src {style_src}")
+        self._send(200, page.encode("utf-8"), TYPES[".html"], no_store=True)
 
     # --- static -------------------------------------------------------------------------------
     def _static_handler(self, path: str) -> Callable[[], None] | None:

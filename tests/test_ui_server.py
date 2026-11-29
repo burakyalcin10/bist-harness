@@ -5,6 +5,8 @@ The local UI server: real server on port 0, a background thread, ``http.client``
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import http.client
 import json
 import re
@@ -920,3 +922,65 @@ def test_main_passes_the_lock_model_flag(monkeypatch, flags, locked):
     monkeypatch.setattr(ui_main, "make_server", fake_make_server)
     assert ui_main.main(["--no-browser", "--model", "bist-r16-e2", *flags]) == 0
     assert seen["lock_model"] is locked
+
+
+# --- the read-only Benchmark page ------------------------------------------------------------
+def _benchmark_file(tmp_path, monkeypatch):
+    from bist_harness.eval import benchmark
+
+    from .test_benchmark_report import _bench
+
+    bench = _bench(tmp_path / "run")
+    path = tmp_path / "benchmark.json"
+    path.write_text(json.dumps(bench), encoding="utf-8")
+    monkeypatch.setenv(benchmark.ENV, str(path))
+    return bench
+
+
+def _no_benchmark(lv, tmp_path, monkeypatch):
+    monkeypatch.delenv("BIST_BENCHMARK", raising=False)
+    lv.srv.runs_root = tmp_path / "empty-runs"
+
+
+def test_benchmark_api_returns_latest_json(live, tmp_path, monkeypatch):
+    bench = _benchmark_file(tmp_path, monkeypatch)
+    status, data = live().json("GET", "/api/benchmark")
+    assert status == 200 and data == bench
+
+
+def test_benchmark_api_404_without_results(live, tmp_path, monkeypatch):
+    lv = live()
+    _no_benchmark(lv, tmp_path, monkeypatch)
+    assert lv.json("GET", "/api/benchmark") == (404, {"error": "no_benchmark"})
+
+
+def test_benchmark_page_renders_table_and_back_link(live, tmp_path, monkeypatch):
+    _benchmark_file(tmp_path, monkeypatch)
+    status, headers, body = live().request("GET", "/benchmark")
+    page = body.decode("utf-8")
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    assert "<table" in page and 'href="/"' in page and "Back to" in page
+    # the inline style block is allowed by hash alone: no unsafe-inline, no scripts
+    csp = headers["Content-Security-Policy"]
+    style = re.search(r"<style>(.*?)</style>", page, re.S).group(1)
+    digest = base64.b64encode(hashlib.sha256(style.encode("utf-8")).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in csp
+    assert "unsafe-inline" not in csp and "script-src 'self'" in csp
+    assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp
+
+
+def test_benchmark_page_without_results_says_so(live, tmp_path, monkeypatch):
+    lv = live()
+    _no_benchmark(lv, tmp_path, monkeypatch)
+    status, headers, body = lv.request("GET", "/benchmark")
+    assert status == 200 and "No benchmark results yet." in body.decode("utf-8")
+    assert "unsafe-inline" not in headers["Content-Security-Policy"]
+
+
+def test_benchmark_works_with_locked_model(live, tmp_path, monkeypatch):
+    _benchmark_file(tmp_path, monkeypatch)
+    lv = live(models=_model_choice(), lock_model=True)
+    before = lv.json("GET", "/api/status")[1]["model"]
+    assert lv.request("GET", "/benchmark")[0] == 200
+    assert lv.json("GET", "/api/benchmark")[0] == 200
+    assert lv.json("GET", "/api/status")[1]["model"] == before

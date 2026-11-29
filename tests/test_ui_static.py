@@ -47,7 +47,9 @@ def test_index_loads_only_local_assets():
     refs = re.findall(r"""\b(?:src|href)\s*=\s*["']([^"']*)["']""", source)
     for ref in refs:
         # "data:," is the empty favicon (CSP img-src allows data:), so no /favicon.ico 404
-        assert ref.startswith("/static/") or ref.startswith("#") or ref == "data:,", ref
+        assert (
+            ref.startswith("/static/") or ref.startswith("#") or ref in {"data:,", "/benchmark"}
+        ), ref
         if ref.startswith("/static/"):
             assert (STATIC / ref[len("/static/") :]).is_file(), ref
     for needed in ("app.css", "charts.css", "charts.js", "app.js"):
@@ -153,3 +155,13 @@ def test_page_shows_the_wrong_model_warning_the_lock_and_the_demo_label():
     assert "Not the delivered model: " in script
     for field in ("s.delivered", "s.model_locked", "s.demo_label"):
         assert field in script
+
+
+def test_index_has_benchmark_link_outside_the_guarded_picker():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<a class="navlink" href="/benchmark">Benchmark</a>' in html
+    assert ".navlink" in (STATIC / "app.css").read_text(encoding="utf-8")
+    assert "navlink:focus-visible" in (STATIC / "app.css").read_text(encoding="utf-8")
+    link = html.index('class="navlink"')
+    assert html.index('id="modelpicklabel"') < link  # next to the picker, not inside its label
+    assert html.index("</label>", html.index('id="modelpicklabel"')) < link
