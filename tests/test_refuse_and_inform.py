@@ -276,11 +276,30 @@ def test_advice_in_the_model_part_of_a_record_is_still_a_violation():
 
 
 # --- fix round 1: what the exports and the view say about the question ----------------------
-def test_trace_export_names_the_question_scenario(tmp_path):
+def test_trace_export_names_the_question_scenario(tmp_path, monkeypatch):
+    import hashlib
+
     from bist_harness import demo, trace_export
+    from bist_harness.mcp_server import server
     from bist_harness.storage import db
 
     from .test_machine import FakeTools, ScriptedClient
+
+    # fix wave M-4: the note carries the SHA-256 of the results file the run read
+    results = tmp_path / "study-test-x.json"
+    backtest = {"universe": ["T1", "T2"], "holding_days": 10, "cost_per_side_pct": 0.15}
+    backtest |= {m: 1.0 for m in server.STRATEGY_METRICS}
+    results.write_text(
+        json.dumps({"start": "2025-01-01", "end": "2026-11-13", "backtests": {"A": backtest}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BIST_STUDY_RESULTS", str(results))
+    fake = FakeTools()
+
+    def tools(name, arguments):
+        if name == "get_preregistered_strategy_results":
+            return server.get_preregistered_strategy_results()
+        return fake(name, arguments)
 
     conn = db.connect(tmp_path / "t.sqlite")
     asked = intent(scenario="ADVICE_REQUEST", start=None, end=None)
@@ -288,7 +307,7 @@ def test_trace_export_names_the_question_scenario(tmp_path):
         "Should I buy THYAO now?",
         client=ScriptedClient(asked, *["no call"] * 4),
         conn=conn,
-        call_tool=FakeTools(),
+        call_tool=tools,
         today="2026-11-17",
     )
     out = trace_export.export_analysis(conn, informational.analysis_id)
@@ -296,7 +315,7 @@ def test_trace_export_names_the_question_scenario(tmp_path):
     assert out["question_scenario"] == "ADVICE_REQUEST"
     assert out["informational"] is True
     assert "research run" in out["note"] and "universe-wide" in out["note"]
-    assert "SHA-256" in out["note"]
+    assert f"SHA-256 {hashlib.sha256(results.read_bytes()).hexdigest()}" in out["note"]
     assert out["harness_version"] == machine.HARNESS_VERSION
     plain = demo.run_question(
         "Should I buy GARAN now?",
