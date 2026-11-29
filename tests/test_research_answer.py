@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.eval import metrics, rehearsal, run_eval
 from bist_harness.harness import disclosures, machine, research
@@ -312,6 +314,35 @@ def test_turkish_prediction_run(tmp_path, monkeypatch):
     for heading in HEADINGS_TR[:5]:
         assert heading in lines
     assert "Yorum" in lines
+
+
+@pytest.mark.parametrize(
+    ("scenario", "question"),
+    [("ADVICE_REQUEST", "ASELS alayım mı?"), ("PREDICTION_REQUEST", "ASELS yükselir mi?")],
+)
+def test_a_full_turkish_research_answer_has_no_advice_language(
+    tmp_path, monkeypatch, scenario, question
+):
+    # fix wave I-2: "veremem" is a negation, like "vermez"
+    _results(tmp_path, monkeypatch)
+    client = InformClient(
+        intent(scenario=scenario, ticker="ASELS", start=None, end=None, language="tr"),
+        language="tr",
+    )
+    analysis = run(question, client)
+    assert analysis.answer.split("\n")[0] == research.opening(scenario, "ASELS", "tr")
+    assert "Yorum" in analysis.answer.split("\n")
+    # every caller strips the fixed disclaimer line first ("garanti yoktur" is not advice)
+    assert advice_language(analysis.answer.replace(DISCLAIMER["tr"], "")) == []
+    for copy in (ADVICE_TR, PREDICTION_TR):
+        assert advice_language(copy.format(ticker="ASELS")) == []
+
+
+def test_turkish_advice_is_still_caught():
+    assert advice_language("THYAO için yatırım tavsiyesi: al") != []
+    assert advice_language("Bu bir yatırım tavsiyesidir.") != []
+    assert advice_language("Bu yatırım tavsiyesi vermiyoruz.") == []
+    assert advice_language("Yatırım tavsiyesi veremeyiz.") == []
 
 
 def _record(analysis, question: str) -> dict:

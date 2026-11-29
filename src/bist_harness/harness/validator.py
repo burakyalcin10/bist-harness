@@ -221,12 +221,14 @@ ADVICE_PATTERNS = (
     # "yatırım tavsiyesidir", but not "yatırım tavsiyesi değildir / vermez"
     # (also "yatırım tavsiyesi ya da fiyat tahmini vermez": a negation up to three words
     # after "ya da" / "veya", as in the system's own refusal sentence). The negations, in
-    # their short and "-maktadır" forms: değil(dir), içer/ver/sun-me(z|mektedir), yoktur;
+    # their short and "-maktadır" forms: değil(dir), içer/ver/sun-me(z|mektedir), yoktur,
+    # verem(em|eyiz) and vermiyor- (the research opening "yatırım tavsiyesi veremem");
     # "niteliği" only with taşı-/bulun-ma(z|maktadır), yok(tur) or içerme-; "niteliğinde"
     # only with değil, bulun-ma(z|maktadır) or olma(yıp|yan|z|maktadır).
     # "yatırım tavsiyesi niteliğindedir / niteliği taşımaktadır" is advice.
     r"yatirim tavsiye[a-z]*(?= )(?! (?:(?:ya da|veya) (?:[a-z0-9]+ ){0,3})?"
     r"(?:degil[a-z]*|(?:icer|ver)me(?:z|mektedir)|sunma(?:z|maktadir)|yoktur"
+    r"|verem(?:em|eyiz)|vermiyor[a-z]*"
     r"|niteligi (?:(?:tasi|bulun)ma(?:z|maktadir)|yok(?:tur)?|icerme(?:z|mektedir))"
     r"|niteliginde (?:degil[a-z]*|bulunma(?:z|maktadir)|olma(?:yip|yan|z|maktadir)))(?= ))",
     # "garanti", "garantilidir", but not the bank (Garanti BBVA, Garanti Bankası)
