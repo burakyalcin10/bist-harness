@@ -1082,6 +1082,52 @@ def test_page_write_failure_is_one_muted_line_and_no_link(
     assert "Traceback" not in out
 
 
+def test_failing_card_links_never_block_the_answer(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+):
+    def broken(session, view, page):
+        raise RuntimeError("links failed")
+
+    monkeypatch.setattr(commands, "card_links", broken)
+    s, console = _linked(tmp_path, monkeypatch, color=True, tty=True)
+    assert s.ask("How did THYAO do?") is not None
+    raw, out = _raw(console), console.export_text()
+    assert ANSWER in out and "[E1]" in out and _png(repo).exists()
+    assert out.count("The answer page could not be written (RuntimeError: links failed)") == 1
+    assert OPEN_FULL not in out and "cli-pages" not in raw  # no badge link, no page link
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize("color", [True, False])
+def test_page_write_interrupted_is_one_skipped_line(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+    color,
+):
+    from bist_harness.cli import answer_page
+
+    def interrupted(view, series, out_dir, *, source):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(answer_page, "write", interrupted)
+    s, console = _linked(tmp_path, monkeypatch, color=color, tty=color)
+    assert s.ask("How did THYAO do?") is not None
+    raw, out = _raw(console), console.export_text()
+    assert ANSWER in out and _png(repo).exists()
+    assert out.count(app.PAGE_SKIPPED) == 1 and app.PAGE_SKIPPED == "Answer page skipped."
+    assert "could not be written" not in out and "KeyboardInterrupt" not in out
+    assert OPEN_FULL not in out and "Full answer" not in out and "cli-pages" not in raw
+
+
 def test_no_analysis_id_writes_no_page_and_prints_no_line(
     tmp_path,
     monkeypatch,

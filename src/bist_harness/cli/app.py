@@ -17,6 +17,7 @@ import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from rich.console import Console
 from rich.live import Live
@@ -49,6 +50,15 @@ TOO_LONG = f"The question is too long: at most {MAX_QUESTION} characters, as on 
 CHART_HINT = "/chart to see the chart"  # under the answer with ``--images off``
 CHART_FAILED = "The chart could not be drawn"
 CHART_SKIPPED = "Chart skipped."
+PAGE_SKIPPED = "Answer page skipped."  # Ctrl+C while the answer page was being written
+
+
+class _AnswerPage(NamedTuple):
+    """The answer page of one answer: its path, the badge links into it, or the error."""
+
+    path: Path | None
+    links: dict[str, str] | None
+    error: BaseException | None
 
 
 class CliSession:
@@ -215,50 +225,56 @@ class CliSession:
         its line closes the answer block: after the chart when one is drawn, before the Notes
         panel, otherwise right after the answer panel."""
         if not charts:
-            page, error = self._page(view, None)
+            page = self._page(view, None)
             self.console.print(self._panel(view, page))
-            self._page_line(view, page, error)
+            self._page_line(view, page)
             return
         try:
             series = self._commands().main_series(self, view)
         except BaseException as exc:  # noqa: BLE001 - the answer is printed whatever happens
-            page, error = self._page(view, None)
+            page = self._page(view, None)
             self.console.print(self._panel(view, page))
-            self._page_line(view, page, error)
+            self._page_line(view, page)
             self._chart_failed(exc)
             return
-        page, error = self._page(view, series)
+        page = self._page(view, series)
         if series is None or self.images == "off":
             self.console.print(self._panel(view, page))
-            self._page_line(view, page, error)
+            self._page_line(view, page)
             self._chart_after(view, series)
             return
         self.console.print(self._panel(view, page, notices=False))
         self._chart_after(view, series)
-        self._page_line(view, page, error)
+        self._page_line(view, page)
         notes = render.notes_panel(view)
         if notes is not None:
             self.console.print(notes)
 
-    def _page(self, view: dict, series: dict | None) -> tuple[Path | None, BaseException | None]:
-        """Write the answer page: its path (None without an analysis id) and no error, or no
-        path and the error; never raises for an ordinary error or a Ctrl+C."""
+    def _page(self, view: dict, series: dict | None) -> _AnswerPage:
+        """Write the answer page and find its badge links, all inside one guard: any error or a
+        Ctrl+C gives no page and no links (the answer is printed all the same, with one line
+        about the page after it)."""
         try:
-            return self._commands().write_answer_page(view, series), None
+            commands = self._commands()
+            path = commands.write_answer_page(view, series)
+            return _AnswerPage(path, commands.card_links(self, view, path), None)
         except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - one line, later
-            return None, exc
+            return _AnswerPage(None, None, exc)
 
-    def _panel(self, view: dict, page: Path | None, *, notices: bool = True):
+    @staticmethod
+    def _panel(view: dict, page: _AnswerPage, *, notices: bool = True):
         """The answer panel; on a colour terminal its badges link into the written page."""
-        links = self._commands().card_links(self, view, page)
-        return render.answer_panel(view, notices=notices, links=links)
+        return render.answer_panel(view, notices=notices, links=page.links)
 
-    def _page_line(self, view: dict, page: Path | None, error: BaseException | None) -> None:
-        """The full-answer line (link or path), the muted failure line, or nothing."""
-        if error is not None:
-            self._commands().page_failed(self, error)
-        elif page is not None:
-            self._commands().page_line(self, view, page)
+    def _page_line(self, view: dict, page: _AnswerPage) -> None:
+        """The full-answer line (link or path), one muted line about a failed or skipped page,
+        or nothing (no analysis id)."""
+        if isinstance(page.error, KeyboardInterrupt):
+            self._say(PAGE_SKIPPED, "muted")
+        elif page.error is not None:
+            self._commands().page_failed(self, page.error)
+        elif page.path is not None:
+            self._commands().page_line(self, view, page.path)
 
     @staticmethod
     def _commands():
