@@ -471,3 +471,49 @@ def test_scan_covers_the_study_file(inputs, tmp_path):
     _w(inputs.study_file, json.dumps({"host": "192.168.1.20"}))
     with pytest.raises(bs.SubmissionRefused):
         bs.build(tmp_path / "submission", inputs)
+
+
+def _benchmark_inputs(inputs, tmp_path):
+    inputs.benchmark_file = _w(tmp_path / "runs/benchmark-x/benchmark.json", '{"groups": []}')
+    inputs.benchmark_md = _w(tmp_path / "docs/model-benchmark.md", "# benchmark\n")
+    inputs.benchmark_html = _w(tmp_path / "docs/model-benchmark.html", "<h1>benchmark</h1>")
+
+
+def test_submission_copies_benchmark_when_present(inputs, tmp_path):
+    _benchmark_inputs(inputs, tmp_path)
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    names = ("benchmark.json", "model-benchmark.md", "model-benchmark.html")
+    listed = {f["path"]: f for f in m["reference"]["files"]}
+    for name in names:
+        shipped = out / "reference" / "benchmark" / name
+        assert shipped.is_file()
+        entry = listed[f"reference/benchmark/{name}"]
+        assert entry["sha256"] == _sha(shipped)
+        assert entry["size"] == shipped.stat().st_size
+    assert m["reference"]["benchmark"] == "reference/benchmark/benchmark.json"
+    # the copies pass through the address scan
+    _w(inputs.benchmark_md, f"see {FAKE_URL}")
+    with pytest.raises(bs.SubmissionRefused) as err:
+        bs.build(tmp_path / "submission2", inputs)
+    assert "reference/benchmark/model-benchmark.md" in str(err.value)
+
+
+def test_submission_without_benchmark_still_builds(inputs, tmp_path):
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    assert m["reference"]["benchmark"] is None
+    assert not (out / "reference" / "benchmark").exists()
+    inputs.benchmark_file = tmp_path / "missing.json"
+    assert bs.build(tmp_path / "s2", inputs)["reference"]["benchmark"] is None
+
+
+def test_benchmark_docs_optional(inputs, tmp_path):
+    _benchmark_inputs(inputs, tmp_path)
+    inputs.benchmark_md = tmp_path / "nope.md"
+    inputs.benchmark_html = None
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    paths = [f["path"] for f in m["reference"]["files"]]
+    assert "reference/benchmark/benchmark.json" in paths
+    assert not any(p.endswith((".md", ".html")) for p in paths)

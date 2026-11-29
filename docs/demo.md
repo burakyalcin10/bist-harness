@@ -171,3 +171,25 @@ tarih ve listede olmayan konuşma tuzakları hiç araç çağırmaz; diğerlerin
 çağrısında 2024-12-31'den sonraki bir tarih yoktur (`tests/test_demo.py` bunu sahte model ve
 araç katmanıyla denetler). Serbest sorularda bu garanti yoktur: dönem yazmayan bir soru
 varsayılan (son günler) dönemi kullanır.
+
+## Benchmark
+
+Arayüz üst çubuğundaki "Benchmark" bağlantısı `/benchmark` sayfasını açar. Sayfa salt okunurdur
+ve `--lock-model` ile de çalışır. Aynı sonuçların statik hali
+`docs/results/2026-11-29-model-benchmark.html` dosyasındadır (yanında `.md` sürümü var).
+
+Sayfayı kayıtlardan yeniden üretmek:
+
+```
+uv run python -m bist_harness.eval.benchmark build runs/benchmark-<stamp> --docs
+```
+
+Koşular şöyle yapıldı (9b grubu için uzak RTX 5070 açık olmalı; 0p8b grubu yerel Ollama ile):
+
+```
+uv run python scripts/run_benchmark.py --run-dir runs/benchmark-<stamp> --group 9b
+uv run python scripts/run_benchmark.py --run-dir runs/benchmark-<stamp> --group 0p8b
+```
+
+Teslim paketi (`scripts/build_submission.py`) en yeni benchmark'ı `reference/benchmark/` altına
+kopyalar; benchmark yoksa paket yine kurulur ve manifestte `"benchmark": null` yazar.

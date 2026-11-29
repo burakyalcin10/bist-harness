@@ -91,6 +91,9 @@ class Inputs:
     commit: str
     secrets: list[str]
     study_file: Path | None = None
+    benchmark_file: Path | None = None
+    benchmark_md: Path | None = None
+    benchmark_html: Path | None = None
     code_files: list[str] | None = None
     allow_no_endpoint: bool = False
     allow_dirty: bool = False
@@ -359,6 +362,15 @@ def _stage(stage: Path, inp: Inputs) -> dict:
             "not reproduce the Historical Strategy Results section. Nothing was published."
         )
     _copy(Path(inp.study_file), stage, f"reference/{Path(inp.study_file).name}")
+    # reference/benchmark: the model benchmark, when one exists (its absence is not an error)
+    if inp.benchmark_file is not None and Path(inp.benchmark_file).is_file():
+        copy(Path(inp.benchmark_file), stage, "reference/benchmark/benchmark.json")
+        for src, name in (
+            (inp.benchmark_md, "model-benchmark.md"),
+            (inp.benchmark_html, "model-benchmark.html"),
+        ):
+            if src is not None and Path(src).is_file():
+                copy(Path(src), stage, f"reference/benchmark/{name}")
     # finetune
     run = json.loads((inp.run_dir / "run.json").read_text(encoding="utf-8"))
     counts = {}
@@ -469,6 +481,13 @@ def _stage(stage: Path, inp: Inputs) -> dict:
                 "The recorded pre-registered test-period strategy results (never re-run); "
                 "the research answer's Historical Strategy Results section reads this file."
             ),
+            "benchmark": (
+                "reference/benchmark/benchmark.json"
+                if any(
+                    f["path"] == "reference/benchmark/benchmark.json" for f in files["reference"]
+                )
+                else None
+            ),
             "files": files["reference"],
         },
         "wsp": {
@@ -539,6 +558,7 @@ def _secrets() -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     from bist_harness.config import Settings
     from bist_harness.data import kap, snapshot
+    from bist_harness.eval import benchmark
     from bist_harness.harness import model_card
     from bist_harness.mcp_server import server
 
@@ -606,6 +626,9 @@ def main(argv: list[str] | None = None) -> int:
         wsp_dir=args.wsp_dir,
         card=model_card.model_card(model_card.DEPLOYED_TAG, adapter_dir),
         study_file=server.study_results_path(),
+        benchmark_file=benchmark.latest_path(ROOT / "runs"),
+        benchmark_md=ROOT / "docs" / "results" / "2026-11-29-model-benchmark.md",
+        benchmark_html=ROOT / "docs" / "results" / "2026-11-29-model-benchmark.html",
         commit=_git_commit(ROOT),
         secrets=_secrets(),
         allow_no_endpoint=args.allow_no_endpoint,
