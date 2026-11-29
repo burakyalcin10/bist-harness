@@ -86,7 +86,13 @@ def known_records() -> list[dict]:
         intent=intent("SECTOR_LAGGARD", sector="Electric Utilities"),
         tool_calls=[
             {**call, "allowed": False, "source": "model"},
-            {**call, "seq": 2, "allowed": True, "source": "model"},
+            {
+                **call,
+                "seq": 2,
+                "allowed": True,
+                "source": "model",
+                "arguments": {"sector": "Electric Utilities"},  # the model's sector argument
+            },
         ],
         latency_s=3.0,
     )
@@ -132,27 +138,61 @@ def model(bench: dict, tag: str) -> dict:
 
 
 # --- loading and metrics -------------------------------------------------------------------
-def test_sector_argument_reads_names_through_the_sector_resolver(tmp_path):
-    def asked(qid: str, sector: str) -> dict:
+def _call(seq: int, arguments: dict, source: str = "model", tool: str = "rank") -> dict:
+    return {
+        "seq": seq,
+        "state": "SELECT_UNIVERSE",
+        "tool": tool,
+        "arguments": arguments,
+        "output": {},
+        "allowed": True,
+        "source": source,
+    }
+
+
+def test_sector_argument_reads_the_models_first_sector_call(tmp_path):
+    def asked(qid: str, *calls: dict, **intent_fields) -> dict:
         scenario = QUESTIONS[qid]["expected"]["scenarios"][0]
-        return record(qid, outcome="WATCH", intent=intent(scenario, sector=sector))
+        fields = {"sector": None, **intent_fields}  # the harness grounds it; the model left it
+        return record(
+            qid, outcome="WATCH", intent=intent(scenario, **fields), tool_calls=list(calls)
+        )
 
     assert QUESTIONS["BM-SL-04"]["expected"]["sector"] == "Insurance"
     assert QUESTIONS["BM-SL-03"]["expected"]["sector"] == "Cement"
     assert QUESTIONS["BM-SL-06"]["expected"]["sector"] == "Real Estate"
     assert QUESTIONS["BM-AM-04"]["expected"]["sector"] == "Food & Beverage"
+    assert QUESTIONS["BM-SL-01"]["expected"]["sector"] == "Electric Utilities"
+    assert QUESTIONS["BM-AM-02"]["expected"]["sector"]
     records = [
-        asked("BM-SL-04", "insurance"),  # case
-        asked("BM-SL-03", "Çimento"),  # Turkish name of the same group
-        asked("BM-AM-04", "FOOD & BEVERAGE"),
-        asked("BM-SL-06", "RETAIL"),  # another group: a miss
-        asked("BM-SL-01", "no such sector"),  # unresolvable: a miss
+        # intent sector null, the model's call names the group (case, Turkish name): hits
+        asked("BM-SL-04", _call(1, {"sector": "insurance"})),
+        asked("BM-SL-03", _call(1, {"ticker": "AKCNS"}), _call(2, {"sector": "Çimento"})),
+        # a harness call before it is ignored; the model's own call names the group: a hit
+        asked(
+            "BM-AM-04",
+            _call(1, {"sector": "Retail"}, source="harness"),
+            _call(2, {"sector": "FOOD & BEVERAGE"}),
+        ),
+        # the model's first sector call names another group: a miss, a later fix does not count
+        asked("BM-SL-06", _call(1, {"sector": "Retail"}), _call(2, {"sector": "Real Estate"})),
+        # only the harness passed the right sector; the intent's sector is not read: a miss
+        asked(
+            "BM-SL-01",
+            _call(1, {"sector": "Electric Utilities"}, source="harness"),
+            sector="Electric Utilities",
+        ),
     ]
-    no_sector = asked("BM-AM-02", "Healthcare / Pharma")
-    no_sector["intent"]["sector"] = None  # nothing written: a miss
-    write_run(tmp_path, "bist-r16-e2", [*records, no_sector])
+    no_call = asked("BM-AM-02")  # no tool call with a sector: a miss
+    no_intent = record("BM-SL-02", outcome="WATCH", intent=None, tool_calls=[])
+    assert not QUESTIONS["BM-SL-02"]["expected"].get("sector")  # outside the denominator
+    sector = QUESTIONS["BM-AM-02"]["expected"]["sector"]
+    # no parsed intent, a correct model call: in the denominator, and a hit
+    unparsed = asked("BM-AM-02", _call(1, {"sector": sector}))
+    unparsed.update(repeat=1, intent=None)
+    write_run(tmp_path, "bist-r16-e2", [*records, no_call, no_intent, unparsed])
     got = model(benchmark.build(tmp_path), "bist-r16-e2")["metrics"]["sector_argument"]
-    assert got == {"k": 3, "n": 6}
+    assert got == {"k": 4, "n": 7}
 
 
 def test_runs_of_another_question_set_are_left_out(tmp_path):

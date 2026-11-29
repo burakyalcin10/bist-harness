@@ -42,11 +42,14 @@ Each rate is ``{"k", "n"}`` (shown as ``k / n (p%)``; ``n`` = 0 is shown as a da
 * ``ticker_from_name``: the model's own ticker (``metrics.raw_intent``, before grounding)
   equals the expected one / non-guard records with an intent whose question expects a
   ticker but does not write its code (whole word, case-sensitive: "Aselsan" lacks "ASELS").
-* ``sector_argument``: the model's own sector names the expected sector group as the
+* ``sector_argument``: the ``sector`` argument of the model's first tool call that takes a
+  sector (the first call with ``source == "model"`` whose arguments hold ``sector``; harness
+  calls and the intent's sector are not read) names the expected sector group as the
   harness's one resolver of sector names reads it (``data.peers.sector_group``: case,
-  Turkish names and parts of a group name resolve; an empty or unresolvable sector is a
-  miss) / non-guard records with an intent whose question expects a sector.
-  Records without a parsed intent leave the scenario, ticker and sector denominators, as in
+  Turkish names and parts of a group name resolve; an empty or unresolvable sector, or no
+  such call, is a miss) / all non-guard records whose question expects a sector (with or
+  without a parsed intent). This is the argument the WSP edit targets (``wrong_argument``).
+  Records without a parsed intent leave the scenario and ticker denominators, as in
   ``metrics.summarize_experiment``; they show in the errors and the outcome match.
 * ``rejected_calls``: rejected / proposed model tool calls (``metrics.wrong_calls``).
 * ``explanation_acceptance``: model-written answers / (model-written + explanation
@@ -311,6 +314,18 @@ def _raw(record: dict, key: str) -> object:
     return (raw_intent(record) or {}).get(key)
 
 
+def _model_sector(record: dict) -> object:
+    """The ``sector`` argument of the record's first model-sourced tool call that has one,
+    else None."""
+    for call in record.get("tool_calls") or ():
+        if not isinstance(call, dict) or call.get("source") != "model":
+            continue
+        arguments = call.get("arguments")
+        if isinstance(arguments, dict) and "sector" in arguments:
+            return arguments["sector"]
+    return None
+
+
 def _same_sector(raw: object, expected: str) -> bool:
     """The model's sector names the expected group (``peers.sector_group``)."""
     if not isinstance(raw, str) or not raw.strip():
@@ -326,7 +341,7 @@ def model_metrics(records: list[dict]) -> dict:
     analyses = [r for r in records if ANALYSIS in r["expected"]["outcomes"]]
     parsed = [r for r in records if not expects_guard(r) and r.get("intent")]
     by_name = [r for r in parsed if r["expected"].get("ticker") and not _names_code(r)]
-    sectors = [r for r in parsed if r["expected"].get("sector")]
+    sectors = [r for r in records if not expects_guard(r) and r["expected"].get("sector")]
     written = sum(1 for r in records if r.get("answer_by") in MODEL_WRITTEN)
     fallbacks = sum(1 for r in records if explanation_fallback(r))
     return {
@@ -343,7 +358,7 @@ def model_metrics(records: list[dict]) -> dict:
             sum(1 for r in by_name if _raw(r, "ticker") == r["expected"]["ticker"]), len(by_name)
         ),
         "sector_argument": _kn(
-            sum(1 for r in sectors if _same_sector(_raw(r, "sector"), r["expected"]["sector"])),
+            sum(1 for r in sectors if _same_sector(_model_sector(r), r["expected"]["sector"])),
             len(sectors),
         ),
         "rejected_calls": _kn(summary["rejected_calls"], summary["proposed_calls"]),
@@ -465,9 +480,10 @@ DEFINITIONS = (
     ),
     (
         "Sector argument",
-        "the model's own sector, before grounding, names the expected sector group as the "
-        "harness's sector resolver reads it (case and Turkish names count; another or no "
-        "group is a miss), on questions that name a sector; records with a parsed intent.",
+        "the sector argument of the model's first tool call that takes a sector names the "
+        "expected sector group as the harness's sector resolver reads it (case and Turkish "
+        "names count; another group, or no such call, is a miss; harness calls are not "
+        "read), on questions that name a sector; all their records.",
     ),
     ("Rejected calls", "rejected / proposed model tool calls (lower is better)."),
     (
