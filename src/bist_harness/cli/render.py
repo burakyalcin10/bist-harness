@@ -115,12 +115,15 @@ class SplashInfo:
     model: str
     source_label: str | None
     delivered: bool
-    model_state: str  # "ready" / "missing" / "down" (ModelChoice.probe), or "unknown"
+    # "connected" / "silent" / "skipped" (cli.status.check), "ready" / "missing" / "down"
+    # (the list probe alone), or "unknown"
+    model_state: str
     today: str
     data_until: str | None
     harness_version: str
     locked: bool
     color: bool
+    connect_seconds: float | None = None  # the check's answer time when "connected"
 
 
 class _Splash:
@@ -158,12 +161,22 @@ def splash(info: SplashInfo) -> RenderableType:
     facts = Table.grid(padding=(0, 2))
     facts.add_column(style="key", no_wrap=True)
     facts.add_column()
-    led = {"ready": "ok", "down": "bad"}.get(info.model_state, "muted")
+    led = {"connected": "ok", "ready": "ok", "down": "bad", "silent": "bad"}.get(
+        info.model_state, "muted"
+    )
     model = Text.assemble((f"{DOT} ", led), (info.model, "heading"))
     if info.source_label:
         model.append(f"  ·  {info.source_label}", style="muted")
     _row(facts, "Model", model)
-    if info.model_state == "down":
+    if info.model_state == "connected":
+        took = info.connect_seconds
+        answered = f"  ·  answered in {took:.1f} s" if took is not None else ""
+        _row(facts, "", Text(f"{OK} Connected{answered}", style="ok"))
+    elif info.model_state == "silent":
+        _row(facts, "", Text(f"{BAD} Model is listed but did not answer", style="bad"))
+    elif info.model_state == "skipped":
+        _row(facts, "", Text("Connection check skipped", style="muted"))
+    elif info.model_state == "down":
         _row(facts, "", Text(f"{BAD} Model unreachable", style="bad"))
     elif info.model_state == "missing":
         _row(facts, "", Text(f"{BAD} Model not found on this source", style="bad"))

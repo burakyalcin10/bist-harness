@@ -41,7 +41,7 @@ from rich.text import Text
 
 from bist_harness import demo, trace_export
 from bist_harness.cli import app as cli_app
-from bist_harness.cli import render
+from bist_harness.cli import render, status
 from bist_harness.config import REPO_ROOT
 from bist_harness.eval import benchmark
 from bist_harness.harness import model_card, replay
@@ -265,6 +265,29 @@ def _model(session: CliSession, args: list[str]) -> None:
         _say(session, "This is the delivered model.", "muted")
     else:  # the web UI's warning
         _say(session, f"Not the delivered model: {model}", "accent")
+    session.model_status = _connect(session, model)
+    _say_connection(session, session.model_status)
+
+
+def _connect(session: CliSession, model: str) -> status.ModelStatus:
+    """The connection check (a real one-word answer) behind a spinner in colour mode."""
+    if session.plain:
+        return status.check(session.models)
+    with session.console.status(f"Connecting to {model}… (Ctrl+C to skip)"):
+        return status.check(session.models)
+
+
+def _say_connection(session: CliSession, model_status: status.ModelStatus) -> None:
+    """One line: connected with the answer time, or what went wrong (never the address)."""
+    if model_status.state == "connected":
+        took = model_status.seconds
+        _say(session, f"{render.OK} Connected  ·  answered in {took:.1f} s", "ok")
+    elif model_status.state == "silent":
+        _say(session, f"{render.BAD} The model is listed but did not answer.", "bad")
+    elif model_status.state == "skipped":
+        _say(session, "Connection check skipped.", "muted")
+    else:
+        _say(session, f"{render.BAD} Model {status.describe(model_status)}.", "bad")
 
 
 def _benchmark(session: CliSession, args: list[str]) -> None:

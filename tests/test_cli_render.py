@@ -111,6 +111,21 @@ def test_splash_says_model_unreachable_and_locked():
     assert "locked" in text.lower()
 
 
+def test_splash_confirms_a_real_answer_with_its_time():
+    text = _flat(_text(render.splash(_info(model_state="connected", connect_seconds=1.8))))
+    assert "Connected" in text and "answered in 1.8 s" in text
+
+
+def test_splash_names_a_listed_model_that_did_not_answer():
+    text = _flat(_text(render.splash(_info(model_state="silent"))))
+    assert "did not answer" in text and "Connected" not in text
+
+
+def test_splash_says_when_the_check_was_skipped():
+    text = _flat(_text(render.splash(_info(model_state="skipped"))))
+    assert "Connection check skipped" in text
+
+
 def test_splash_names_data_end_before_reference_date():
     text = _text(render.splash(_info(today="2026-11-28", data_until="2026-11-16")))
     assert labels.band_text("2026-11-28", "2026-11-16") in _flat(text)

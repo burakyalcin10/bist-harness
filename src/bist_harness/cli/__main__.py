@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from rich.console import Console
 
 from bist_harness import demo
-from bist_harness.cli import render
+from bist_harness.cli import render, status
 from bist_harness.cli.app import CliSession
 from bist_harness.cli.theme import theme_for
 from bist_harness.config import REPO_ROOT, Settings
@@ -146,7 +146,13 @@ def _terminal_input(cli: CliSession):
     if callable(make_completer):
         completer = make_completer(cli)
     HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    prompt_session = PromptSession(history=FileHistory(str(HISTORY_PATH)), completer=completer)
+    prompt_session = PromptSession(
+        history=FileHistory(str(HISTORY_PATH)),
+        completer=completer,
+        # model, source, connection state: redrawn with every prompt, so /model shows at once
+        bottom_toolbar=lambda: status.toolbar(cli.models, cli.model_status, cli.today, cli.locked),
+        style=None if cli.plain else status.toolbar_style(),  # --no-color: plain reverse bar
+    )
     return prompt_session.prompt, _one_key, PromptSession().prompt
 
 
@@ -233,15 +239,25 @@ def _main(argv: Sequence[str] | None) -> int:
     data_until = _last_price_date()
     runner = JobRunner(run, today=args.today, data_until=data_until)
 
+    probe = make_probe(probe_client, client.model, settings.llm_api)
     with console.status("Checking the model…") if color else contextlib.nullcontext():
-        state = make_probe(probe_client, client.model, settings.llm_api)()
+        state = probe()
+    # Interactive start: a listed model must also answer one tiny chat before it counts as
+    # connected (this also loads it for the first question). ``--ask`` skips it: the question
+    # itself is the check.
+    model_status = status.ModelStatus(state)
+    if state == "ready" and args.ask is None:
+        spin = f"Connecting to {client.model}… (Ctrl+C to skip)"
+        with console.status(spin) if color else contextlib.nullcontext():
+            model_status = status.handshake(choice.client())
     console.print(
         render.splash(
             render.SplashInfo(
                 model=client.model,
                 source_label=choice.source_label(choice.current()[0]),
                 delivered=client.model.removesuffix(":latest") == model_card.DEPLOYED_TAG,
-                model_state=state,
+                model_state=model_status.state,
+                connect_seconds=model_status.seconds,
                 today=args.today,
                 data_until=data_until,
                 harness_version=HARNESS_VERSION,
@@ -263,6 +279,7 @@ def _main(argv: Sequence[str] | None) -> int:
         auto_review=_isatty(sys.stdin),  # piped: the next line is a question, not a key
         images=args.images,
     )
+    cli.model_status = model_status
     if args.ask is not None:
         return 0 if cli.ask(args.ask, charts=False) is not None else 1  # no chart, no hint
     if _isatty(sys.stdin) and _isatty(sys.stdout):

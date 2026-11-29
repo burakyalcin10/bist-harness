@@ -50,6 +50,11 @@ class _FakeClient:
             raise ConnectionError(f"cannot reach {REMOTE_URL}")
         return list(self.names)
 
+    def chat(self, messages, tools=None, **kw):
+        if self.down:
+            raise ConnectionError(f"cannot reach {REMOTE_URL}")
+        return object()
+
 
 def _models() -> ModelChoice:
     """Remote has the delivered model and one more; this computer's Ollama is down."""
@@ -524,6 +529,45 @@ def test_model_select_delivered(tmp_path):
     assert s.models.current() == ("remote", model_card.DEPLOYED_TAG)
     out = _text(console)
     assert "the delivered model" in out and "Not the delivered" not in out
+
+
+def test_model_switch_checks_the_new_model_and_updates_the_status(tmp_path, monkeypatch):
+    from bist_harness.cli import status
+
+    s, console, _ = _session(tmp_path)
+    seen = []
+
+    def check(models, probe=None, *, now=None):
+        seen.append(models.current())
+        return status.ModelStatus("connected", 2.4)
+
+    monkeypatch.setattr(status, "check", check)
+    commands.dispatch(s, f"/model remote {OTHER_TAG}")
+    assert seen == [("remote", OTHER_TAG)]
+    assert s.model_status == status.ModelStatus("connected", 2.4)
+    out = _text(console)
+    assert "Connected" in out and "2.4 s" in out
+
+
+def test_model_switch_that_does_not_answer_says_so(tmp_path, monkeypatch):
+    from bist_harness.cli import status
+
+    s, console, _ = _session(tmp_path)
+    monkeypatch.setattr(status, "check", lambda *a, **k: status.ModelStatus("silent"))
+    commands.dispatch(s, f"/model remote {OTHER_TAG}")
+    assert s.model_status.state == "silent"
+    out = _text(console)
+    assert "did not answer" in out and "10.9.8.7" not in out
+
+
+def test_failed_switch_keeps_the_old_status(tmp_path, monkeypatch):
+    from bist_harness.cli import status
+
+    s, _, _ = _session(tmp_path)
+    s.model_status = status.ModelStatus("connected", 1.0)
+    monkeypatch.setattr(status, "check", lambda *a, **k: pytest.fail("no check on a failed switch"))
+    commands.dispatch(s, "/model remote nope:1b")
+    assert s.model_status == status.ModelStatus("connected", 1.0)
 
 
 @pytest.mark.parametrize(

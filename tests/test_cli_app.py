@@ -338,6 +338,62 @@ def test_ask_flag_runs_one_question(offline_main, capsys):
     assert "\x1b[" not in out  # no ANSI codes in piped / --no-color output
 
 
+def test_ask_mode_does_not_send_the_connection_chat(offline_main, capsys):
+    from bist_harness.cli import status
+
+    offline_main.setattr(cli_main, "make_probe", lambda *a, **k: lambda: "ready")
+    offline_main.setattr(status, "handshake", lambda *a, **k: pytest.fail("no chat in --ask"))
+    assert cli_main.main(["--ask", QUESTION, "--no-color"]) == 0
+
+
+def test_interactive_start_checks_the_model_and_keeps_the_status(offline_main, capsys):
+    from bist_harness.cli import status
+
+    started = {}
+
+    def run(self):
+        started["status"] = self.model_status
+        return 0
+
+    offline_main.setattr(cli_main, "make_probe", lambda *a, **k: lambda: "ready")
+    connected = status.ModelStatus("connected", 3.2)
+    offline_main.setattr(status, "handshake", lambda client, **k: connected)
+    offline_main.setattr(app.CliSession, "run", run)
+    assert cli_main.main(["--no-color"]) == 0
+    assert started["status"] == status.ModelStatus("connected", 3.2)
+    out = capsys.readouterr().out
+    assert "Connected" in out and "answered in 3.2 s" in out
+
+
+def test_terminal_prompt_has_the_model_toolbar(tmp_path):
+    from bist_harness.cli import status
+
+    s, _, _ = _session(tmp_path)
+    s.model_status = status.ModelStatus("connected", 1.1)
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        read_line, _, _ = cli_main._terminal_input(s)
+    bar = read_line.__self__.bottom_toolbar
+    text = "".join(t for _, t in bar())
+    assert "connected" in text and "1.1 s" in text
+    assert read_line.__self__.style is None  # the recording console has no colour
+
+
+def test_colour_prompt_gets_the_palette_toolbar(tmp_path, monkeypatch):
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    s, _, _ = _session(tmp_path)
+    monkeypatch.setattr(app.CliSession, "plain", property(lambda self: False))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        read_line, _, _ = cli_main._terminal_input(s)
+    assert read_line.__self__.style is not None
+
+
 def test_bad_today_exits_2(capsys):
     assert cli_main.main(["--today", "28-06-2024", "--ask", "q"]) == 2
     assert cli_main.main(["--today", "2024-02-30", "--ask", "q"]) == 2

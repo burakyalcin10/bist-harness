@@ -86,6 +86,15 @@ Sunumda (teslim edilen model, canlı sorular için referans tarih, model kilitli
 uv run bist --model bist-r16-e2 --today 2026-11-28 --lock-model
 ```
 
+Açılışta model gerçekten denenir: kaynak model listesinde onu gösteriyorsa modele tek kelimelik
+bir sohbet gönderilir ve cevap beklenir ("✓ Connected · answered in 9.2 s"; model belleğe ilk
+kez yükleniyorsa birkaç saniye sürer, ilk soru da böylece hızlanır). Listede olup cevap
+vermeyen model "did not answer" olarak gösterilir; Ctrl+C kontrolü atlar, oturum yine açılır.
+Soru satırının altındaki çubukta model, kaynak (adres değil), bağlantı durumu, teslim edilen
+model işareti ve referans tarih durur; `/model` ile değişince model yeniden denenir ve çubuk
+güncellenir. `--ask` bu sohbeti göndermez (sorunun kendisi denemedir); `--no-color`'da çubuk
+düz metindir.
+
 Seçenekler:
 
 - `--today`, `--model`, `--constrained-tools`: arayüzdekiyle aynı (aşağıdaki "Arayüz" bölümü).

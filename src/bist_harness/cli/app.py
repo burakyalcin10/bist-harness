@@ -22,7 +22,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.text import Text
 
-from bist_harness.cli import render
+from bist_harness.cli import render, status
 from bist_harness.harness import review
 from bist_harness.harness.machine import _failure
 from bist_harness.ui import jobs
@@ -88,6 +88,9 @@ class CliSession:
         self.last_view: dict | None = None
         self.last_chart: Path | None = None  # the PNG ``/chart`` drew last (``/chart open``)
         self.history: list[dict] = []
+        # the model's connection state, set by the startup check and each ``/model`` switch;
+        # the bottom toolbar shows it
+        self.model_status = status.ModelStatus("unknown")
 
     @property
     def plain(self) -> bool:
