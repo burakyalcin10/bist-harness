@@ -1,0 +1,261 @@
+"""CSE-481 Engineering Economics — Educational use only. Not investment advice.
+
+The interactive terminal session of ``bist``: read a line, run a question through the web UI's
+job runner (``ui.jobs.JobRunner``, the same ``run`` as the page), draw its steps live, print
+the answer as ``ui.view.build_view`` gave it, and record the human review in the same decision
+log as the page (``harness.review``). Slash commands go to ``cli.commands`` when it is there.
+
+The answer text is never written or changed here; only the runner's view is rendered. Input is
+injected (``read_line`` / ``read_key``) so the whole loop runs without a console in tests.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import sqlite3
+import time
+from collections.abc import Callable
+
+from rich.console import Console
+from rich.live import Live
+from rich.text import Text
+
+from bist_harness.cli import render
+from bist_harness.harness import review
+from bist_harness.ui import jobs
+from bist_harness.ui import view as ui_view
+from bist_harness.ui.models import ModelChoice
+
+POLL_S = 0.2  # the longest wait for runner events between two board refreshes
+PROMPT = "› "
+PLAIN_PROMPT = "> "
+REVIEW_PROMPT = "Review  a accept · m modify · r reject · s skip: "
+PLAIN_REVIEW_PROMPT = "Review  a accept / m modify / r reject / s skip: "
+REVIEW_KEYS = "amrs"
+VERDICT_OF_KEY = {"a": "ACCEPT", "m": "MODIFY", "r": "REJECT"}
+# The decision log never stores a decision without a reason (``review.record_review``); the
+# one-key accept of the spec records this one. MODIFY and REJECT ask for the reviewer's own.
+ACCEPT_REASON = "Accepted as shown in the terminal."
+REASON_PROMPT = "Reason (required): "
+STILL_RUNNING = "Analysis still running… Ctrl+C does not stop it; the answer follows."
+BUSY = "An analysis is already running; wait for it to finish."
+DB_BUSY = "The database is busy, try again shortly."
+UNKNOWN_COMMAND = "Unknown command. Type /help."
+
+
+class CliSession:
+    """One terminal session: the question loop, the live steps and the review."""
+
+    def __init__(
+        self,
+        console: Console,
+        *,
+        runner: jobs.JobRunner,
+        models: ModelChoice,
+        today: str,
+        locked: bool,
+        store: Callable[[], sqlite3.Connection],
+        read_line: Callable[[str], str],
+        read_key: Callable[[str, str], str],
+        now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.console = console
+        self.runner = runner
+        self.models = models
+        self.today = today
+        self.locked = locked
+        self.store = store
+        self.read_line = read_line
+        self.read_key = read_key
+        self.now = now
+        self.last_view: dict | None = None
+        self.history: list[dict] = []
+
+    @property
+    def plain(self) -> bool:
+        return self.console.color_system is None
+
+    # --- the loop ------------------------------------------------------------------------
+    def run(self) -> int:
+        """Read lines until Ctrl+D or ``/quit``; a line is a command or a question."""
+        prompt = PLAIN_PROMPT if self.plain else PROMPT
+        while True:
+            try:
+                line = self.read_line(prompt)
+            except KeyboardInterrupt:  # Ctrl+C at the prompt clears the line
+                continue
+            except EOFError:  # Ctrl+D
+                return 0
+            text = line.strip()
+            if not text:
+                continue
+            if text.startswith("/"):
+                if not dispatch(self, text):
+                    return 0
+                continue
+            view = self.ask(text)
+            if view is not None and view.get("reviewable", True):
+                self.review_last()
+
+    # --- one question --------------------------------------------------------------------
+    def ask(self, question: str) -> dict | None:
+        """Run one question with live steps; the finished view, or None when it stopped."""
+        try:
+            job_id = self.runner.start(question)
+        except jobs.Busy:
+            self.console.print(Text(BUSY, style="bad"))
+            return None
+        board = render.StepBoard(spinner=not self.plain)
+        started = self.now()
+        final: dict | None = None
+        after, warned = 0, False
+        with Live(
+            board.render(0.0),
+            console=self.console,
+            auto_refresh=False,
+            transient=False,
+        ) as live:
+            while final is None:
+                try:
+                    batch = self.runner.events(job_id, after, timeout=POLL_S)
+                    if batch is None:  # the job is gone from the runner
+                        final = {"type": "error", "error": "JobLost", "message": ""}
+                        board.apply(final)
+                        break
+                    for event in batch:
+                        after += 1
+                        board.apply(event)
+                        if event.get("type") in ("done", "error"):
+                            final = event
+                    live.update(board.render(self.now() - started), refresh=True)
+                except KeyboardInterrupt:
+                    # The harness holds its lock until the run ends: keep waiting (spec).
+                    if not warned:
+                        live.console.print(Text(STILL_RUNNING, style="accent"))
+                        warned = True
+            live.update(board.render(self.now() - started), refresh=True)
+        seconds = round(self.now() - started, 1)
+        if final.get("type") == "done":
+            view = final.get("view") or {}
+            self.console.print()
+            self.console.print(render.answer_panel(view))
+            self.last_view = view
+            self.history.append(
+                {
+                    "question": question,
+                    "outcome": view.get("outcome"),
+                    "outcome_tr": view.get("outcome_tr"),
+                    "analysis_id": view.get("analysis_id"),
+                    "seconds": float(seconds),
+                }
+            )
+            return view
+        kind = str(final.get("error") or "Error")
+        message = str(final.get("message") or "")
+        line = f"The analysis stopped ({kind})" + (f": {message}" if message else ".")
+        self.console.print(Text(line, style="bad"))
+        self.history.append(
+            {
+                "question": question,
+                "outcome": None,
+                "outcome_tr": f"Stopped ({kind})",
+                "analysis_id": None,
+                "seconds": float(seconds),
+            }
+        )
+        return None
+
+    # --- the human review ----------------------------------------------------------------
+    def _say(self, text: str, style: str = "") -> None:
+        self.console.print(Text(text, style=style))
+
+    def _reason(self) -> str | None:
+        """The reviewer's reason; None when the review is abandoned (Ctrl+C / Ctrl+D)."""
+        while True:
+            try:
+                reason = self.read_line(REASON_PROMPT).strip()
+            except (KeyboardInterrupt, EOFError):
+                return None
+            if reason:
+                return reason
+            self._say(
+                "A reason is required; the decision log does not record a decision without one.",
+                "bad",
+            )
+
+    def review_last(self) -> None:
+        """Ask for ACCEPT / MODIFY / REJECT on the last analysis and record it (as the page)."""
+        view = self.last_view
+        if view is None:
+            self._say("No analysis yet. Ask a question first.", "muted")
+            return
+        analysis_id = view.get("analysis_id")
+        if not view.get("reviewable", True) or not isinstance(analysis_id, str):
+            self._say("This analysis cannot be reviewed: the model was unavailable.", "muted")
+            return
+        prompt = PLAIN_REVIEW_PROMPT if self.plain else REVIEW_PROMPT
+        try:
+            key = str(self.read_key(prompt, REVIEW_KEYS) or "").strip().lower()[:1]
+        except (KeyboardInterrupt, EOFError):
+            key = "s"
+        verdict = VERDICT_OF_KEY.get(key)
+        if verdict is None:
+            self._say("Review skipped.", "muted")
+            return
+        reason = ACCEPT_REASON if verdict == "ACCEPT" else self._reason()
+        if reason is None:
+            self._say("Review skipped.", "muted")
+            return
+        if self._record(analysis_id, verdict, reason):
+            ui_view.apply_review(view, (verdict, reason))
+            self._say(f"Recorded: {verdict}", "ok")
+
+    def _record(self, analysis_id: str, verdict: str, reason: str) -> bool:
+        with self.runner.exclusive() as ok:  # as the page: never while a job runs
+            if not ok:
+                self._say("An analysis is running; review again when it has finished.", "bad")
+                return False
+            try:
+                conn = self.store()
+            except sqlite3.OperationalError:
+                self._say(DB_BUSY, "bad")
+                return False
+            try:
+                review.record_review(analysis_id, verdict, reason, conn)
+            except KeyError:
+                self._say(
+                    "This analysis was not found in the records; the decision was not saved.",
+                    "bad",
+                )
+                return False
+            except ValueError as exc:
+                self._say(f"The decision was not saved: {exc}", "bad")
+                return False
+            except sqlite3.OperationalError:
+                self._say(DB_BUSY, "bad")
+                return False
+            finally:
+                conn.close()
+        return True
+
+
+# --- slash commands ------------------------------------------------------------------------------
+def _basic_dispatch(session: CliSession, line: str) -> bool:
+    """Until ``cli.commands`` exists: ``/quit`` and ``/review``; anything else is unknown."""
+    name = line.split()[0].lower()
+    if name in ("/quit", "/exit"):
+        return False
+    if name == "/review":
+        session.review_last()
+        return True
+    session.console.print(Text(UNKNOWN_COMMAND, style="muted"))
+    return True
+
+
+def dispatch(session: CliSession, line: str) -> bool:
+    """Run a slash command; False means quit."""
+    if importlib.util.find_spec("bist_harness.cli.commands") is None:
+        return _basic_dispatch(session, line)
+    commands = importlib.import_module("bist_harness.cli.commands")
+    return bool(commands.dispatch(session, line))

@@ -1,29 +1,198 @@
 """CSE-481 Engineering Economics — Educational use only. Not investment advice.
 
-``bist`` entry point. For now a stub that prints the logo; the splash and the interactive
-session are built on top of this in later tasks.
+``bist`` (and ``python -m bist_harness.cli``): the BIST Harness in the terminal. The same
+options, model sources and harness run as the web UI (``python -m bist_harness.ui``); the
+model address stays in the environment and is never printed, only its source label.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Sequence
 
+from rich.console import Console
+
+from bist_harness import demo
+from bist_harness.cli import render
+from bist_harness.cli.app import CliSession
+from bist_harness.cli.theme import theme_for
+from bist_harness.config import REPO_ROOT, Settings
+from bist_harness.eval import run_eval
+from bist_harness.harness import model_card, session
+from bist_harness.harness.machine import HARNESS_VERSION
+from bist_harness.llm.client import OllamaClient
+from bist_harness.storage import db
+from bist_harness.ui import labels
+from bist_harness.ui.__main__ import _last_price_date, _valid_date, make_probe
+from bist_harness.ui.jobs import JobRunner
+from bist_harness.ui.models import LOCAL_OLLAMA_URL, ModelChoice, Source
+
+HISTORY_PATH = REPO_ROOT / "runs" / "cli-history"  # runs/ is outside git
+
+
+def _utf8_streams() -> None:
+    """UTF-8 out and err where the stream allows it; unencodable characters become ``?``."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):  # a replaced or detached stream
+            pass
+
+
+def _isatty(stream) -> bool:
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _one_key(prompt: str, keys: str, *, input=None, output=None) -> str:  # noqa: A002
+    """One key press from ``keys`` (other keys are ignored); Ctrl+C / Ctrl+D raise."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.key_binding import KeyBindings
+
+    bindings = KeyBindings()
+
+    @bindings.add("<any>")
+    def _ignore(event) -> None:  # neither typed nor accepted
+        pass
+
+    for key in keys:
+
+        @bindings.add(key)
+        def _pick(event, key=key) -> None:
+            event.app.exit(result=key)
+
+    @bindings.add("c-c")
+    def _interrupt(event) -> None:
+        event.app.exit(exception=KeyboardInterrupt)
+
+    @bindings.add("c-d")
+    def _eof(event) -> None:
+        event.app.exit(exception=EOFError)
+
+    return PromptSession(key_bindings=bindings, input=input, output=output).prompt(prompt)
+
+
+def _terminal_input(cli: CliSession):
+    """``read_line`` and ``read_key`` on a real console (prompt_toolkit, history file)."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.history import FileHistory
+
+    completer = None
+    try:
+        from bist_harness.cli import commands  # Task 4: the slash commands and completion
+    except ImportError:
+        commands = None
+    make_completer = getattr(commands, "make_completer", None)
+    if callable(make_completer):
+        completer = make_completer(cli)
+    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    prompt_session = PromptSession(history=FileHistory(str(HISTORY_PATH)), completer=completer)
+    return prompt_session.prompt, _one_key
+
+
+def _piped_key(prompt: str, keys: str) -> str:
+    return input(prompt).strip().lower()[:1]
+
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="bist", description="BIST Harness terminal")
+    parser = argparse.ArgumentParser(prog="bist", description="BIST Harness in the terminal")
+    parser.add_argument("--today", default=labels.DEFAULT_TODAY, help="reference date YYYY-MM-DD")
+    parser.add_argument("--model", default=None, help="model tag (default: BIST_LLM_MODEL)")
+    parser.add_argument("--constrained-tools", action="store_true")
+    parser.add_argument(
+        "--lock-model",
+        action="store_true",
+        help="presentation: the model cannot be switched from the session",
+    )
     parser.add_argument("--no-color", action="store_true", help="plain text, ASCII logo")
+    parser.add_argument("--ask", metavar="QUESTION", help="ask one question, print the answer")
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if not _valid_date(args.today):
+        print("error: --today must be a date as YYYY-MM-DD", file=sys.stderr)
+        return 2
 
-    from bist_harness.cli import logo
+    _utf8_streams()
+    color = not args.no_color and _isatty(sys.stdout)
+    console = Console(
+        theme=theme_for(color),
+        color_system="auto" if color else None,
+        highlight=False,
+        emoji=False,
+    )
 
-    lines = list(logo.ASCII_LOGO) if args.no_color else logo.render()
-    try:
-        print("\n".join(lines))
-    except UnicodeEncodeError:  # console without UTF-8: fall back to plain ASCII
-        print("\n".join(logo.ASCII_LOGO))
-    return 0
+    # The model and run wiring of ui/__main__.py:main, duplicated on purpose (ui/* is not
+    # changed); keep the two in step.
+    settings = Settings.from_env()
+    client = demo._make_client(args.model)
+    probe_client = OllamaClient(
+        settings.llm_base_url, client.model, timeout_s=5.0, api=settings.llm_api
+    )
+    choice = ModelChoice(
+        [
+            Source("remote", "Remote machine", settings.llm_base_url, settings.llm_api),
+            Source("local", "This computer", LOCAL_OLLAMA_URL, "ollama"),
+        ],
+        "remote",
+        client.model,
+        client_factory=OllamaClient,
+    )
+    constrained = args.constrained_tools
+
+    def run(question, observer):
+        conn = db.connect(session._store_path())  # a connection per job thread
+        try:
+            return demo.run_question(
+                question,
+                client=choice.client(),  # the model chosen when the job starts
+                conn=conn,
+                call_tool=run_eval._server_call_tool,
+                today=args.today,
+                constrained_tools=constrained,
+                observer=observer,
+            )
+        finally:
+            conn.close()
+
+    data_until = _last_price_date()
+    runner = JobRunner(run, today=args.today, data_until=data_until)
+
+    with console.status("Checking the model…") if color else contextlib.nullcontext():
+        state = make_probe(probe_client, client.model, settings.llm_api)()
+    console.print(
+        render.splash(
+            render.SplashInfo(
+                model=client.model,
+                source_label=choice.source_label(choice.current()[0]),
+                delivered=client.model.removesuffix(":latest") == model_card.DEPLOYED_TAG,
+                model_state=state,
+                today=args.today,
+                data_until=data_until,
+                harness_version=HARNESS_VERSION,
+                locked=args.lock_model,
+                color=color,
+            )
+        )
+    )
+
+    cli = CliSession(
+        console,
+        runner=runner,
+        models=choice,
+        today=args.today,
+        locked=args.lock_model,
+        store=lambda: db.connect(session._store_path()),
+        read_line=input,
+        read_key=_piped_key,
+    )
+    if args.ask is not None:
+        return 0 if cli.ask(args.ask) is not None else 1
+    if _isatty(sys.stdin) and _isatty(sys.stdout):
+        cli.read_line, cli.read_key = _terminal_input(cli)
+    return cli.run()
 
 
 if __name__ == "__main__":
