@@ -15,7 +15,8 @@ files written are ``/export`` (only inside the repository) and the chart PNGs of
 cards' ``chart`` dicts) with ``cli.charts``; it adds nothing to the answer. The Sixel image is
 written straight to the terminal stream (Rich would wrap it), only when the terminal can show
 it; a piped or ``--no-color`` session gets the plain file path and no escape sequence at all.
-``cli.charts`` loads matplotlib, so it is imported only when a chart is needed.
+The same code path draws the main chart under an answer (``chart_after_answer``, called by
+``cli.app``). ``cli.charts`` loads matplotlib, so it is imported only when a chart is drawn.
 """
 
 from __future__ import annotations
@@ -364,19 +365,32 @@ def _export_cmd(session: CliSession, args: list[str]) -> None:
 
 
 # --- /chart --------------------------------------------------------------------------------------
-def drawable_charts(view: dict | None) -> list[tuple[int, dict]]:
-    """The evidence card charts ``/chart <n>`` draws, numbered from 1: ``cli.charts``'s
-    drawable kinds, without a ``return_pair`` of fewer than two bars (the web page merges the
-    pair into the first card, so the second one is not a chart of its own)."""
-    if not view or not view.get("cards"):
-        return []
-    from bist_harness.cli import charts as cli_charts  # matplotlib: only when needed
+# ``cli.charts.DRAWABLE_KINDS``, repeated here so that counting the evidence charts never loads
+# matplotlib (a test keeps the two equal).
+DRAWABLE_KINDS = frozenset(
+    {
+        "sector_bars",
+        "weekday_bars",
+        "backtest_bars",
+        "quarter_reaction",
+        "return_pair",
+        "reversal_split",
+    }
+)
 
-    kept = [
-        chart
-        for _, chart in cli_charts.drawable_cards(view)
-        if not (chart.get("kind") == "return_pair" and len(chart.get("bars") or []) < 2)
-    ]
+
+def drawable_charts(view: dict | None) -> list[tuple[int, dict]]:
+    """The evidence card charts ``/chart <n>`` draws, numbered from 1: the drawable kinds,
+    without a ``return_pair`` of fewer than two bars (the web page merges the pair into the
+    first card, so the second one is not a chart of its own). Reads the view only."""
+    kept = []
+    for card in (view or {}).get("cards") or []:
+        chart = card.get("chart") if isinstance(card, dict) else None
+        if not isinstance(chart, dict) or chart.get("kind") not in DRAWABLE_KINDS:
+            continue
+        if chart.get("kind") == "return_pair" and len(chart.get("bars") or []) < 2:
+            continue
+        kept.append(chart)
     return list(enumerate(kept, start=1))
 
 
@@ -398,18 +412,6 @@ def _series(session: CliSession, analysis: Analysis | None) -> dict | None:
     return ui_series.build_series(analysis, today=session.today)
 
 
-def has_chart(session: CliSession, view: dict | None) -> bool:
-    """True when ``/chart`` has something to draw for ``view`` (the hint under the answer)."""
-    if not view:
-        return False
-    if drawable_charts(view):
-        return True
-    analysis_id = view.get("analysis_id")
-    if not isinstance(analysis_id, str) or not analysis_id:
-        return False
-    return _series(session, _stored(session, analysis_id)) is not None
-
-
 def _chart_path(analysis_id: str, name: str) -> Path:
     """``runs/cli-charts/<analysis_id>-<name>.png``; the id is reduced to safe file-name
     characters, so the PNG never lands outside the chart folder."""
@@ -419,8 +421,10 @@ def _chart_path(analysis_id: str, name: str) -> Path:
 
 def _sixel_allowed(session: CliSession) -> bool:
     """Sixel only in colour, and only with ``--images sixel`` or (``auto``) a terminal stream
-    in a Windows Terminal session (``WT_SESSION``). Piped and ``--no-color``: never."""
-    if session.plain:
+    in a Windows Terminal session (``WT_SESSION``) that is not VS Code's terminal (which
+    inherits ``WT_SESSION`` when started from Windows Terminal). Piped, ``--no-color`` and a
+    legacy Windows console (no VT, the DCS would print as text): never."""
+    if session.plain or getattr(session.console, "legacy_windows", False):
         return False
     mode = getattr(session, "images", "auto")
     if mode == "sixel":
@@ -431,7 +435,8 @@ def _sixel_allowed(session: CliSession) -> bool:
         tty = bool(session.console.file.isatty())
     except (AttributeError, ValueError, OSError):
         tty = False
-    return tty and bool(os.environ.get("WT_SESSION"))
+    in_wt = bool(os.environ.get("WT_SESSION")) and os.environ.get("TERM_PROGRAM") != "vscode"
+    return tty and in_wt
 
 
 def _show(session: CliSession, path: Path) -> None:
@@ -458,11 +463,53 @@ def _show(session: CliSession, path: Path) -> None:
     session.console.print(link)
 
 
-def _draw(session: CliSession, draw: Callable[[], Path]) -> Path:
+def _draw(session: CliSession, path: Path, draw: Callable[[], object]) -> Path:
+    """Draw the PNG at ``path``. The earlier PNG of that name goes first, so a failed redraw
+    never leaves an older chart behind under the current name."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
     if session.plain:
-        return draw()
-    with session.console.status("Drawing the chart…"):
-        return draw()
+        draw()
+    else:
+        with session.console.status("Drawing the chart…"):
+            draw()
+    return path
+
+
+def _main_png(session: CliSession, analysis_id: str, series: dict) -> Path:
+    from bist_harness.cli import charts as cli_charts  # matplotlib: only when drawing
+
+    path = _chart_path(analysis_id, "main")
+    return _draw(session, path, lambda: cli_charts.main_png(series, path))
+
+
+def show_main(session: CliSession, analysis_id: str, series: dict) -> None:
+    """Draw and show the main chart: the one code path of ``/chart`` and of the chart that
+    follows an answer."""
+    _show(session, _main_png(session, analysis_id, series))
+
+
+def chart_after_answer(session: CliSession, view: dict | None) -> None:
+    """After an answer (``cli.app``): the main chart, drawn exactly as ``/chart`` draws it, when
+    the analysis has one; with ``--images off`` the ``/chart`` hint instead. Evidence charts
+    are never drawn here, only counted in one line. An answer without a chart prints nothing.
+    Errors are left to the caller, which prints one line."""
+    if not view:
+        return
+    analysis_id = view.get("analysis_id")
+    series = None
+    if isinstance(analysis_id, str) and analysis_id:
+        series = _series(session, _stored(session, analysis_id))
+    if series is not None:
+        if getattr(session, "images", "auto") == "off":
+            _say(session, cli_app.CHART_HINT, "muted")
+        else:
+            show_main(session, analysis_id, series)
+    cards = len(drawable_charts(view))
+    if cards:
+        more = "more " if series is not None else ""
+        noun = "chart" if cards == 1 else "charts"
+        _say(session, f"/chart list for {cards} {more}{noun}", "muted")
 
 
 def _chart_list(session: CliSession, series: dict | None, cards: list[tuple[int, dict]]) -> None:
@@ -495,30 +542,62 @@ def _open_png(path: Path) -> None:
         webbrowser.open(path.resolve().as_uri())
 
 
+def _of_analysis(path: Path | None, analysis_id: str) -> bool:
+    """True when ``path`` is an existing chart PNG of ``analysis_id`` (main or numbered)."""
+    if path is None:
+        return False
+    path = Path(path)
+    main = _chart_path(analysis_id, "main")
+    safe = main.name.removesuffix("-main.png")
+    named = re.fullmatch(re.escape(safe) + r"-(main|\d+)\.png", path.name) is not None
+    return named and path.parent == main.parent and path.exists()
+
+
+def _chart_open(session: CliSession) -> None:
+    """The last drawn PNG of the current analysis in the default viewer; when none was drawn
+    for it yet, its main chart is drawn first (never an earlier analysis's PNG)."""
+    analysis_id = _last_id(session)
+    if analysis_id is None:
+        return
+    path = getattr(session, "last_chart", None)
+    if not _of_analysis(path, analysis_id):
+        series = _series(session, _stored(session, analysis_id))
+        if series is None:
+            if drawable_charts(session.last_view):
+                _say(session, "No price chart; draw one with /chart <n> first.", "muted")
+            else:
+                _say(session, NO_CHART, "muted")
+            return
+        path = _main_png(session, analysis_id, series)
+        session.last_chart = path
+    _open_png(Path(path))
+    _say(session, f"Opened {_shown_path(Path(path))}", "muted")
+
+
+def _is_number(word: str) -> bool:
+    """Plain decimal digits (not ``²``), short enough for ``int``."""
+    return word.isdecimal() and len(word) <= 6
+
+
 def _chart(session: CliSession, args: list[str]) -> None:
     """``/chart`` the main chart, ``/chart <n>`` an evidence chart, ``/chart list``,
-    ``/chart open`` (the last drawn PNG in the default viewer)."""
+    ``/chart open`` (the current analysis's last drawn PNG in the default viewer)."""
     view = session.last_view
     if view is None:
         _say(session, NO_ANALYSIS, "muted")
         return
     word = args[0].lower() if args else ""
     if word == "open":
-        last = getattr(session, "last_chart", None)
-        if last is None or not Path(last).exists():
-            _say(session, "No chart drawn yet. Type /chart first.", "muted")
-            return
-        _open_png(Path(last))
-        _say(session, f"Opened {_shown_path(Path(last))}", "muted")
+        _chart_open(session)
         return
-    if word and word != "list" and not word.isdigit():
+    if word and word != "list" and not _is_number(word):
         _say(session, "Usage: /chart, /chart <n>, /chart list or /chart open", "muted")
         return
     analysis_id = _last_id(session)
     if analysis_id is None:
         return
     cards = drawable_charts(view)
-    if word.isdigit():
+    if _is_number(word):
         if not cards:
             _say(session, "This analysis has no evidence charts.", "muted")
             return
@@ -530,11 +609,10 @@ def _chart(session: CliSession, args: list[str]) -> None:
             return
         analysis = _stored(session, analysis_id)
         snapshot = analysis.snapshot_id if analysis is not None else None
-        from bist_harness.cli import charts as cli_charts
+        from bist_harness.cli import charts as cli_charts  # matplotlib: only when drawing
 
         path = _chart_path(analysis_id, str(number))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _draw(session, lambda: cli_charts.card_png(found[number], path, snapshot_id=snapshot))
+        _draw(session, path, lambda: cli_charts.card_png(found[number], path, snapshot_id=snapshot))
         _show(session, path)
         return
     series = _series(session, _stored(session, analysis_id))
@@ -547,12 +625,7 @@ def _chart(session: CliSession, args: list[str]) -> None:
         else:
             _say(session, NO_CHART, "muted")
         return
-    from bist_harness.cli import charts as cli_charts
-
-    path = _chart_path(analysis_id, "main")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _draw(session, lambda: cli_charts.main_png(series, path))
-    _show(session, path)
+    show_main(session, analysis_id, series)
 
 
 def _facts(session: CliSession, args: list[str]) -> None:

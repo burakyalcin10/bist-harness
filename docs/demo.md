@@ -95,12 +95,15 @@ Seçenekler:
 - `--lock-model`: oturumdan model değiştirilemez (K-148).
 - `--no-color`: düz metin, ASCII logo. Çıktı boruya ya da dosyaya gidiyorsa (TTY değilse) renk
   ve renkli logo zaten kapalıdır.
-- `--ask "SORU"`: tek soru sorar, cevabı yazdırır ve çıkar; inceleme sorulmaz.
-- `--images auto|sixel|link|off`: `/chart` grafiğinin nasıl gösterileceği (varsayılan `auto`).
-  `auto`: Sixel resmi yalnız renk açıkken, çıktı terminale giderken ve Windows Terminal
-  oturumunda (`WT_SESSION`) çizilir; yoksa yalnız bağlantı ve yol. `sixel`: resmi zorlar
-  (renk açıksa). `link`: resim yok, yalnız bağlantı ve yol. `off`: resim ve bağlantı yok, PNG
-  yine yazılır ve yolu basılır.
+- `--ask "SORU"`: tek soru sorar, cevabı yazdırır ve çıkar; inceleme sorulmaz, grafik
+  çizilmez.
+- `--images auto|sixel|link|off`: cevabın altındaki ve `/chart` grafiğinin nasıl gösterileceği
+  (varsayılan `auto`). `auto`: Sixel resmi yalnız renk açıkken, çıktı terminale giderken,
+  Windows Terminal oturumunda (`WT_SESSION`) ve terminal VS Code değilken çizilir; yoksa yalnız
+  bağlantı ve yol. `sixel`: resmi zorlar (renk açıksa; eski Windows konsolunda yine de
+  gönderilmez). `link`: resim yok, yalnız bağlantı ve yol. `off`: cevabın altında grafik
+  çizilmez, yerine "/chart to see the chart" ipucu çıkar; elle `/chart` PNG'yi yine yazar ve
+  yalnız yolunu basar.
 
 Çıkış kodları: 0 normal çıkış (ya da `--ask` cevap verdi), 1 `--ask` çalışması hatayla bitti,
 2 geçersiz `--today` (YYYY-MM-DD olmalı), 130 başlangıçta Ctrl+C.
@@ -128,7 +131,7 @@ Boruyla deneme gerekiyorsa PowerShell 7 ya da Windows Terminal'de Git Bash kulla
 | `/help` | komut listesi |
 | `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap (dar terminalde her çağrı ayrı blok) |
 | `/evidence` | son cevabın kanıtı: etiket, tür, cümle |
-| `/chart [n\|list\|open]` | son analizin fiyat grafiği; `n` ile n'inci kanıt grafiği; `list` çizilebilir grafikleri listeler; `open` son çizilen PNG'yi varsayılan görüntüleyicide açar |
+| `/chart [n\|list\|open]` | son analizin fiyat grafiği; `n` ile n'inci kanıt grafiği; `list` çizilebilir grafikleri listeler; `open` son analizin son çizilen PNG'sini varsayılan görüntüleyicide açar (henüz çizilmemişse önce ana grafiği çizer) |
 | `/review` | son analizi kabul et, değiştir ya da reddet |
 | `/replay` | son analizi yeniden oynat: MATCH ya da MISMATCH ve farklar |
 | `/model [<kaynak> <model>]` | model kaynaklarını ve modelleri listeler; argümanla modeli değiştirir (`--lock-model` ile kapalı) |
@@ -145,15 +148,22 @@ Var olan bir dosyanın üzerine yazmaz; tek istisna `runs/cli-exports/` altında
 (aynı analizi yeniden dışa aktarmak onu değiştirebilir). Soru geçmişi (ok tuşları) `runs/cli-history`
 dosyasında tutulur; `runs/` git dışındadır.
 
-Grafikler (`/chart`, K-157): analizin grafiği varsa cevap panelinin altında "/chart to see the
-chart" ipucu çıkar; grafik soru akışına kendiliğinden eklenmez. Grafikler web arayüzünün kendi
+Grafikler (`/chart`, K-157): analizin ana (fiyat) grafiği varsa her cevaptan sonra cevap
+panelinin hemen altında kendiliğinden çizilir; `/chart` yazmaya gerek yoktur, çıktı `/chart`
+ile aynıdır. Önce cevap basılır, sonra grafik, en son inceleme sorusu; grafik çizilemezse tek
+soluk satır çıkar ("The chart could not be drawn (…)"), cevap etkilenmez. Kanıt grafikleri
+kendiliğinden çizilmez; varsa tek satır çıkar: "/chart list for N more charts". `--images off`
+ile kendiliğinden çizim yoktur, yerine "/chart to see the chart" ipucu çıkar. `--ask` kipinde
+grafik de ipucu da yoktur. Grafikler web arayüzünün kendi
 gösterim verisinden çizilir (fiyat grafiği `ui.series.build_series`, kanıt grafikleri kanıt
 kartlarının çubuk/seri türleri); cevaba sayı eklemez, cevabı değiştirmez. PNG
 `runs/cli-charts/<analysis_id>-main.png` (fiyat grafiği) ya da `<analysis_id>-<n>.png` (kanıt
 grafiği) olarak yazılır; aynı grafik yeniden çizilince kendi dosyasının üzerine yazar. Windows
 Terminal'de resim terminalin içinde (Sixel) görünür; altındaki "↗ Click to expand (full-size
-PNG)" bağlantısı Ctrl+tık ile tam boy PNG'yi açar, `/chart open` aynı şeyi klavyeden yapar.
-Sixel desteklemeyen terminalde (klasik konsol, VS Code terminali) yalnız bağlantı ve yol
+PNG)" bağlantısı Ctrl+tık ile tam boy PNG'yi açar, `/chart open` aynı şeyi klavyeden yapar
+(son analizin PNG'si; o analiz için henüz çizilmemişse önce ana grafiği çizer). Grafik renkleri
+web arayüzünün grafik renkleridir (açık zemin). Sixel desteklemeyen terminalde (klasik konsol,
+VS Code terminali, WT'den açılmış olsa bile) yalnız bağlantı ve yol
 basılır; boruya giden ya da `--no-color` çıktıda kaçış dizisi yoktur, yalnız
 `Chart saved: runs/cli-charts/<dosya>` satırı basılır. Grafiği olmayan analizde (ret, kapsam
 dışı, model ulaşılamadı) `/chart` tek satır yazar: "No chart for this analysis."

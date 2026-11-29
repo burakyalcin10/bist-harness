@@ -46,7 +46,9 @@ BUSY = "An analysis is already running; wait for it to finish."
 DB_BUSY = "The database is busy, try again shortly."
 UNKNOWN_COMMAND = "Unknown command. Type /help."
 TOO_LONG = f"The question is too long: at most {MAX_QUESTION} characters, as on the web page."
-CHART_HINT = "/chart to see the chart"
+CHART_HINT = "/chart to see the chart"  # under the answer with ``--images off``
+CHART_FAILED = "The chart could not be drawn"
+CHART_SKIPPED = "Chart skipped."
 
 
 class CliSession:
@@ -121,8 +123,9 @@ class CliSession:
                 self._say(f"The question failed ({detail})", "bad")
 
     # --- one question --------------------------------------------------------------------
-    def ask(self, question: str) -> dict | None:
-        """Run one question with live steps; the finished view, or None when it stopped."""
+    def ask(self, question: str, *, charts: bool = True) -> dict | None:
+        """Run one question with live steps; the finished view, or None when it stopped.
+        ``charts``: draw the main chart under the answer (``bist --ask`` passes False)."""
         if len(question) > MAX_QUESTION:  # the web page's limit (ui.server)
             self._say(TOO_LONG, "bad")
             return None
@@ -172,7 +175,7 @@ class CliSession:
             self.console.print()
             self.console.print(render.answer_panel(view))
             self.last_view = view
-            self._chart_hint(view)
+            self.last_chart = None  # ``/chart open`` never opens an earlier analysis's PNG
             self.history.append(
                 {
                     "question": question,
@@ -182,6 +185,8 @@ class CliSession:
                     "seconds": float(seconds),
                 }
             )
+            if charts:
+                self._chart_after(view)
             return view
         kind = str(final.get("error") or "Error")
         message = str(final.get("message") or "")
@@ -198,16 +203,19 @@ class CliSession:
         )
         return None
 
-    def _chart_hint(self, view: dict) -> None:
-        """``/chart to see the chart`` under the answer when the analysis has a chart; decided
-        once per answer. Any failure only leaves the hint out."""
+    def _chart_after(self, view: dict) -> None:
+        """The main chart under the answer, as ``/chart`` draws it (``--images off``: the
+        ``/chart`` hint). Runs after the answer is printed and recorded; any failure is one
+        muted line, never a traceback."""
         try:
             commands = importlib.import_module("bist_harness.cli.commands")
-            shown = bool(commands.has_chart(self, view))
-        except (Exception, KeyboardInterrupt):  # noqa: BLE001 - a hint is never an error
-            return
-        if shown:
-            self._say(CHART_HINT, "muted")
+            commands.chart_after_answer(self, view)
+        except KeyboardInterrupt:
+            self._say(CHART_SKIPPED, "muted")
+        except Exception as exc:  # noqa: BLE001 - the chart never breaks the answer
+            failure = _failure(exc)  # any address taken out
+            detail = f"{failure['error']}: {failure['message']}".rstrip(": ")
+            self._say(f"{CHART_FAILED} ({detail})", "muted")
 
     def _terminal(self, job_id: str) -> dict:
         """The finished job's terminal event, read again from the start (a safety net)."""

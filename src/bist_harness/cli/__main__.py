@@ -178,7 +178,10 @@ def _main(argv: Sequence[str] | None) -> int:
         "--images",
         choices=("auto", "sixel", "link", "off"),
         default="auto",
-        help="/chart: auto (Sixel image in Windows Terminal), sixel, link or off (path only)",
+        help=(
+            "charts under answers and /chart: auto (Sixel image in Windows Terminal), sixel, "
+            "link, or off (no chart under answers; /chart prints the path only)"
+        ),
     )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if not _valid_date(args.today):
@@ -261,7 +264,7 @@ def _main(argv: Sequence[str] | None) -> int:
         images=args.images,
     )
     if args.ask is not None:
-        return 0 if cli.ask(args.ask) is not None else 1
+        return 0 if cli.ask(args.ask, charts=False) is not None else 1  # no chart, no hint
     if _isatty(sys.stdin) and _isatty(sys.stdout):
         cli.read_line, cli.read_key, cli.read_reason = _terminal_input(cli)
     return cli.run()

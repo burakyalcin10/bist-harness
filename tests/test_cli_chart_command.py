@@ -2,7 +2,8 @@
 
 ``/chart`` in the terminal session: the PNG under ``runs/cli-charts``, the Sixel image only in
 a Windows Terminal session (or when forced), the click-to-expand link in colour mode and the
-plain path when piped or ``--no-color``; the hint under the answer; completion; ``--images``.
+plain path when piped or ``--no-color``; the main chart drawn under each answer (the hint with
+``--images off``, nothing in ``--ask``); ``/chart open``; completion; ``--images``.
 No real console or model: recording consoles over string buffers (one that says it is a TTY),
 ``WT_SESSION`` set or removed per test, small PNGs in place of the matplotlib drawings except
 in one end-to-end test that draws a real main chart from ``ui.series.build_series``.
@@ -415,17 +416,129 @@ def opened(monkeypatch):
 def test_chart_open_opens_the_last_png(tmp_path, repo, drawn, with_series, opened):  # noqa: F811
     s, console, path = _session(tmp_path, view=_view(cards=CARDS))
     _store(path)
-    commands.dispatch(s, "/chart open")
-    assert opened == []
-    assert "/chart" in _lines(console)[-1]  # nothing drawn yet: says how
-    commands.dispatch(s, "/chart")
+    commands.dispatch(s, "/chart open")  # nothing drawn yet: the main chart first
+    assert len(opened) == 1
+    assert opened[0].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-main.png")
     commands.dispatch(s, "/chart 1")
     commands.dispatch(s, "/chart open")
+    assert len(opened) == 2
+    assert opened[1].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-1.png")
+
+
+def test_chart_open_draws_the_current_analysis_first(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    opened,
+):
+    s, console, path = _session(tmp_path, view=_view())
+    _store(path)
+    _store(path, "AN-chart00002")
+    commands.dispatch(s, "/chart")  # the first analysis's PNG
+    s.last_view = _view(analysis_id="AN-chart00002")  # a newer analysis, nothing drawn yet
+    commands.dispatch(s, "/chart open")
     assert len(opened) == 1
-    assert opened[0].replace("\\", "/").endswith(f"runs/cli-charts/{AID}-1.png")
+    assert opened[0].replace("\\", "/").endswith("runs/cli-charts/AN-chart00002-main.png")
+    assert [c[0] for c in drawn] == ["main", "main"]
+    assert "AN-chart00002-main.png" in _lines(console)[-1]
 
 
-# --- the hint under the answer -------------------------------------------------------------------
+def test_chart_open_without_a_price_chart_is_one_line(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+    opened,
+):
+    s, console, path = _session(tmp_path, view=_view(cards=CARDS))
+    _store(path)
+    commands.dispatch(s, "/chart open")
+    assert opened == [] and drawn == []
+    lines = _lines(console)
+    assert len(lines) == 1 and "/chart" in lines[0]
+
+
+# --- review fixes: terminals, numbers, no matplotlib for counting, redraws -----------------------
+def test_vscode_terminal_gets_the_link_not_sixel(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    wt,
+    monkeypatch,
+):
+    monkeypatch.setenv("TERM_PROGRAM", "vscode")  # WT_SESSION inherited by VS Code
+    s, console, path = _session(tmp_path, color=True, tty=True, view=_view())
+    _store(path)
+    commands.dispatch(s, "/chart")
+    raw = _raw(console)
+    assert "\x1bP" not in raw and LINK in raw
+
+
+@pytest.mark.parametrize("images", ["auto", "sixel"])
+def test_legacy_windows_console_never_gets_sixel(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    wt,
+    images,
+):
+    s, console, path = _session(tmp_path, color=True, tty=True, images=images, view=_view())
+    console.legacy_windows = True  # a classic conhost window: the DCS would print as text
+    _store(path)
+    commands.dispatch(s, "/chart")
+    assert "\x1bP" not in _raw(console)
+
+
+@pytest.mark.parametrize("word", ["²", "1" * 5000])
+def test_chart_with_a_non_decimal_number_is_the_usage_line(
+    tmp_path,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+    word,
+):
+    s, console, path = _session(tmp_path, view=_view(cards=CARDS))
+    _store(path)
+    commands.dispatch(s, f"/chart {word}")
+    lines = _lines(console)
+    assert len(lines) == 1 and lines[0].startswith("Usage: /chart")
+    assert drawn == []
+
+
+def test_counting_card_charts_does_not_import_matplotlib(tmp_path, monkeypatch):
+    import sys
+
+    import bist_harness.cli
+
+    monkeypatch.delattr(bist_harness.cli, "charts")  # so "from cli import charts" really imports
+    monkeypatch.setitem(sys.modules, "bist_harness.cli.charts", None)  # any import would fail
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    assert [n for n, _ in commands.drawable_charts(_view(cards=CARDS))] == [1, 2, 3]
+
+
+def test_drawable_kinds_match_the_drawing_module():
+    assert commands.DRAWABLE_KINDS == cli_charts.DRAWABLE_KINDS
+
+
+def test_failed_redraw_leaves_no_stale_png(tmp_path, repo, drawn, with_series, monkeypatch):  # noqa: F811
+    s, console, path = _session(tmp_path, view=_view())
+    _store(path)
+    commands.dispatch(s, "/chart")
+    assert _png(repo).exists()
+
+    def broken(series, path):
+        raise RuntimeError("drawing failed")
+
+    monkeypatch.setattr(cli_charts, "main_png", broken)
+    commands.dispatch(s, "/chart")
+    assert not _png(repo).exists()
+    assert _lines(console)[-1].startswith("/chart failed (RuntimeError")
+
+
+# --- the chart after the answer ------------------------------------------------------------------
 def _answer_view(cards):
     def build(a, *, today, review=None, data_until=None):
         return {
@@ -446,7 +559,7 @@ def _answer_view(cards):
     return build
 
 
-def _asking(tmp_path, monkeypatch, cards):
+def _asking(tmp_path, monkeypatch, cards, *, color=False, tty=False, images="auto", reader=None):
     path = tmp_path / "store.sqlite"
 
     def run(question, observer):
@@ -467,7 +580,7 @@ def _asking(tmp_path, monkeypatch, cards):
         return a
 
     monkeypatch.setattr(jobs.view, "build_view", _answer_view(cards))
-    console = _console(color=False, tty=False)
+    console = _console(color=color, tty=tty)
     s = app.CliSession(
         console,
         runner=jobs.JobRunner(run, today=TODAY),
@@ -475,42 +588,190 @@ def _asking(tmp_path, monkeypatch, cards):
         today=TODAY,
         locked=False,
         store=lambda: db.connect(path),
-        read_line=_reader([]),
+        read_line=reader or _reader([]),
         read_key=_reader([]),
+        images=images,
     )
     return s, console
 
 
-def test_hint_when_a_card_chart_exists(tmp_path, monkeypatch, no_series):
-    s, console = _asking(tmp_path, monkeypatch, CARDS)
-    assert s.ask("How did THYAO do?") is not None
-    lines = _lines(console)
-    assert lines[-1] == app.CHART_HINT == "/chart to see the chart"
+ANSWER = "THYAO rose over the period"
 
 
-def test_hint_when_the_price_chart_exists(tmp_path, monkeypatch, with_series):
+def test_main_chart_is_drawn_after_the_answer(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
     s, console = _asking(tmp_path, monkeypatch, [])
-    s.ask("How did THYAO do?")
-    assert _lines(console)[-1] == app.CHART_HINT
+    assert s.ask("How did THYAO do?") is not None
+    out = console.export_text()
+    assert out.splitlines()[-1] == f"Chart saved: runs/cli-charts/{AID}-main.png"
+    assert out.index(ANSWER) < out.index("Chart saved")  # the answer first
+    assert [c[0] for c in drawn] == ["main"] and _png(repo).exists()
     assert with_series == [(AID, TODAY)]  # computed once
+    assert app.CHART_HINT not in out
+    assert s.last_chart == _png(repo)
 
 
-def test_no_hint_without_a_chart(tmp_path, monkeypatch, no_series):
+def test_auto_chart_in_windows_terminal_is_the_sixel_and_the_link(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    wt,
+):
+    s, console = _asking(tmp_path, monkeypatch, [], color=True, tty=True)
+    s.ask("How did THYAO do?")
+    raw = _raw(console)
+    assert raw.count(SIXEL) == 1 and LINK in raw
+    assert raw.index(ANSWER) < raw.index(SIXEL) < raw.index(LINK)
+
+
+def test_auto_chart_with_images_link_has_no_sixel(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    wt,
+):
+    s, console = _asking(tmp_path, monkeypatch, [], color=True, tty=True, images="link")
+    s.ask("How did THYAO do?")
+    raw = _raw(console)
+    assert "\x1bP" not in raw and LINK in raw
+
+
+def test_auto_chart_with_images_sixel_forces_the_image(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    no_wt,
+):
+    s, console = _asking(tmp_path, monkeypatch, [], color=True, tty=False, images="sixel")
+    s.ask("How did THYAO do?")
+    assert SIXEL in _raw(console)
+
+
+def test_images_off_draws_nothing_and_shows_the_hint(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
+    s, console = _asking(tmp_path, monkeypatch, [], images="off")
+    s.ask("How did THYAO do?")
+    assert _lines(console)[-1] == app.CHART_HINT == "/chart to see the chart"
+    assert drawn == [] and not (repo / "runs" / "cli-charts").exists()
+    commands.dispatch(s, "/chart")  # the manual command still works
+    assert _lines(console)[-1] == f"Chart saved: runs/cli-charts/{AID}-main.png"
+
+
+def test_card_charts_are_never_drawn_only_counted(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+):
+    s, console = _asking(tmp_path, monkeypatch, CARDS)
+    s.ask("How did THYAO do?")
+    lines = _lines(console)
+    assert lines[-2:] == [
+        f"Chart saved: runs/cli-charts/{AID}-main.png",
+        "/chart list for 3 more charts",
+    ]
+    assert [c[0] for c in drawn] == ["main"]
+
+
+def test_card_charts_without_a_price_chart_are_only_counted(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    no_series,
+):
+    s, console = _asking(tmp_path, monkeypatch, _cards({"kind": "sector_bars", "title": "S"}))
+    s.ask("How did THYAO do?")
+    assert _lines(console)[-1] == "/chart list for 1 chart"
+    assert drawn == []
+
+
+def test_no_chart_and_no_hint_without_a_chart(tmp_path, monkeypatch, repo, drawn, no_series):  # noqa: F811
     s, console = _asking(tmp_path, monkeypatch, _cards({"kind": "tiles"}))
     s.ask("How did THYAO do?")
-    assert app.CHART_HINT not in console.export_text()
+    out = console.export_text()
+    assert app.CHART_HINT not in out and "Chart saved" not in out and "/chart" not in out
+    assert drawn == []
 
 
-def test_hint_failure_is_silent(tmp_path, monkeypatch):
-    def boom(analysis, *, today):
+@pytest.mark.parametrize("where", ["series", "drawing"])
+def test_auto_chart_failure_is_one_line_after_the_answer(
+    tmp_path,
+    monkeypatch,
+    repo,  # noqa: F811
+    drawn,
+    with_series,
+    where,
+):
+    def boom(*args, **kwargs):
         raise RuntimeError("no prices")
 
-    monkeypatch.setattr(ui_series, "build_series", boom)
+    target = (ui_series, "build_series") if where == "series" else (cli_charts, "main_png")
+    monkeypatch.setattr(*target, boom)
     s, console = _asking(tmp_path, monkeypatch, [])
     view = s.ask("How did THYAO do?")
     out = console.export_text()
-    assert view is not None and "THYAO rose over the period" in out
-    assert app.CHART_HINT not in out and "Traceback" not in out and "no prices" not in out
+    assert view is not None and ANSWER in out
+    assert "Traceback" not in out
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[-1] == "The chart could not be drawn (RuntimeError: no prices)"
+    assert out.index(ANSWER) < out.index("could not be drawn")
+    assert s.history[-1]["analysis_id"] == AID  # the answer is recorded all the same
+
+
+def test_auto_chart_interrupted_is_one_line(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
+    def interrupted(series, path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_charts, "main_png", interrupted)
+    s, console = _asking(tmp_path, monkeypatch, [])
+    assert s.ask("How did THYAO do?") is not None
+    assert _lines(console)[-1] == "Chart skipped."
+
+
+def test_no_chart_and_no_hint_when_charts_are_off(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
+    s, console = _asking(tmp_path, monkeypatch, CARDS)
+    assert s.ask("How did THYAO do?", charts=False) is not None
+    out = console.export_text()
+    assert "/chart" not in out and "Chart saved" not in out
+    assert drawn == [] and with_series == []
+
+
+def test_ask_mode_draws_no_chart(offline_main):  # noqa: F811
+    seen = []
+    real = app.CliSession.ask
+
+    def record(self, question, **kwargs):
+        seen.append(kwargs)
+        return real(self, question, **kwargs)
+
+    offline_main.setattr(app.CliSession, "ask", record)
+    assert cli_main.main(["--ask", "How did THYAO do in 2024?", "--no-color"]) == 0
+    assert seen == [{"charts": False}]
+
+
+def test_review_prompt_comes_after_the_chart(tmp_path, monkeypatch, repo, drawn, with_series):  # noqa: F811
+    s, console = _asking(tmp_path, monkeypatch, [], reader=_reader(["How did THYAO do?"]))
+    seen = []
+
+    def key(prompt, keys):
+        seen.append(console.export_text(clear=False))
+        return "s"
+
+    s.read_key = key
+    assert s.run() == 0
+    assert len(seen) == 1 and "Chart saved: runs/cli-charts/" in seen[0]
 
 
 # --- completion ----------------------------------------------------------------------------------
