@@ -259,3 +259,15 @@ def test_the_gate_reads_the_real_backtest_output_shape():
     )
     result = quality_gate(analysis, ())
     assert result.status == "HARD_BLOCK" and any("9999-12-31" in r for r in result.hard_blocks)
+
+
+def test_effective_end_is_the_window_end_when_the_data_cover_it():
+    out = srv.run_backtest("A_TECHNICAL", ["ASELS"], *PERIOD)
+    assert out["end"] == PERIOD[1] and out["effective_end"] == PERIOD[1]
+
+
+def test_effective_end_is_the_last_data_date_when_the_data_stop_early():
+    last = str(ohlcv(1200, seed=1).index[-1].date())
+    assert last < "2026-01-02"
+    out = srv.run_backtest("A_TECHNICAL", ["ASELS"], PERIOD[0], "2026-01-02")
+    assert out["end"] == "2026-01-02" and out["effective_end"] == last

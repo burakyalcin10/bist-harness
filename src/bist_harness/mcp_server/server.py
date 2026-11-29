@@ -741,7 +741,8 @@ def run_backtest(strategy: str, universe: list[str], start: str, end: str) -> di
 
     try:
         versions = _versions()
-        benchmark = load_history(BENCHMARK)["Close"].loc[: pd.Timestamp(end)]
+        benchmark_all = load_history(BENCHMARK)["Close"]
+        benchmark = benchmark_all.loc[: pd.Timestamp(end)]
     except (DataUnavailableError, ValueError) as exc:
         return _error("DATA_UNAVAILABLE", str(exc))
     warnings: list[str] = []
@@ -799,6 +800,10 @@ def run_backtest(strategy: str, universe: list[str], start: str, end: str) -> di
     )
     result = run_variant(strategy, context, start=effective_start, end=end)
     result["effective_start"] = effective_start
+    # The window end when the data cover it, else the last data date inside the window.
+    result["effective_end"] = (
+        end if benchmark_all.index[-1] >= pd.Timestamp(end) else str(benchmark.index[-1].date())
+    )
     result["data_first_date"] = str(data_first.date())
     args = {"strategy": strategy, "universe": tickers, "start": start, "end": end}
     output = {**args, **result, "benchmark": BENCHMARK, "warnings": warnings, **versions}

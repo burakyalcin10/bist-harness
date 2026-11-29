@@ -876,3 +876,29 @@ def test_the_out_of_sample_sentences_do_not_say_test_period():
     tr = _oos_sentences("tr")
     assert all(t.startswith("Dönemin örneklem dışı kısmında ") for t in tr)
     assert all("test dönem" not in t.lower() for t in tr)
+
+
+def _trades_sentence(language, output):
+    analysis = make_analysis(("run_backtest",), language=language, outputs={"run_backtest": output})
+    return next(
+        i.sentence for i in build_evidence(analysis, language=language) if i.field == "trades"
+    )
+
+
+def test_the_trade_count_sentence_uses_the_effective_dates():
+    output = {
+        **golden("run_backtest"),
+        "start": "2024-11-28",
+        "end": "2026-11-28",
+        "effective_start": "2025-01-01",
+        "effective_end": "2026-11-13",
+    }
+    assert "between 2025-01-01 and 2026-11-13" in _trades_sentence("en", output)
+    assert "2025-01-01 ile 2026-11-13 arasında" in _trades_sentence("tr", output)
+
+
+def test_the_trade_count_sentence_falls_back_to_start_and_end():
+    output = {k: v for k, v in golden("run_backtest").items() if k != "effective_start"}
+    output.pop("effective_end", None)
+    output |= {"start": "2024-01-02", "end": "2025-06-30"}
+    assert "between 2024-01-02 and 2025-06-30" in _trades_sentence("en", output)

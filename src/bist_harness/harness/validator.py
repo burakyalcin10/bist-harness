@@ -35,6 +35,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.data import peers
 from bist_harness.eval.number_check import (
     collect_numbers,
@@ -101,6 +102,45 @@ def period_note(language: str, bound: str | None = None) -> str:
 def period_notes(language: str) -> tuple[str, ...]:
     """Every period note of the language, the full one first."""
     return (PERIOD_NOTE[language], *(notes[language] for notes in BOUND_NOTE.values()))
+
+
+# Appended to the shown answer when a descriptive backtest's trades all fall in the
+# pre-registered test period (``by_period`` holds only "test"); the model's text is kept.
+OUT_OF_SAMPLE_NOTE = {
+    "tr": "{trades} işlemin tamamı {start}–{end} tarihleri arasındadır; bu tarihler "
+    "önceden kayıtlı test döneminin tarihleridir; bu, tek hisselik betimleyici bir "
+    "backtest'tir, kayıtlı sonuç değildir.",
+    "en": "All {trades} trades fall in {start}–{end}, the dates of the pre-registered "
+    "test period; this is a descriptive single-stock backtest, not the registered result.",
+}
+
+
+def out_of_sample_note(analysis, language: str) -> str | None:
+    """The note line for the analysis's backtest, or ``None`` when it does not apply."""
+    for call in reversed(analysis.tool_calls):
+        output = call.output
+        if call.tool != "run_backtest" or not call.allowed or not isinstance(output, dict):
+            continue
+        if "error" in output or set(output.get("by_period") or {}) != {"test"}:
+            return None
+        end = output.get("effective_end") or output.get("end")
+        if not end or output.get("trades") is None:
+            return None
+        return OUT_OF_SAMPLE_NOTE[language].format(
+            trades=output["trades"], start=TEST_PERIOD[0], end=end
+        )
+    return None
+
+
+def _with_note(text: str, note: str | None, language: str) -> str:
+    """The text with the note on its own line before the disclaimer line (or at the end)."""
+    if not note:
+        return text
+    lines = text.split("\n")
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index].strip() == DISCLAIMER[language]:
+            return "\n".join([*lines[:index], note, *lines[index:]])
+    return f"{text}\n{note}"
 
 
 FALLBACK_ACTION = "INVESTIGATE"
@@ -734,9 +774,10 @@ def generate_explanation(analysis, client, evidence, gate) -> Explanation:
     evidence = list(evidence or ())
     committed = [e for e in evidence if e.committed]
     eligible = list(eligible_actions(analysis, evidence, gate))
+    note = out_of_sample_note(analysis, language)
     fallback = Explanation(
         action=FALLBACK_ACTION,
-        text=fallback_answer(committed, language, defaulted, bound),
+        text=_with_note(fallback_answer(committed, language, defaulted, bound), note, language),
         eligible=eligible,
         fallback=True,
     )
@@ -772,7 +813,9 @@ def generate_explanation(analysis, client, evidence, gate) -> Explanation:
                 scenario=intent.get("scenario"),
             )
             if not found:
-                return Explanation(action, text, eligible, attempt, False, problems)
+                return Explanation(
+                    action, _with_note(text, note, language), eligible, attempt, False, problems
+                )
         problems.append(found)
         messages = [
             *messages,

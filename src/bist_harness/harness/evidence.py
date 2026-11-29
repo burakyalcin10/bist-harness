@@ -311,8 +311,8 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
     ),
     # --- backtest ---
     ("run_backtest", "trades"): _t(
-        "{strategy} stratejisi {start} ile {end} arasında {trades} işlem yaptı.",
-        "The {strategy} strategy made {trades} trades between {start} and {end}.",
+        "{strategy} stratejisi {effective_start} ile {effective_end} arasında {trades} işlem yaptı.",
+        "The {strategy} strategy made {trades} trades between {effective_start} and {effective_end}.",
     ),
     ("run_backtest", "win_rate_pct"): _t(
         "{strategy} stratejisinde kazanan işlem oranı %{win_rate_pct}.",
@@ -626,6 +626,9 @@ def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
     """(field path, value, sentence) for each template of the call's tool, in template order."""
     output = call.output
     top = {k: v for k, v in output.items() if not isinstance(v, dict | list)}
+    if call.tool == "run_backtest":  # older recorded outputs have no effective dates
+        top.setdefault("effective_start", top.get("start"))
+        top.setdefault("effective_end", top.get("end"))
     found = []
     for key in TEMPLATES:
         if key[0] != call.tool:

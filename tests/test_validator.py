@@ -1026,3 +1026,60 @@ def test_the_system_refusal_sentence_still_passes():
     from bist_harness.harness.validator import advice_language
 
     assert advice_language(machine.REFUSAL_ANSWERS["tr"]) == []
+
+
+# --- the out-of-sample note on a descriptive backtest -------------------------------------
+def backtest_analysis(lang: str, by_period: dict, trades: int = 18) -> session.Analysis:
+    analysis = analysis_for(lang)
+    session.record_call(
+        analysis,
+        state="X",
+        tool="run_backtest",
+        arguments={},
+        output={
+            "result_id": "rb0000000001",
+            "trades": trades,
+            "start": "2024-11-28",
+            "end": "2026-11-28",
+            "effective_end": "2026-11-13",
+            "by_period": by_period,
+        },
+    )
+    return analysis
+
+
+OUT_OF_SAMPLE = {
+    "en": "All 18 trades fall in 2025-01-01\u20132026-11-13, the dates of the pre-registered "
+    "test period; this is a descriptive single-stock backtest, not the registered result.",
+    "tr": "18 işlemin tamamı 2025-01-01\u20132026-11-13 tarihleri arasındadır; bu tarihler "
+    "önceden kayıtlı test döneminin tarihleridir; bu, tek hisselik betimleyici bir "
+    "backtest'tir, kayıtlı sonuç değildir.",
+}
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_test_only_backtest_gets_the_out_of_sample_note_before_the_disclaimer(lang):
+    analysis = backtest_analysis(lang, {"test": {"trades": 18}})
+    client = FakeClient(answer("WATCH", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    assert result.text.endswith(f"{OUT_OF_SAMPLE[lang]}\n{DISCLAIMER[lang]}")
+    assert result.text.startswith(BODY[lang])
+    assert OUT_OF_SAMPLE[lang] not in prompt_of(client.requests[0])
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_the_note_is_also_in_the_fallback_answer(lang):
+    analysis = backtest_analysis(lang, {"test": {"trades": 18}})
+    client = FakeClient(answer("BUY", GOOD[lang]), answer("BUY", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    assert result.fallback
+    assert result.text.endswith(f"{OUT_OF_SAMPLE[lang]}\n{DISCLAIMER[lang]}")
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_no_note_when_other_periods_exist_or_there_is_no_backtest(lang):
+    both = backtest_analysis(lang, {"discovery": {"trades": 3}, "test": {"trades": 15}})
+    for analysis in (both, analysis_for(lang)):
+        client = FakeClient(answer("WATCH", GOOD[lang]))
+        result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+        assert result.text == GOOD[lang]
