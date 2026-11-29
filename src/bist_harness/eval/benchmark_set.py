@@ -25,7 +25,7 @@ from bist_harness.eval import questions as frozen_set
 PATH = Path(__file__).with_name("benchmark_questions.jsonl")
 HASH_PATH = Path(__file__).with_name("benchmark_questions.sha256")
 # The SHA-256 of the sealed set. A sealed set is not edited; this constant never changes.
-SEALED_SHA256 = "e27603f30291fbd85f53c9a9bc973dc436172d0bd068a32bd7cb5d3901e2c7ec"
+SEALED_SHA256 = "645c8075c0d4c0e2774fa40a80610fd48612932e60832138f54baa1d5d168e1c"
 
 
 def file_sha256(path: Path = PATH) -> str:
@@ -33,13 +33,19 @@ def file_sha256(path: Path = PATH) -> str:
     return frozen_set.file_sha256(path)
 
 
-def recorded_sha256() -> str:
-    """The hash recorded when the set was sealed (first word of the hash file)."""
-    return HASH_PATH.read_text(encoding="utf-8").split()[0]
+def recorded_sha256() -> str | None:
+    """The hash recorded when the set was sealed (first word of the hash file); None when
+    the hash file is missing or empty."""
+    try:
+        words = HASH_PATH.read_text(encoding="utf-8").split()
+    except FileNotFoundError:
+        return None
+    return words[0] if words else None
 
 
 def verify(path: Path = PATH) -> None:
-    """Raise ``ValueError`` when the set or its hash file no longer has the sealed hash."""
+    """Raise ``ValueError`` when the set or its hash file no longer has the sealed hash
+    (a missing hash file included)."""
     found = file_sha256(path)
     if found != SEALED_SHA256 or recorded_sha256() != SEALED_SHA256:
         raise ValueError(

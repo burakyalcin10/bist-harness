@@ -200,6 +200,14 @@ def test_sealed_hash(tmp_path):
         benchmark_set.load(changed)
 
 
+def test_missing_hash_file_raises_value_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark_set, "HASH_PATH", tmp_path / "missing.sha256")
+    with pytest.raises(ValueError):
+        benchmark_set.verify()
+    with pytest.raises(ValueError):
+        benchmark_set.load()
+
+
 def test_sealed_file_is_lf_utf8_with_literal_turkish():
     raw = benchmark_set.PATH.read_bytes()
     assert b"\r\n" not in raw and raw.endswith(b"\n")
