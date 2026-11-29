@@ -37,6 +37,9 @@ EVIDENCE_TOOLS = (
 )
 
 
+HARNESS_ONLY_TOOL = "get_preregistered_strategy_results"
+
+
 def golden(tool: str) -> dict:
     return json.loads((GOLDEN / f"{tool}.ok.json").read_text(encoding="utf-8"))
 
@@ -117,12 +120,13 @@ def test_every_template_has_a_turkish_and_an_english_sentence():
     for key, texts in TEMPLATES.items():
         assert set(texts) == {"tr", "en"}, key
         assert all(texts[lang].strip() for lang in texts), key
-        assert key[0] in EVIDENCE_TOOLS
+        assert key[0] in (*EVIDENCE_TOOLS, HARNESS_ONLY_TOOL)
 
 
 def test_every_template_is_used_on_the_golden_outputs():
     items, _ = items_of("en")
-    assert {template_key(i) for i in items} == set(TEMPLATES)
+    # the harness-only reader has no golden output; tests/test_research_evidence.py covers it
+    assert {template_key(i) for i in items} == {k for k in TEMPLATES if k[0] != HARNESS_ONLY_TOOL}
 
 
 @pytest.mark.parametrize("language", ["tr", "en"])

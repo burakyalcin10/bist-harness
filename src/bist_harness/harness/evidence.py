@@ -267,6 +267,15 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "{start} ile {end} arasında {total} KAP bildirimi bulundu (yalnızca bağlam).",
         "{total} KAP disclosures were found between {start} and {end} (context only).",
     ),
+    # --- pre-registered strategy results (universe-wide, recorded; context only) ---
+    ("get_preregistered_strategy_results", "universe_size"): _t(
+        "Önceden kayıtlı test sonucu {universe_size} hisselik evrenin tamamı içindir ({start} – {end}, {holding_days} günlük elde tutma, işlem başına her yönde %{cost_per_side_pct} maliyet); tek bir hissenin backtest'i değildir (yalnızca bağlam).",
+        "The pre-registered test result covers the whole universe of {universe_size} stocks ({start} to {end}, {holding_days}-day holding, {cost_per_side_pct}% cost per side); it is not a backtest of a single stock (context only).",
+    ),
+    ("get_preregistered_strategy_results", "strategies.trades"): _t(
+        "Evren genelinde {strategy} stratejisi: {trades} işlem, kazanan oranı %{win_rate_pct}, işlem başına ortalama getiri %{average_trade_return_pct}, kümülatif getiri %{cumulative_return_pct}, en büyük düşüş %{max_drawdown_pct}; XU100'e göre {excess_vs_xu100_pct} puan, eşit ağırlıklı al-ve-tut'a göre {excess_vs_buy_and_hold_pct} puan fark.",
+        "Across the universe the {strategy} strategy made {trades} trades with a win rate of {win_rate_pct}%, an average trade return of {average_trade_return_pct}%, a cumulative return of {cumulative_return_pct}% and a maximum drawdown of {max_drawdown_pct}%; it differed by {excess_vs_xu100_pct} points from XU100 and by {excess_vs_buy_and_hold_pct} points from equal-weight buy-and-hold.",
+    ),
     # --- speech (context only; the numbers of an unverified claim are never evidence) ---
     ("get_speech_features", "verified_claims.upper"): _t(
         "{speaker} ({meeting_date}) politika faizini %{lower} – %{upper} aralığında belirtti; {checked_against} serisi bunu doğruluyor (yalnızca bağlam).",
@@ -493,7 +502,12 @@ def _transcript_facts(output: dict) -> list[tuple[str, dict]]:
     return [("facts", row)]
 
 
+def _strategy_rows(output: dict) -> list[tuple[str, dict]]:
+    return [(r["strategy"], r) for r in output.get("strategies") or [] if "strategy" in r]
+
+
 ROWS = {
+    ("get_preregistered_strategy_results", "strategies"): _strategy_rows,
     ("get_speech_features", "transcript"): _transcript_facts,
     ("get_speech_features", "verified_claims"): _verified_claims,
     ("get_speech_features", "other_claims"): _other_claims,
@@ -833,6 +847,27 @@ def _call_rank(scenario: str | None):
     return rank
 
 
+# A refused advice or prediction question about a study stock is answered as financial
+# research: the sections of these tools, in this order, and every item of them is committed.
+RESEARCH_TOOLS: tuple[str, ...] = (
+    "get_stock_history",
+    "get_index_history",
+    "calculate_indicators",
+    "find_support_resistance",
+    "rank_sector_relative_strength",
+    "calculate_fundamental_change",
+    "get_preregistered_strategy_results",
+    "get_macro_context",
+    "get_news_events",
+)
+
+
+def is_research_run(analysis) -> bool:
+    """True when the START trail record says the run is informational (same rule as
+    ``machine.is_informational``, which this module must not import)."""
+    return any(r.state == "START" and r.detail.get("informational") is True for r in analysis.trail)
+
+
 def build_evidence(analysis, *, language: str) -> list[Evidence]:
     """Every templated sentence of the analysis, labelled E1..En: the scenario's own evidence first, then the rest in tool-call order.
 
@@ -844,7 +879,18 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
     # The speech facts come before the rest (a stable order), so the shown answer and the
     # explanation turn read them ahead of the KAP line.
     scenario = (analysis.intent or {}).get("scenario")
-    calls = sorted(_usable_calls(analysis), key=_call_rank(scenario))
+    research = is_research_run(analysis)
+    if research:
+        calls = sorted(
+            _usable_calls(analysis),
+            key=lambda call: (
+                RESEARCH_TOOLS.index(call.tool)
+                if call.tool in RESEARCH_TOOLS
+                else len(RESEARCH_TOOLS)
+            ),
+        )
+    else:
+        calls = sorted(_usable_calls(analysis), key=_call_rank(scenario))
     named_stock = (analysis.intent or {}).get("ticker") is not None
     for call in calls:
         if named_stock and call.tool == "rank_sector_relative_strength":
@@ -866,6 +912,8 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
                 )
             )
     chosen = {item.label for item in committed_set(items, scenario)} if scenario else set()
+    if research:
+        chosen |= {item.label for item in items if item.tool in RESEARCH_TOOLS}
     return [dataclasses.replace(item, committed=item.label in chosen) for item in items]
 
 
