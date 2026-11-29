@@ -167,3 +167,10 @@ def test_index_has_benchmark_link_outside_the_guarded_picker():
     link = html.index('class="navlink"')
     assert html.index('id="modelpicklabel"') < link  # next to the picker, not inside its label
     assert html.index("</label>", html.index('id="modelpicklabel"')) < link
+
+
+def test_charts_js_names_a_nearest_level_without_strength():
+    source = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert "(not among the strongest levels)" in source
+    assert 'isNum(l.strength) ? "Strength "' in source
+    assert '"nearest", "\u2014"' in source

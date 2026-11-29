@@ -455,7 +455,7 @@
         return {
           head: ["Type", "Price", "Strength", "Touches"],
           rows: (chart.levels || []).map(function (l) {
-            return [l.kind_tr, num(l.price), num(l.strength), num(l.touches, 0)];
+            return isNum(l.strength) ? [l.kind_tr, num(l.price), num(l.strength), num(l.touches, 0)] : [l.kind_tr, num(l.price), "nearest", "—"];
           }),
         };
       case "quarter_reaction":
@@ -939,7 +939,7 @@
       const wd = 1.5 + 3.5 * ((isNum(l.strength) ? l.strength : 0) / maxStrength);
       const mark = svgEl("line", { class: "bc-mark bc-level" + (near ? " bc-level-near" : ""), x1: padL, x2: right, y1: r1(y(l.price)), y2: r1(y(l.price)), "stroke-width": r1(wd), "stroke-linecap": "round" });
       svg.appendChild(mark);
-      const tipLines = [num(l.price), l.kind_tr, "Strength " + num(l.strength) + ", " + num(l.touches, 0) + " touches"];
+      const tipLines = [num(l.price), l.kind_tr, isNum(l.strength) ? "Strength " + num(l.strength) + ", " + num(l.touches, 0) + " touches" : "Nearest " + l.kind_tr + " (not among the strongest levels)"];
       const hit = hitRect(svg, padL, y(l.price) - 12, right - padL, 24);
       attachTip(hit, mark, ctx.host, ctx.tip, tipLines);
       labels.push({ at: y(l.price), pos: y(l.price), text: l.kind_tr + " " + num(l.price), strong: near });
