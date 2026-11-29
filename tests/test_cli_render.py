@@ -493,3 +493,138 @@ def test_every_renderer_works_in_both_themes(color, tmp_path):
         render.help_table([]),
     ):
         assert _text(renderable, color=color).strip()
+
+
+# --- fix round 1: literal text, full trace, narrow benchmark --------------------------------
+MARK = "[/x] [b]THY"  # Rich markup syntax: must neither crash nor lose characters
+
+
+def _has_mark(renderable, **kw) -> bool:
+    return MARK in _flat(_text(renderable, **kw))
+
+
+def test_markup_like_values_render_verbatim_everywhere():
+    board = render.StepBoard(spinner=False)
+    board.apply({"type": "state", "state": "START", "status": "RAN", "step": 1, "next_step": 2})
+    board.apply({**_call(1, "get_stock_history", error=MARK), "tool_tr": MARK})
+    assert _has_mark(board.render(1.0))
+    steps = [{"n": 1, "name": "Intent", "status": "done", "detail": MARK, "tools": []}]
+    board.apply({"type": "done", "view": {"steps": steps}})
+    assert _has_mark(board.render(1.0))
+    board.apply({"type": "error", "message": MARK})
+    assert _has_mark(board.render(1.0))
+
+    trace = {
+        "question": MARK,
+        "analysis_id": MARK,
+        "model": {"tag": MARK},
+        "outcome": MARK,
+        "trail": [{"state": MARK, "status": MARK, "detail": {"reason": MARK}}],
+        "tool_calls": [
+            {
+                "seq": 1,
+                "state": MARK,
+                "tool": MARK,
+                "arguments": {"note": MARK},
+                "output": {"result_id": MARK},
+                "allowed": True,
+                "source": MARK,
+            },
+            {
+                "seq": 2,
+                "state": "S",
+                "tool": "t",
+                "arguments": {},
+                "output": {"error": {"code": MARK}},
+                "allowed": False,
+                "source": "model",
+            },
+        ],
+        "final_answer": MARK,
+    }
+    text = _flat(_text(render.trace_table(trace)))
+    assert f"note={MARK}" in text and f"reason={MARK}" in text
+    assert f"rejected {MARK}" in text
+
+    diff = {"seq": 1, "tool": MARK, "tool_tr": MARK, "recorded": MARK, "new": MARK, "reason": MARK}
+    payload = {"status": "MISMATCH", "analysis_id": MARK, "replayed": 1, "differences": [diff]}
+    payload["snapshot_problems_tr"] = [MARK]
+    assert _has_mark(render.replay_panel(payload))
+
+    listing = {
+        "current": {"source": MARK, "model": MARK},
+        "sources": [{"id": MARK, "label": MARK, "state": "ready", "models": [MARK]}],
+    }
+    assert _has_mark(render.models_table(listing, listing["current"], locked=False))
+    row = {"n": 1, "question": MARK, "outcome_tr": MARK, "model": MARK, "analysis_id": MARK}
+    assert _has_mark(render.examples_table([row]))
+    assert _has_mark(render.history_table([{**row, "seconds": 1.0}]))
+    assert _has_mark(render.help_table([{"name": MARK, "args_hint": MARK, "help": MARK}]))
+    evidence = [{"label": MARK, "committed": True, "sentence": MARK, "tool": MARK}]
+    assert _has_mark(render.evidence_table({"evidence": evidence}))
+    assert _has_mark(render.splash(_info(model=MARK, source_label=MARK, delivered=False)))
+    assert _has_mark(render.answer_panel(_hand_view(code_line=MARK, model=MARK, outcome_tr=MARK)))
+    assert _has_mark(render.facts_panel(MARK))
+
+
+def test_benchmark_markup_like_role_and_note_render_verbatim(tmp_path):
+    bench = _bench(tmp_path)
+    bench["groups"][0]["models"][0].update(role=MARK, note=MARK)
+    assert _has_mark(render.benchmark_tables(bench))
+    assert _has_mark(render.benchmark_tables(bench), width=80)
+
+
+def test_trace_shows_long_arguments_in_full():
+    long_value = " ".join(f"word{i}" for i in range(60))
+    trace = {
+        "tool_calls": [
+            {
+                "seq": 1,
+                "state": "S",
+                "tool": "t",
+                "arguments": {"note": long_value, "items": list(range(30))},
+                "output": {"result_id": "r1"},
+                "allowed": True,
+                "source": "model",
+            }
+        ],
+        "trail": [{"state": "START", "status": "RAN", "detail": {"a": 1, "b": 2, "c": 3, "d": 4}}],
+    }
+    text = _flat(_text(render.trace_table(trace), width=1000))  # no wrapping: crop only
+    folded = _text(render.trace_table(trace))  # at 120 the long value folds, never cropped
+    assert "word59" in folded and "…" not in folded
+    assert f"note={long_value}" in text
+    assert "a=1 b=2 c=3 d=4" in text
+    assert "…" not in text
+
+
+@pytest.mark.parametrize("width", [80, 120])
+def test_benchmark_cells_are_never_cropped(tmp_path, width):
+    from bist_harness.eval import benchmark
+
+    bench = _bench(tmp_path)
+    text = _text(render.benchmark_tables(bench), width=width)
+    questions = bench["question_set"]["questions"]
+    for group in bench["groups"]:
+        for m in group["models"]:
+            assert m["tag"] in text
+            assert benchmark._records_cell(m, questions) in text
+            for key, name in benchmark.COLUMNS:
+                assert benchmark._cell(m, key) in text, (width, m["tag"], key)
+                assert name in text
+    assert "…" not in text
+    assert "delivered" in text
+
+
+def test_benchmark_wide_layout_at_120_columns(tmp_path):
+    text = _text(render.benchmark_tables(_bench(tmp_path)), width=120)
+    header = next(line for line in text.splitlines() if "bist-r32-e3" in line)
+    assert "bist-base-9b" in header  # models side by side as columns
+
+
+def test_plain_delivered_warning_lines_up_with_the_other_facts():
+    text = _text(render.splash(_info(color=False, delivered=False, model="m-x")), color=False)
+    lines = text.splitlines()
+    warn = next(line for line in lines if "Not the delivered model: m-x" in line)
+    dates = next(line for line in lines if "Reference date" in line)
+    assert warn.index("Not the delivered") == dates.index("Reference date")

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from rich import box
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.constrain import Constrain
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.table import Table
@@ -61,22 +62,35 @@ def _table(title: str | None = None, **kw) -> Table:
     )
 
 
-def _short(value: object, limit: int = 60) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+def _row(table: Table, *cells: object) -> None:
+    """``add_row`` with every plain string as literal ``Text``: Rich would otherwise parse it as
+    markup, so a model-chosen value like ``[/x]`` would crash and ``[b]THY`` would lose text."""
+    table.add_row(*(Text(c) if isinstance(c, str) else c for c in cells))
 
 
-def _scalars(data: object, *, skip: tuple[str, ...] = (), limit: int = 3) -> str:
-    """``k=v`` for up to ``limit`` scalar fields of a dict (lists and dicts are left out)."""
+def _plain(value: object) -> str:
+    """A value as text, in full: strings as they are, anything else as compact JSON."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _scalars(data: object, *, skip: tuple[str, ...] = (), limit: int | None = None) -> str:
+    """``k=v`` for the scalar fields of a dict, in full (lists and dicts are named with their
+    size); ``limit`` keeps only the first fields, for a one-line summary."""
     if not isinstance(data, dict):
         return ""
-    parts = [
-        f"{k}={_short(v, 24)}"
-        for k, v in data.items()
-        if k not in skip and (v is None or isinstance(v, (str, int, float, bool)))
-    ]
-    more = " …" if len(parts) > limit else ""
-    return " ".join(parts[:limit]) + more
+    parts = []
+    for k, v in data.items():
+        if k in skip:
+            continue
+        if v is None or isinstance(v, (str, int, float, bool)):
+            parts.append(f"{k}={_plain(v)}")
+        elif isinstance(v, (list, tuple, dict)):
+            parts.append(f"{k}=<{len(v)} items>")
+    if limit is not None and len(parts) > limit:
+        return " ".join(parts[:limit]) + " …"
+    return " ".join(parts)
 
 
 def _badge_style(committed: object) -> str:
@@ -121,7 +135,7 @@ class _Splash:
             grid = Table.grid(padding=(0, 4))
             grid.add_column(no_wrap=True)
             grid.add_column(vertical="middle")
-            grid.add_row(self.art, self.facts)
+            _row(grid, self.art, self.facts)
             body: RenderableType = grid
         else:
             body = Group(self.art, Text(""), self.facts)
@@ -148,17 +162,18 @@ def splash(info: SplashInfo) -> RenderableType:
     model = Text.assemble((f"{DOT} ", led), (info.model, "heading"))
     if info.source_label:
         model.append(f"  ·  {info.source_label}", style="muted")
-    facts.add_row("Model", model)
+    _row(facts, "Model", model)
     if info.model_state == "down":
-        facts.add_row("", Text(f"{BAD} Model unreachable", style="bad"))
+        _row(facts, "", Text(f"{BAD} Model unreachable", style="bad"))
     elif info.model_state == "missing":
-        facts.add_row("", Text(f"{BAD} Model not found on this source", style="bad"))
+        _row(facts, "", Text(f"{BAD} Model not found on this source", style="bad"))
     if not info.delivered:
-        facts.add_row("", Text(f" Not the delivered model: {info.model} ", style="warn"))
+        pad = " " if info.color else ""  # the padding only shows on the yellow background
+        _row(facts, "", Text(f"{pad}Not the delivered model: {info.model}{pad}", style="warn"))
     if info.locked:
-        facts.add_row("", Text("Model locked for the presentation", style="muted"))
-    facts.add_row("Dates", Text(labels.band_text(info.today, info.data_until)))
-    facts.add_row("Harness", Text(info.harness_version))
+        _row(facts, "", Text("Model locked for the presentation", style="muted"))
+    _row(facts, "Dates", Text(labels.band_text(info.today, info.data_until)))
+    _row(facts, "Harness", Text(info.harness_version))
 
     head = Text("BIST Harness", style="brand")
     sub = Text("Historical research on BIST 100 stocks, checked against evidence", style="muted")
@@ -285,7 +300,7 @@ class StepBoard:
             status = self.status[n]
             running = n == self.active and not self.finished
             style = "heading" if running else ("muted" if status in ("pending", "skipped") else "")
-            grid.add_row(self._icon(n), str(n), Text(name, style=style), self.detail[n])
+            _row(grid, self._icon(n), str(n), Text(name, style=style), self.detail[n])
             for call in self.calls[n]:
                 good = call["allowed"] and not call["error"]
                 mark = Text.assemble(("  ", ""), (OK if good else BAD, "ok" if good else "bad"))
@@ -293,7 +308,7 @@ class StepBoard:
                 note = "" if good else ("rejected by the harness" if not call["allowed"] else "")
                 if call["error"]:
                     note = str(call["error"])
-                grid.add_row("", "", mark, note)
+                _row(grid, "", "", mark, note)
         parts: list[RenderableType] = [grid, Text("")]
         if self.error:
             parts.append(Text(f"{BAD} {self.error}", style="bad"))
@@ -318,7 +333,7 @@ def _hang(mark: str, mark_style: str, text: Text) -> Table:
     grid = Table.grid(padding=(0, 1))
     grid.add_column(no_wrap=True)
     grid.add_column()
-    grid.add_row(Text(mark, style=mark_style), text)
+    _row(grid, Text(mark, style=mark_style), text)
     return grid
 
 
@@ -387,7 +402,8 @@ def evidence_table(view: dict) -> RenderableType:
     for item in items:
         committed = item.get("committed")
         tool = item.get("tool") or ""
-        table.add_row(
+        _row(
+            table,
             Text(f"[{item.get('label')}]", style=_badge_style(committed)),
             "committed" if committed else "observed",
             labels.TOOL_TR.get(tool, tool),
@@ -405,8 +421,8 @@ def _model_tag(model: object) -> str:
 
 def _arguments(arguments: object) -> str:
     if not isinstance(arguments, dict):
-        return _short(arguments) if arguments else ""
-    return ", ".join(f"{k}={_short(v, 40)}" for k, v in arguments.items())
+        return _plain(arguments) if arguments else ""
+    return ", ".join(f"{k}={_plain(v)}" for k, v in arguments.items())
 
 
 def _call_result(call: dict) -> Text:
@@ -431,19 +447,21 @@ def trace_table(trace: dict) -> RenderableType:
     head = Table.grid(padding=(0, 2))
     head.add_column(style="key", no_wrap=True)
     head.add_column()
-    head.add_row("Question", Text(str(trace.get("question") or "")))
-    head.add_row("Analysis", Text(str(trace.get("analysis_id") or DASH)))
-    head.add_row("Model", Text(_model_tag(trace.get("model"))))
+    _row(head, "Question", Text(str(trace.get("question") or "")))
+    _row(head, "Analysis", Text(str(trace.get("analysis_id") or DASH)))
+    _row(head, "Model", Text(_model_tag(trace.get("model"))))
     outcome = trace.get("outcome")
-    head.add_row("Outcome", Text(f"{labels.outcome_tr(outcome)}  ({outcome or DASH})"))
-    head.add_row("Reference date", Text(str(trace.get("today") or DASH)))
-    head.add_row("Snapshot", Text(str(trace.get("snapshot_id") or DASH)))
-    head.add_row(
-        "Sampling", Text(f"temperature {trace.get('temperature')}  ·  seed {trace.get('seed')}")
+    _row(head, "Outcome", Text(f"{labels.outcome_tr(outcome)}  ({outcome or DASH})"))
+    _row(head, "Reference date", Text(str(trace.get("today") or DASH)))
+    _row(head, "Snapshot", Text(str(trace.get("snapshot_id") or DASH)))
+    _row(
+        head,
+        "Sampling",
+        Text(f"temperature {trace.get('temperature')}  ·  seed {trace.get('seed')}"),
     )
-    head.add_row("Harness", Text(str(trace.get("harness_version") or DASH)))
+    _row(head, "Harness", Text(str(trace.get("harness_version") or DASH)))
     if trace.get("answer_by"):
-        head.add_row("Answer by", Text(str(trace["answer_by"])))
+        _row(head, "Answer by", Text(str(trace["answer_by"])))
 
     states = _table("States")
     states.add_column("#", justify="right", style="muted", no_wrap=True)
@@ -453,8 +471,12 @@ def trace_table(trace: dict) -> RenderableType:
     for i, row in enumerate(trace.get("trail") or [], start=1):
         status = str(row.get("status") or "")
         style = {"RAN": "ok", "FAILED": "bad"}.get(status, "muted")
-        states.add_row(
-            str(i), str(row.get("state")), Text(status, style=style), _scalars(row.get("detail"))
+        _row(
+            states,
+            str(i),
+            str(row.get("state")),
+            Text(status, style=style),
+            _scalars(row.get("detail")),
         )
 
     calls = _table("Tool calls")
@@ -465,7 +487,8 @@ def trace_table(trace: dict) -> RenderableType:
     calls.add_column("Source", no_wrap=True, style="muted")
     calls.add_column("Result", overflow="fold")
     for call in trace.get("tool_calls") or []:
-        calls.add_row(
+        _row(
+            calls,
             str(call.get("seq")),
             str(call.get("state")),
             str(call.get("tool")),
@@ -474,7 +497,7 @@ def trace_table(trace: dict) -> RenderableType:
             _call_result(call),
         )
     if not trace.get("tool_calls"):
-        calls.add_row("", Text("No tool calls.", style="muted"), "", "", "", "")
+        _row(calls, "", Text("No tool calls.", style="muted"), "", "", "", "")
 
     answer = trace.get("final_answer")
     final = Panel(
@@ -502,11 +525,11 @@ def replay_panel(payload: dict) -> RenderableType:
     facts = Table.grid(padding=(0, 2))
     facts.add_column(style="key", no_wrap=True)
     facts.add_column()
-    facts.add_row("Replayed", Text(f"{payload.get('replayed', 0)} tool calls"))
-    facts.add_row("Recorded snapshot", Text(str(payload.get("snapshot_id") or DASH)))
-    facts.add_row("Current snapshot", Text(str(payload.get("current_snapshot_id") or DASH)))
+    _row(facts, "Replayed", Text(f"{payload.get('replayed', 0)} tool calls"))
+    _row(facts, "Recorded snapshot", Text(str(payload.get("snapshot_id") or DASH)))
+    _row(facts, "Current snapshot", Text(str(payload.get("current_snapshot_id") or DASH)))
     if payload.get("today"):
-        facts.add_row("Reference date", Text(str(payload["today"])))
+        _row(facts, "Reference date", Text(str(payload["today"])))
     lines.append(facts)
     problems = payload.get("snapshot_problems_tr") or payload.get("snapshot_problems") or []
     if problems:
@@ -521,7 +544,8 @@ def replay_panel(payload: dict) -> RenderableType:
         table.add_column("Recorded", overflow="fold", style="muted")
         table.add_column("New", overflow="fold")
         for diff in differences:
-            table.add_row(
+            _row(
+                table,
                 str(diff.get("seq")),
                 str(diff.get("tool_tr") or diff.get("tool")),
                 str(diff.get("reason") or ""),
@@ -558,27 +582,54 @@ def benchmark_tables(bench: dict) -> RenderableType:
         Text("  ·  ".join(facts), style="muted"),
         Text(f"Built {bench.get('generated_at') or DASH}", style="muted"),
     ]
+
+    def column(m: dict) -> list[object]:
+        cells: list[object] = [Text(str(m.get("role") or ""), style="muted")]
+        cells.append(benchmark._records_cell(m, questions))
+        cells += [benchmark._cell(m, key) for key, _ in benchmark.COLUMNS]
+        return cells
+
+    names = ["Role", "Records", *(name for _, name in benchmark.COLUMNS)]
     for group in bench.get("groups") or []:
         models = group.get("models") or []
-        table = _table()
-        table.add_column("Metric", no_wrap=True)
+        wide = _table()
+        wide.add_column("Metric", no_wrap=True)
         for m in models:
             head = Text(str(m["tag"]))
             if m.get("delivered"):
                 head.append("\ndelivered", style="accent")
-            table.add_column(
-                head, justify="right", no_wrap=True, style="heading" if m.get("delivered") else ""
-            )
-        table.add_row("Role", *(Text(str(m.get("role") or ""), style="muted") for m in models))
-        table.add_row("Records", *(benchmark._records_cell(m, questions) for m in models))
-        for key, name in benchmark.COLUMNS:
-            table.add_row(name, *(benchmark._cell(m, key) for m in models))
-        parts += [Text(""), Text(str(group.get("label") or ""), style="heading"), table]
+            style = "heading" if m.get("delivered") else ""
+            wide.add_column(head, justify="right", no_wrap=True, style=style)
+        columns = [column(m) for m in models]
+        for i, name in enumerate(names):
+            _row(wide, name, *(cells[i] for cells in columns))
+        narrow: list[RenderableType] = []  # one small table per model when the wide one won't fit
+        for m, cells in zip(models, columns, strict=True):
+            title = str(m["tag"]) + ("  ·  delivered" if m.get("delivered") else "")
+            small = _table(title)
+            small.add_column("Metric", overflow="fold")
+            small.add_column("Value", justify="right", overflow="fold")
+            for name, cell in zip(names, cells, strict=True):
+                _row(small, name, cell)
+            narrow += [small, Text("")]
+        label = Text(str(group.get("label") or ""), style="heading")
+        parts += [Text(""), label, _Fit(wide, Group(*narrow))]
         for m in models:
             if m.get("note"):
                 parts.append(Text(f"Note on {m['tag']}: {m['note']}.", style="muted"))
     parts += [Text(""), Text("↓ lower is better", style="muted")]
     return Group(*parts)
+
+
+class _Fit:
+    """``wide`` when it fits the terminal without cropping a cell, else ``narrow``."""
+
+    def __init__(self, wide: RenderableType, narrow: RenderableType) -> None:
+        self.wide, self.narrow = wide, narrow
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        need = Measurement.get(console, options.update(width=10_000), self.wide).maximum
+        yield self.wide if need <= options.max_width else self.narrow
 
 
 # --- models, examples, history, help, facts --------------------------------------------------
@@ -611,7 +662,7 @@ def models_table(listing: dict, current: object, locked: bool) -> RenderableType
         )
         names = list(source.get("models") or [])
         if not names:
-            table.add_row(label, sid, state, Text("no models listed", style="muted"), "")
+            _row(table, label, sid, state, Text("no models listed", style="muted"), "")
             continue
         for i, name in enumerate(names):
             marks = Text()
@@ -620,8 +671,13 @@ def models_table(listing: dict, current: object, locked: bool) -> RenderableType
             if same(name, DEPLOYED_TAG):
                 marks.append(("  " if marks else "") + "delivered", style="muted")
             first = i == 0
-            table.add_row(
-                label if first else "", sid if first else "", state if first else "", name, marks
+            _row(
+                table,
+                label if first else "",
+                sid if first else "",
+                state if first else "",
+                name,
+                marks,
             )
     note = (
         Text("Model is locked for the presentation.", style="muted")
@@ -641,7 +697,8 @@ def examples_table(rows: Iterable[Mapping]) -> RenderableType:
     count = 0
     for row in rows:
         count += 1
-        table.add_row(
+        _row(
+            table,
             str(row.get("n", count)),
             Text(str(row.get("question") or "")),
             row.get("outcome_tr") or labels.outcome_tr(row.get("outcome")),
@@ -665,7 +722,8 @@ def history_table(rows: Iterable[Mapping]) -> RenderableType:
     for row in rows:
         count += 1
         seconds = row.get("seconds")
-        table.add_row(
+        _row(
+            table,
             str(count),
             Text(str(row.get("question") or "")),
             row.get("outcome_tr") or labels.outcome_tr(row.get("outcome")),
@@ -690,7 +748,7 @@ def help_table(commands: object) -> RenderableType:
         cell = Text(name, style="accent")
         if hint:
             cell.append(f" {hint}", style="muted")
-        table.add_row(cell, Text(str(_field(item, "help", 2) or "")))
+        _row(table, cell, Text(str(_field(item, "help", 2) or "")))
     footer = Text("Anything else you type is a question for the harness.", style="muted")
     return Group(table, Text(""), footer)
 
