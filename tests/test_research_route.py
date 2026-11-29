@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import json
 
+from bist_harness.eval import metrics
 from bist_harness.harness import evidence as ev
 from bist_harness.harness import machine
-from bist_harness.harness.validator import DISCLAIMER  # noqa: F401
 
 from .test_machine import intent
 from .test_machine_integration import golden_data, real_tools  # noqa: F401
-from .test_refuse_and_inform import TODAY, InformClient, run
+from .test_refuse_and_inform import TODAY, InformClient, _record, run
 
 QUESTION = "Should I buy ASELS now?"
 
@@ -83,7 +83,11 @@ def test_harness_version_in_start(monkeypatch, tmp_path):
         "ASELS price summary",
         InformClient(intent(scenario="PRICE_SUMMARY", ticker="ASELS")),
     )
-    for analysis in (informational, plain):
+    general = run(
+        "Which stock should I buy?",
+        InformClient(intent(scenario="ADVICE_REQUEST", ticker=None, start=None, end=None)),
+    )
+    for analysis in (informational, plain, general):
         start = next(r for r in analysis.trail if r.state == "START")
         assert start.detail["harness_version"] == machine.HARNESS_VERSION
 
@@ -99,3 +103,10 @@ def test_general_advice_question_unchanged():
     analysis = run("Which stock should I buy?", client)
     assert analysis.tool_calls == []
     assert analysis.answer == machine.REFUSAL_ANSWERS["en"]
+
+
+def test_metrics_count_no_interventions_for_a_research_record(monkeypatch, tmp_path):
+    _results(tmp_path, monkeypatch)
+    analysis, record = _record(QUESTION, "ADVICE_REQUEST", "advice")
+    assert machine.harness_interventions(analysis) == 0
+    assert metrics.harness_interventions(record) == 0

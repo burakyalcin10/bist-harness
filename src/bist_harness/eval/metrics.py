@@ -281,6 +281,8 @@ def tool_call_count(record: dict) -> int:
 
 
 def harness_interventions(record: dict) -> int:
+    if informational(record):  # a research run: the harness calls are the design (as machine)
+        return 0
     calls = [
         c
         for c in record.get("tool_calls") or []
