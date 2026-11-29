@@ -88,12 +88,14 @@ uv run bist --model bist-r16-e2 --today 2026-11-28 --lock-model
 
 Seçenekler:
 
-- `--today`, `--model`, `--constrained-tools`: arayüzdekiyle aynı (yukarıdaki "Arayüz" bölümü).
+- `--today`, `--model`, `--constrained-tools`: arayüzdekiyle aynı (aşağıdaki "Arayüz" bölümü).
 - `--lock-model`: oturumdan model değiştirilemez (K-148).
 - `--no-color`: düz metin, ASCII logo. Çıktı boruya ya da dosyaya gidiyorsa (TTY değilse) renk
   ve renkli logo zaten kapalıdır.
-- `--ask "SORU"`: tek soru sorar, cevabı yazdırır ve çıkar. Çıkış kodu 0; çalışma hatayla
-  biterse 1.
+- `--ask "SORU"`: tek soru sorar, cevabı yazdırır ve çıkar; inceleme sorulmaz.
+
+Çıkış kodları: 0 normal çıkış (ya da `--ask` cevap verdi), 1 `--ask` çalışması hatayla bitti,
+2 geçersiz `--today` (YYYY-MM-DD olmalı), 130 başlangıçta Ctrl+C.
 
 Uzak modelde 5070 makinesi açık olmalı; yerel modeller yerel Ollama'dan çalışır. TTY olmayan
 oturumda cevaptan sonraki otomatik inceleme sorusu atlanır; `/review` ile yapılır.
@@ -114,7 +116,9 @@ oturumda cevaptan sonraki otomatik inceleme sorusu atlanır; `/review` ile yapı
 | `/clear` | ekranı temizler |
 | `/quit` | çıkış (`/exit` ya da Ctrl+D de) |
 
-`/export` yalnız `.json` yazar ve yalnız depo içine. Soru geçmişi (ok tuşları) `runs/cli-history`
+`/export` yalnız depo içine yazar (`.git` klasörü hariç) ve dosya adı `.json` ile bitmelidir.
+Var olan bir dosyanın üzerine yazmaz; tek istisna `runs/cli-exports/` altındaki dosyalardır
+(aynı analizi yeniden dışa aktarmak onu değiştirebilir). Soru geçmişi (ok tuşları) `runs/cli-history`
 dosyasında tutulur; `runs/` git dışındadır.
 
 İnceleme tuşları: `a` kabul (sabit gerekçe "Accepted as shown in the terminal." kaydedilir),
