@@ -71,6 +71,57 @@ python -m bist_harness.demo --replay data/demo/prova-2.jsonl --id A-05
 soruların bir kısmı test dönemi tarihleri içerir; bu yalnız gösterim içindir (hiçbir şey
 yeniden hesaplanmaz).
 
+## Terminal (bist)
+
+Terminalde etkileşimli oturum: aynı harness, adımlar canlı akar, cevaptan sonra inceleme sorulur.
+Depo ya da worktree kökünden açın:
+
+```
+uv run bist                       # ya da: uv run python -m bist_harness.cli
+```
+
+Sunumda (teslim edilen model, canlı sorular için referans tarih, model kilitli):
+
+```
+uv run bist --model bist-r16-e2 --today 2026-11-28 --lock-model
+```
+
+Seçenekler:
+
+- `--today`, `--model`, `--constrained-tools`: arayüzdekiyle aynı (yukarıdaki "Arayüz" bölümü).
+- `--lock-model`: oturumdan model değiştirilemez (K-148).
+- `--no-color`: düz metin, ASCII logo. Çıktı boruya ya da dosyaya gidiyorsa (TTY değilse) renk
+  ve renkli logo zaten kapalıdır.
+- `--ask "SORU"`: tek soru sorar, cevabı yazdırır ve çıkar. Çıkış kodu 0; çalışma hatayla
+  biterse 1.
+
+Uzak modelde 5070 makinesi açık olmalı; yerel modeller yerel Ollama'dan çalışır. TTY olmayan
+oturumda cevaptan sonraki otomatik inceleme sorusu atlanır; `/review` ile yapılır.
+
+| Komut | Ne yapar |
+| --- | --- |
+| `/help` | komut listesi |
+| `/trace` | son analizin tam iz kaydı: durumlar, araç çağrıları, cevap |
+| `/evidence` | son cevabın kanıtı: etiket, tür, cümle |
+| `/review` | son analizi kabul et, değiştir ya da reddet |
+| `/replay` | son analizi yeniden oynat: MATCH ya da MISMATCH ve farklar |
+| `/model [<kaynak> <model>]` | model kaynaklarını ve modelleri listeler; argümanla modeli değiştirir (`--lock-model` ile kapalı) |
+| `/benchmark` | son model benchmark tabloları |
+| `/examples [n]` | kayıtlı senaryo örnekleri; `n` ile birini kaydından gösterir (model çağrısı yok) |
+| `/export [yol]` | son iz kaydını JSON yazar (varsayılan `runs/cli-exports/<analysis_id>.trace.json`) |
+| `/facts` | kayıtlı proje bilgileri |
+| `/history` | oturumdaki sorular ve sonuçları |
+| `/clear` | ekranı temizler |
+| `/quit` | çıkış (`/exit` ya da Ctrl+D de) |
+
+`/export` yalnız `.json` yazar ve yalnız depo içine. Soru geçmişi (ok tuşları) `runs/cli-history`
+dosyasında tutulur; `runs/` git dışındadır.
+
+İnceleme tuşları: `a` kabul (sabit gerekçe "Accepted as shown in the terminal." kaydedilir),
+`m` değiştir (gerekçe sorar), `r` reddet (gerekçe sorar), `s` atla. Kayıt, web arayüzüyle aynı
+karar günlüğüne yazılır. Terminal yalnız harness çıktısını gösterir; cevap metnini ya da sayıyı
+kendisi üretmez.
+
 ## Arayüz
 
 Terminal yerine yerel bir web sayfası da var; aynı harness'i çalıştırır, adımları canlı gösterir.

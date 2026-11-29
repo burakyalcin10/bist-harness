@@ -89,6 +89,7 @@ uv run python -m bist_harness.demo --script          # the prepared questions
 uv run python -m bist_harness.demo --facts           # recorded project facts, no model
 uv run python -m bist_harness.demo --replay data/demo/prova-2.jsonl   # recorded run, no model
 uv run python -m bist_harness.ui                     # local web UI (see docs/demo.md)
+uv run bist                                          # interactive terminal CLI (see docs/demo.md, "Terminal (bist)")
 ```
 
 The speech layer uses five approved Richmond Fed podcast episodes
