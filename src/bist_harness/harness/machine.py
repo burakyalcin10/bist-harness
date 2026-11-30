@@ -42,7 +42,7 @@ from bist_harness.harness.constrain import (
     tool_call_schema,
 )
 from bist_harness.harness.evidence import MINIMUM, build_evidence, missing_requirements
-from bist_harness.harness.gate import quality_gate
+from bist_harness.harness.gate import PASS, GateResult, quality_gate
 from bist_harness.harness.intent import (
     Intent,
     _guess_language,
@@ -79,10 +79,16 @@ ANALYSIS_UNSAFE = "ANALYSIS_UNSAFE"
 OUT_OF_SCOPE = "OUT_OF_SCOPE"
 COMPLETED = "COMPLETED"  # the route ran to the end but an explain hook returned no label
 MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"  # the model server failed mid-run
-# A question about the pre-registered study: answered from the committed study file alone
-# (Test 08 review, spec 2026-11-30 Part 1); no model call, nothing computed.
+# A question about the pre-registered study (Test 08 review, spec 2026-11-30 Part 1 and its
+# revision): the model reads the intent, the harness routes the run to the committed study
+# file (never a backtest, nothing computed), and the model interprets its evidence items.
 PREREGISTERED_RESULTS = "PREREGISTERED_RESULTS"
-PREREGISTERED_ROUTE = ("START", "BUILD_EVIDENCE", "LOG_AND_CLOSE")
+PREREGISTERED_ROUTE = ("START", "BUILD_EVIDENCE", "GENERATE_EXPLANATION", "LOG_AND_CLOSE")
+# The study file could not be read: nothing to explain.
+PREREGISTERED_UNREADABLE_ROUTE = ("START", "BUILD_EVIDENCE", "LOG_AND_CLOSE")
+# The route loads no market data, so no data-quality gate runs; the explanation's labels
+# come from the evidence alone (``actions.eligible_actions``), as for a passed gate.
+STUDY_FILE_GATE = GateResult(PASS)
 
 # What a failing model server raises: the client's own error, or a transport error from a
 # client that does not wrap them. Anything else is a bug and is not swallowed.
@@ -96,7 +102,8 @@ _ADDRESS = re.compile(
 # States the harness runs itself: no model turn (design spec section 6).
 HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
 # Recorded in every START record: which harness behaviour produced the run.
-HARNESS_VERSION = "2026-11-30-preregistered"  # pre-registered questions read the study file
+# pre-registered questions: the model's intent, the study file, the model's interpretation
+HARNESS_VERSION = "2026-11-30-preregistered-model"
 # The data states a research (informational) run executes itself, without a model tool turn.
 RESEARCH_DATA_STATES = (
     "LOAD_MARKET_DATA",
@@ -193,8 +200,8 @@ def is_informational(analysis: session.Analysis) -> bool:
 
 
 def is_preregistered(analysis: session.Analysis) -> bool:
-    """True for a question about the pre-registered study, answered from the study file
-    alone (the START record says so)."""
+    """True for a question about the pre-registered study, routed to the study file (the
+    START record says so, with the scenario the model's intent turn proposed)."""
     return any(r.state == "START" and r.detail.get("preregistered") is True for r in analysis.trail)
 
 
@@ -226,17 +233,18 @@ def answer_by(analysis: session.Analysis, *, free_text: bool = False) -> str | N
     fixed refusal, out-of-scope, unsafe or model-unavailable text, or the templated
     fallback) or ``"harness+model"`` (a refused advice or prediction question about a study
     stock: the harness wrote the refusal line, the model the checked past-record
-    explanation after it). ``None`` while there is no answer. ``free_text``: experiments A and
-    B, where the model's reply is the answer. One rule for the evaluation records and the
-    trace export.
+    explanation after it; a question about the pre-registered study: the harness wrote the
+    study file's sections, the model the checked interpretation after them). ``None`` while
+    there is no answer. ``free_text``: experiments A and B, where the model's reply is the
+    answer. One rule for the evaluation records and the trace export.
     """
     if analysis.answer is None:
         return None
     if analysis.outcome == MODEL_UNAVAILABLE:
         return "harness"
-    if is_informational(analysis):
-        # the research answer: opening line and sections (harness), then the model's checked
-        # interpretation when one is shown
+    if is_informational(analysis) or is_preregistered(analysis):
+        # the research or study answer: opening line and sections (harness), then the
+        # model's checked interpretation when one is shown
         return "harness+model" if _explanation_shown(analysis) else "harness"
     if free_text:
         return "model"
@@ -431,15 +439,26 @@ def run_analysis(
     analysis = session.new_analysis(question, model=getattr(client, "model", "unknown"))
     analysis.today = today
     run = _Run(analysis, conn, observer)
-    if preregistered.asks_preregistered(question):  # before any model call (spec Part 1)
-        _preregistered_run(run, question, call_tool, evidence_fn)
-        return analysis
     try:
         intent = parse_intent(question, client, today=today, roles=roles)
     except MODEL_ERRORS as exc:
         run.mark("START", "FAILED", harness_version=HARNESS_VERSION, **_failure(exc))
         answer = MODEL_UNAVAILABLE_ANSWERS[_guess_language(question)]
         run.close(GUARDED_ROUTE, MODEL_UNAVAILABLE, answer)
+        return analysis
+    if preregistered.asks_preregistered(question):
+        # the deterministic router (spec "Part 1 revision"): whatever the model read, the
+        # study file answers; its reading is kept in the START record
+        _preregistered_run(
+            run,
+            question,
+            intent,
+            client,
+            call_tool,
+            evidence_fn,
+            explain_fn,
+            roles=roles,
+        )
         return analysis
     analysis.intent = dataclasses.asdict(intent)
     language = intent.language
@@ -561,21 +580,10 @@ def run_analysis(
             if explanation is None:
                 run.mark(state, "RAN", placeholder=True)
             else:
-                action = getattr(explanation, "action", None)
-                answer = getattr(explanation, "text", None)
-                detail = {
-                    key: getattr(explanation, key)
-                    for key in EXPLANATION_DETAIL
-                    if hasattr(explanation, key)
-                }
+                action, answer, detail = _explanation_record(
+                    explanation, evidence, language, interpreted=informational
+                )
                 fallback_shown = detail.get("fallback") is True
-                if informational and answer is not None and not fallback_shown:
-                    # the lines that only restate a section bullet are not shown again
-                    # (fix wave I-1); answer_by reads interpretation_shown
-                    _, restated, shown_any = research.shown_interpretation(
-                        answer, evidence, language
-                    )
-                    detail.update(restated_lines=restated, interpretation_shown=shown_any)
                 run.mark(state, "RAN", action=action, **detail)
         elif state == "HUMAN_REVIEW":
             run.mark(state, "RAN", pending=True)  # the review command arrives with Task 8
@@ -648,13 +656,42 @@ def run_analysis(
     return analysis
 
 
+def _explanation_record(
+    explanation: Any, evidence: Any, language: str, *, interpreted: bool
+) -> tuple[str | None, str | None, dict]:
+    """``(action, text, trail detail)`` of an explain result. ``interpreted``: the text is
+    shown as an interpretation under the harness's sections (the research and the study
+    answer), so the lines that only restate a section bullet are not shown again (fix wave
+    I-1); ``answer_by`` reads ``interpretation_shown``."""
+    action = getattr(explanation, "action", None)
+    text = getattr(explanation, "text", None)
+    detail = {
+        key: getattr(explanation, key) for key in EXPLANATION_DETAIL if hasattr(explanation, key)
+    }
+    if interpreted and text is not None and detail.get("fallback") is not True:
+        _, restated, shown_any = research.shown_interpretation(text, evidence, language)
+        detail.update(restated_lines=restated, interpretation_shown=shown_any)
+    return action, text, detail
+
+
 def _preregistered_run(
-    run: _Run, question: str, call_tool: ToolCaller, evidence_fn: EvidenceFn
+    run: _Run,
+    question: str,
+    proposed: Intent,
+    client,
+    call_tool: ToolCaller,
+    evidence_fn: EvidenceFn,
+    explain_fn: ExplainFn,
+    *,
+    roles: bool = False,
 ) -> None:
-    """The pre-registered results route: one harness read of the committed study file in
-    BUILD_EVIDENCE, its evidence items, and the harness's own answer (``preregistered``).
-    No model call, no backtest, no computed metric; an unreadable file ends ANALYSIS_UNSAFE
-    with nothing in its place."""
+    """The pre-registered results route (spec "Part 1 revision"), after the model's intent
+    turn read the question as ``proposed`` (kept in the START record): one harness read of
+    the committed study file in BUILD_EVIDENCE and its evidence items; the existing
+    explanation step over exactly those items in GENERATE_EXPLANATION; the answer is the
+    harness's sections, then the model's checked interpretation (``preregistered.answer``).
+    No backtest, no computed metric; an unreadable file ends ANALYSIS_UNSAFE with nothing in
+    its place; a failed or rejected explanation leaves the no-interpretation line."""
     analysis = run.analysis
     language = _guess_language(question)
     stocks = preregistered.named_study_stocks(question)
@@ -675,6 +712,8 @@ def _preregistered_run(
         "RAN",
         scenario=PREREGISTERED_RESULTS,
         preregistered=True,
+        routed="preregistered",
+        model_scenario=proposed.scenario,
         named_stocks=stocks,
         harness_version=HARNESS_VERSION,
     )
@@ -688,12 +727,37 @@ def _preregistered_run(
         code = error.get("code") if isinstance(error, dict) else None
         code = code if isinstance(code, str) and code else "TOOL_FAILED"
         run.mark(state, "RAN", reason=code)
-        run.close(PREREGISTERED_ROUTE, ANALYSIS_UNSAFE, preregistered.unreadable(code, language))
+        run.close(
+            PREREGISTERED_UNREADABLE_ROUTE,
+            ANALYSIS_UNSAFE,
+            preregistered.unreadable(code, language),
+        )
         return
     evidence = list(evidence_fn(analysis, language=language))
     run.mark(state, "RAN")
+    state = "GENERATE_EXPLANATION"  # the existing step: prompt, schema, retries, validator
+    interpretation = None
+    try:
+        explainer = RoleClient(client, role_instruction(state, language)) if roles else client
+        explanation = explain_fn(analysis, explainer, evidence, STUDY_FILE_GATE)
+    except MODEL_ERRORS as exc:
+        run.mark(state, "FAILED", **_failure(exc))
+    else:
+        if explanation is None:
+            run.mark(state, "RAN", placeholder=True)
+        else:
+            action, text, detail = _explanation_record(
+                explanation, evidence, language, interpreted=True
+            )
+            run.mark(state, "RAN", action=action, **detail)
+            if detail.get("fallback") is not True:
+                interpretation = text
     shown = preregistered.answer(
-        output, evidence, language=language, ticker=", ".join(stocks) or None
+        output,
+        evidence,
+        language=language,
+        ticker=", ".join(stocks) or None,
+        interpretation=interpretation,
     )
     run.close(PREREGISTERED_ROUTE, PREREGISTERED_RESULTS, shown)
 

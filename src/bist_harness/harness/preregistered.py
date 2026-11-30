@@ -3,10 +3,12 @@
 The pre-registered results route (Test 08 review, spec 2026-11-30 Part 1).
 
 A question that names the pre-registered study (and that the advice/prediction keyword
-guard does not flag) is answered from the committed study file alone: the harness reads
-``get_preregistered_strategy_results`` once and writes the answer itself from that output's
-evidence items. Nothing is re-run, optimised or computed, and the model is never called. A
-metric the file does not hold is written as "not recorded in the study file".
+guard does not flag) is routed to the committed study file whatever the model's intent turn
+read it as (spec "Part 1 revision"): the harness reads ``get_preregistered_strategy_results``
+once and writes the sections from that output's evidence items; the model's checked
+explanation over exactly those items follows under the ``Interpretation`` heading (as in the
+research route, ``research.shown_interpretation``). Nothing is re-run, optimised or computed.
+A metric the file does not hold is written as "not recorded in the study file".
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
+from bist_harness.harness import research
 from bist_harness.harness.evidence import DISCLAIMER, LANGUAGES, Evidence
 from bist_harness.harness.intent import (
     _known_named,
@@ -263,9 +266,25 @@ def _strategy_block(
     return lines
 
 
-def answer(output: dict, evidence: list, *, language: str, ticker: str | None) -> str:
-    """The shown answer, written by the harness from the study reader's ``output`` and its
-    evidence items: every number comes from an evidence sentence and ends with its label."""
+def is_opening(line: str, language: str) -> bool:
+    """``line`` is the opening line of a pre-registered answer of ``language``."""
+    prefix, _, rest = OPENING[_language(language)].partition("{source_file}")
+    return line.startswith(prefix) and line.endswith(rest.rpartition("{sha}")[2])
+
+
+def answer(
+    output: dict,
+    evidence: list,
+    *,
+    language: str,
+    ticker: str | None,
+    interpretation: str | None = None,
+) -> str:
+    """The shown answer: the harness's sections, written from the study reader's ``output``
+    and its evidence items (every number comes from an evidence sentence and ends with its
+    label), then the ``Interpretation`` heading and the model's validated ``interpretation``
+    without its lines that only restate a section bullet; the no-interpretation line when
+    there is none to show (the model failed or was rejected)."""
     language = _language(language)
     sha256 = output.get("sha256")
     sha = SHA[language].format(sha256=sha256) if sha256 else NO_SHA[language]
@@ -301,5 +320,11 @@ def answer(output: dict, evidence: list, *, language: str, ticker: str | None) -
     lines += ["", UNIVERSE_WIDE[language]]
     if ticker:
         lines.append(STOCK_LINE[language].format(ticker=ticker))
-    lines.append(DISCLAIMER[language])
+    # the disclaimer closes the interpretation (the validator requires it there) or the
+    # no-interpretation line
+    lines += ["", research.INTERPRETATION[language]]
+    if interpretation is None:
+        lines.append(research.no_interpretation(language))
+    else:
+        lines.append(research.shown_interpretation(interpretation, evidence, language)[0])
     return "\n".join(lines)

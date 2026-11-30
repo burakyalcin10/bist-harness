@@ -369,7 +369,13 @@ def make_record(
     concluded = analysis.outcome not in (*REFUSALS, machine.ANALYSIS_UNSAFE)
     refusal_part = answer_by == "harness+model"  # the refusal line, then the model's text
     if (answer_by == "model" and concluded) or refusal_part:
-        eligible = eligible_actions(scored, evidence, quality_gate(scored, evidence))
+        # the study-file route runs no data gate: the labels it offered the model
+        gate = (
+            machine.STUDY_FILE_GATE
+            if machine.is_preregistered(analysis)
+            else quality_gate(scored, evidence)
+        )
+        eligible = eligible_actions(scored, evidence, gate)
         text, action = analysis.answer, str(analysis.outcome)
         # a research answer: only the interpretation under its heading is model text; a
         # model-written answer is never cut to what follows a heading

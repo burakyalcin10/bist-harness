@@ -48,6 +48,12 @@ def informational_note(analysis) -> str:
     )
 
 
+def _interpreter(analysis) -> str:
+    """Who wrote the part under the Interpretation heading of a pre-registered answer: the
+    model (its checked text is shown) or the harness (the no-interpretation line)."""
+    return "model" if machine.answer_by(analysis) == "harness+model" else "harness"
+
+
 def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
     try:
         row = conn.execute(
@@ -130,6 +136,11 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         **(
             {"answer_parts": {"refusal": "harness", "explanation": "model"}}
             if machine.is_informational(analysis)
+            else {}
+        ),
+        **(
+            {"answer_parts": {"sections": "harness", "interpretation": _interpreter(analysis)}}
+            if machine.is_preregistered(analysis) and analysis.answer is not None
             else {}
         ),
         "outcome": analysis.outcome,

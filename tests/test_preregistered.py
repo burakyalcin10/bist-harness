@@ -1,6 +1,7 @@
-"""Pre-registered results route (Test 08 review, spec 2026-11-30 Part 1): a question that
-names the pre-registered study is answered from the committed study file alone, with no
-model call, no backtest and no computed metric."""
+"""Pre-registered results route (Test 08 review, spec 2026-11-30 Part 1 and its revision): a
+question that names the pre-registered study is read by the model (intent), routed by the
+harness to the committed study file (never a backtest, never a computed metric), and the
+model interprets the file's evidence items after the harness's sections."""
 
 from __future__ import annotations
 
@@ -12,13 +13,21 @@ from pathlib import Path
 import pytest
 
 from bist_harness import demo, trace_export
+from bist_harness.errors import LLMUnavailableError
 from bist_harness.eval.number_check import extract_numbers
-from bist_harness.harness import machine, preregistered
-from bist_harness.harness.evidence import build_evidence
+from bist_harness.harness import machine, preregistered, research
+from bist_harness.harness.evidence import DISCLAIMER, build_evidence
 from bist_harness.storage import db
 from bist_harness.ui import labels, view
 
-from .test_machine import TODAY, FakeTools, ScriptedClient, price_summary_script
+from .test_machine import (
+    TODAY,
+    FakeTools,
+    ScriptedClient,
+    intent,
+    price_summary_script,
+    reply,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "preregistered_results.json"
 TEST08 = (
@@ -42,13 +51,71 @@ def _fixture() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-class NoModel:
-    """A client the route must never call."""
+# The Test 08 mistake: the model reads the question as a THYAO backtest.
+BACKTEST_THYAO = intent(scenario="BACKTEST", ticker="THYAO", start="2025-01-01", end="2026-11-13")
+
+
+def _items(prompt: str) -> list[tuple[str, str]]:
+    """``(label, sentence)`` of the evidence lines of an explanation prompt."""
+    return re.findall(r"^(E\d+): (.+)$", prompt, flags=re.MULTILINE)
+
+
+def plain_interpretation(prompt: str, language: str) -> str:
+    """A checked interpretation without numbers: one sentence citing the first item."""
+    first = _items(prompt)[0][0]
+    sentence = {
+        "en": f"The study file records universe-wide results for every strategy [{first}].",
+        "tr": f"Çalışma dosyası her strateji için evren geneli sonuçları kaydeder [{first}].",
+    }[language]
+    return f"{sentence}\n{DISCLAIMER[language]}"
+
+
+def interpretation_of_test08(prompt: str, language: str) -> str:
+    """A plausible interpretation of the Test 08 evidence: real numbers, real labels."""
+    items = _items(prompt)
+
+    def label(*words: str) -> str:
+        return next(lab for lab, sentence in items if all(w in sentence for w in words))
+
+    a = label("A_TECHNICAL strategy", "made")
+    c = label("C_TECH_SECTOR_FUND strategy", "made")
+    return "\n".join(
+        [
+            "Over the whole universe the A_TECHNICAL strategy ended with a cumulative return "
+            f"of -30.51% and differed by -50.98 points from XU100 [{a}].",
+            "The C_TECH_SECTOR_FUND strategy had a cumulative return of 15.17% and still "
+            f"differed by -5.30 points from XU100 [{c}].",
+            f"These figures describe the whole universe, not a single stock [{label('covers')}].",
+            DISCLAIMER["en"],
+        ]
+    )
+
+
+class StudyClient:
+    """The model in the loop: the intent turn answers ``intent_json`` (the Test 08 mistake by
+    default), every later turn is an explanation turn answering ``explain(prompt, language)``.
+    ``fail`` raises the model-server error at that turn number (1 = the intent turn)."""
 
     model = "fake-model"
 
-    def chat(self, *args, **kwargs):
-        pytest.fail("the pre-registered route called the model")
+    def __init__(self, intent_json: str = BACKTEST_THYAO, explain=plain_interpretation, *, fail=0):
+        self.intent_json = intent_json
+        self.explain = explain
+        self.fail = fail
+        self.requests: list[dict] = []
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.requests.append({"messages": messages, "tools": tools, **kwargs})
+        if len(self.requests) == self.fail:
+            raise LLMUnavailableError("the model server is down")
+        if len(self.requests) == 1:
+            return reply(self.intent_json)
+        assert not tools, "the pre-registered route offered the model a tool"
+        prompt = next(m["content"] for m in messages if m["role"] == "user")
+        system = messages[0]["content"]
+        language = "tr" if "Turkish" in system else "en"
+        text = self.explain(prompt, language)
+        return reply(json.dumps({"action": "INVESTIGATE", "explanation": text}))
 
 
 class StudyTools:
@@ -66,9 +133,10 @@ class StudyTools:
         return copy.deepcopy(self.output)
 
 
-def _run(question: str = TEST08, output: dict | None = None):
+def _run(question: str = TEST08, output: dict | None = None, client: StudyClient | None = None):
     tools = StudyTools(output)
-    analysis = machine.run_analysis(question, NoModel(), call_tool=tools, today=TODAY)
+    client = StudyClient() if client is None else client
+    analysis = machine.run_analysis(question, client, call_tool=tools, today=TODAY)
     return analysis, tools
 
 
@@ -233,7 +301,7 @@ def test_test08_question_reads_the_study_file_only():
     assert all(c.source == "harness" for c in analysis.tool_calls)
     assert analysis.outcome == machine.PREREGISTERED_RESULTS == "PREREGISTERED_RESULTS"
     assert machine.question_scenario(analysis) == "PREREGISTERED_RESULTS"
-    assert machine.answer_by(analysis) == "harness"
+    assert machine.answer_by(analysis) == "harness+model"
     assert not machine.is_informational(analysis)
     answer = analysis.answer
     for text in (
@@ -409,15 +477,162 @@ def test_view_keeps_the_descriptive_label_for_other_analyses(tmp_path):
 def test_export_of_this_outcome_has_no_descriptive_label(tmp_path):
     conn = db.connect(tmp_path / "t.sqlite")
     analysis = demo.run_question(
-        TEST08, client=NoModel(), conn=conn, call_tool=StudyTools(), today="2026-11-28"
+        TEST08, client=StudyClient(), conn=conn, call_tool=StudyTools(), today="2026-11-28"
     )
     out = trace_export.export_analysis(conn, analysis.analysis_id)
     assert out["outcome"] == "PREREGISTERED_RESULTS"
     assert out["label"] is None
-    assert out["answer_by"] == "harness"
+    assert out["answer_by"] == "harness+model"
     assert out["question_scenario"] == "PREREGISTERED_RESULTS"
-    assert out["calls"] == []  # no model call was traced
+    assert len(out["calls"]) == 2  # the intent turn and the explanation turn
     assert [t["tool"] for t in out["tool_calls"]] == ["get_preregistered_strategy_results"]
+
+
+# --- the model stays in the loop (spec "Part 1 revision") -------------------------------
+def _sections_then_interpretation(answer: str, language: str = "en") -> tuple[str, str]:
+    """The harness's sections and the text under the Interpretation heading."""
+    heading = research.INTERPRETATION[language]
+    lines = answer.split("\n")
+    assert lines.count(heading) == 1, answer
+    at = lines.index(heading)
+    return "\n".join(lines[:at]), "\n".join(lines[at + 1 :])
+
+
+def test_test08_calls_the_model_for_intent_and_explanation(tmp_path):
+    conn = db.connect(tmp_path / "t.sqlite")
+    client = StudyClient(BACKTEST_THYAO, interpretation_of_test08)
+    tools = StudyTools()
+    analysis = demo.run_question(TEST08, client=client, conn=conn, call_tool=tools, today=TODAY)
+    # the model read it as a THYAO backtest; the harness routed it to the study file
+    assert tools.called == ["get_preregistered_strategy_results"]
+    assert "run_backtest" not in [c.tool for c in analysis.tool_calls]
+    assert analysis.outcome == machine.PREREGISTERED_RESULTS
+    start = next(r for r in analysis.trail if r.state == "START")
+    assert start.detail["model_scenario"] == "BACKTEST"
+    assert start.detail["routed"] == "preregistered"
+    assert start.detail["scenario"] == "PREREGISTERED_RESULTS"
+    assert machine.is_preregistered(analysis)
+    # two model turns: the intent, then the explanation over the study file's items only
+    assert len(client.requests) == 2
+    assert all(not r["tools"] for r in client.requests)
+    prompt = next(m["content"] for m in client.requests[1]["messages"] if m["role"] == "user")
+    evidence = build_evidence(analysis, language="en")
+    assert [label for label, _ in _items(prompt)] == [e.label for e in evidence]
+    assert all(e.tool == "get_preregistered_strategy_results" for e in evidence)
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.status == "RAN" and explained.detail["fallback"] is False
+    assert explained.detail["interpretation_shown"] is True
+    # the answer: the harness's sections, then "Interpretation" and the model's checked text
+    sections, interpretation = _sections_then_interpretation(analysis.answer)
+    assert sections.startswith("These are the pre-registered study results")
+    assert "not re-run or optimised" in sections.split("\n")[0]
+    assert _fixture()["sha256"] in sections.split("\n")[0]
+    assert "universe-wide results" in sections
+    assert any("THYAO" in ln and "no stock-specific result" in ln for ln in sections.split("\n"))
+    assert interpretation == interpretation_of_test08(prompt, "en")
+    assert interpretation.endswith(DISCLAIMER["en"])
+    assert analysis.answer.count(DISCLAIMER["en"]) == 1
+    _numbers_are_labelled(sections, _fixture(), {e.label for e in evidence})
+    assert machine.answer_by(analysis) == "harness+model"
+    # the trace export lists both model chat calls and the one harness read
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert out["answer_by"] == "harness+model"
+    assert len(out["calls"]) == 2
+    assert [t["tool"] for t in out["tool_calls"]] == ["get_preregistered_strategy_results"]
+    assert [t["source"] for t in out["tool_calls"]] == ["harness"]
+    # the model-written part is exactly the interpretation (the evaluation's rule)
+    assert research.model_part(analysis.answer, "en") == interpretation
+
+
+@pytest.mark.parametrize("scenario", ["BACKTEST", "PRICE_SUMMARY", "OUT_OF_SCOPE"])
+def test_whatever_the_model_reads_the_route_is_the_study_file(scenario):
+    client = StudyClient(intent(scenario=scenario, ticker="THYAO"))
+    analysis, tools = _run(client=client)
+    assert tools.called == ["get_preregistered_strategy_results"]
+    assert analysis.outcome == machine.PREREGISTERED_RESULTS
+    start = next(r for r in analysis.trail if r.state == "START")
+    assert start.detail["model_scenario"] == scenario
+
+
+def test_rejected_interpretation_keeps_the_sections():
+    def uncited(prompt: str, language: str) -> str:  # a number no evidence item holds
+        return f"The strategies returned 99.99% on average.\n{DISCLAIMER[language]}"
+
+    client = StudyClient(BACKTEST_THYAO, uncited)
+    analysis, tools = _run(client=client)
+    assert tools.called == ["get_preregistered_strategy_results"]
+    assert analysis.outcome == machine.PREREGISTERED_RESULTS
+    assert len(client.requests) == 3  # the intent turn and two rejected explanations
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.detail["fallback"] is True and explained.detail["problems"]
+    sections, interpretation = _sections_then_interpretation(analysis.answer)
+    assert sections.startswith("These are the pre-registered study results")
+    assert interpretation == research.no_interpretation("en")
+    assert "99.99" not in analysis.answer
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_explanation_server_failure_keeps_the_sections():
+    analysis, _ = _run(client=StudyClient(fail=2))
+    assert analysis.outcome == machine.PREREGISTERED_RESULTS
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.status == "FAILED"
+    _, interpretation = _sections_then_interpretation(analysis.answer)
+    assert interpretation == research.no_interpretation("en")
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_model_unavailable_at_intent_is_model_unavailable():
+    analysis, tools = _run(client=StudyClient(fail=1))
+    assert tools.called == []  # no study read, no harness-only answer
+    assert analysis.outcome == machine.MODEL_UNAVAILABLE
+    assert analysis.answer == machine.MODEL_UNAVAILABLE_ANSWERS["en"]
+    assert machine.answer_by(analysis) == "harness"
+
+
+def test_turkish_interpretation_heading():
+    analysis, _ = _run(TURKISH)
+    sections, interpretation = _sections_then_interpretation(analysis.answer, "tr")
+    assert sections.startswith("Bunlar ön kayıtlı çalışmanın sonuçlarıdır")
+    assert interpretation.endswith(DISCLAIMER["tr"])
+    assert machine.answer_by(analysis) == "harness+model"
+
+
+def test_view_shows_the_headings_and_the_models_reading():
+    analysis, _ = _run()
+    v = view.build_view(analysis, today="2026-11-30")
+    lines = [ln.strip() for ln in analysis.answer.split("\n") if ln.strip()]
+    headed = [lines[i] for i in v["answer_headings"]]
+    assert headed == ["Test setup", "Strategy results (universe-wide)", "Interpretation"]
+    assert v["answer_full"] is True
+    first = v["steps"][0]["detail"]
+    assert "model read Strategy test" in first, first
+
+
+@pytest.mark.parametrize(("explain", "part"), [(plain_interpretation, "model"), (None, "harness")])
+def test_export_says_who_wrote_each_part(tmp_path, explain, part):
+    def rejected(prompt: str, language: str) -> str:
+        return f"Returns were 99.99% [E1].\n{DISCLAIMER[language]}"
+
+    conn = db.connect(tmp_path / "t.sqlite")
+    client = StudyClient(BACKTEST_THYAO, explain or rejected)
+    analysis = demo.run_question(
+        TEST08, client=client, conn=conn, call_tool=StudyTools(), today=TODAY
+    )
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert out["answer_parts"] == {"sections": "harness", "interpretation": part}
+
+
+def test_eval_record_validates_only_the_interpretation():
+    from bist_harness.eval import metrics, run_eval
+
+    client = StudyClient(BACKTEST_THYAO, interpretation_of_test08)
+    analysis, _ = _run(client=client)
+    row = {"id": "T08", "question": TEST08, "expected": {"scenarios": ["PREREGISTERED_RESULTS"]}}
+    record = run_eval.make_record("E", row, 1, analysis, latency_s=1.0)
+    assert record["answer_by"] == "harness+model"
+    assert record["validation"] == []  # the model's part, checked as the validator did
+    assert metrics._model_text(record).startswith("Over the whole universe")
 
 
 # --- replay safety: the new row fields are not hashed and change no other scenario -------

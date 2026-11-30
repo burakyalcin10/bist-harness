@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import re
 
-from bist_harness.harness import research, session
+from bist_harness.harness import preregistered, research, session
 from bist_harness.harness.evidence import build_evidence
 from bist_harness.harness.gate import quality_gate
 from bist_harness.harness.machine import (
     BLOCKING_STATUSES,
     MODEL_UNAVAILABLE,
     OUT_OF_SCOPE,
+    PREREGISTERED_RESULTS,
     REFUSED_ADVICE,
     is_informational,
     is_preregistered,
@@ -103,9 +104,11 @@ def answer_segments(text: str | None, evidence: list[dict]) -> list[list[dict]]:
 
 
 def answer_headings(text: str | None) -> list[int]:
-    """Paragraph indices (as ``answer_segments`` numbers them) whose line is a section heading."""
+    """Paragraph indices (as ``answer_segments`` numbers them) whose line is a section heading
+    (of a research answer or of a pre-registered study answer)."""
     names = {h for _, headings, _ in research.SECTIONS for h in headings.values()}
     names |= set(research.INTERPRETATION.values())
+    names |= {*preregistered.SETUP.values(), *preregistered.RESULTS.values()}
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
     return [i for i, line in enumerate(lines) if line in names]
 
@@ -224,6 +227,12 @@ def steps_of(analysis: session.Analysis, view_bits: dict) -> list[dict]:
                 parts.append(
                     "research: price, technicals, sector, fundamentals, pre-registered "
                     "strategy result, macro and news"
+                )
+            proposed = _detail(analysis, "START").get("model_scenario")
+            if is_preregistered(analysis) and proposed:
+                # the model's own reading; the harness routed the run to the study file
+                parts.append(
+                    f"model read {SCENARIO_TR.get(proposed, proposed)}; routed to the study file"
                 )
             subject = _subject(intent)
             if subject:
@@ -498,7 +507,10 @@ def build_view(
         "data_until": until,
         "reviewable": reviewable,
     }
-    research_run = analysis.outcome == REFUSED_ADVICE and is_informational(analysis)
+    # an answer of headed sections and an interpretation: shown in full, headings marked
+    research_run = (analysis.outcome == REFUSED_ADVICE and is_informational(analysis)) or (
+        analysis.outcome == PREREGISTERED_RESULTS and is_preregistered(analysis)
+    )
     if analysis.answer is None and ran and gate_status in BLOCKING_STATUSES:
         answer = [[{"t": HARD_BLOCK_TEXT}]]
     else:
