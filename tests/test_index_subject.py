@@ -58,6 +58,8 @@ def test_the_index_subject_scenarios_are_the_price_technical_and_calendar_ones()
         ("BIST 100 endeksi geçen yıl nasıl hareket etti?", "XU100"),
         ("BIST-100 haftanın günlerine göre nasıl getiri verdi?", "XU100"),
         ("Endeks son üç ayda nasıl gitti?", "XU100"),
+        ("Piyasa endeksi geçen yıl ne kadar değişti?", "XU100"),
+        ("Ana endeks haftanın hangi gününde daha çok yükseldi?", "XU100"),
         ("BIST 30 getirileri gün gün nasıl dağılıyor?", "XU030"),
         ("Is there a weekday effect in XU030?", "XU030"),
         ("How did the bank index trade this year?", "XBANK"),
@@ -84,10 +86,38 @@ def test_a_question_naming_one_index_names_its_code(question, code):
         "BIST 100 ve BIST 30 endeksleri nasıl gitti?",  # two indices: none chosen
         "Tüketici fiyat endeksi geçen ay ne oldu?",
         "How did the market do?",
+        # fix round 1: an index outside the four codes, another qualifier, "endeksli"
+        "BIST 50 endeksi geçen yıl nasıl gitti?",
+        "BIST Teknoloji endeksi son üç ayda ne yaptı?",
+        "Ulaştırma sektör endeksi haftanın günlerine göre nasıl?",
+        "Volatilite endeksi geçen ay yükseldi mi?",
+        "Enflasyona endeksli tahviller nasıl getiri verdi?",
+        "XU050 cuma getirileri ortalamadan yüksek miydi?",
+        "BIST 50 ile BIST 100 endeksini karşılaştır.",
+        # fix round 1: a stock word anywhere means the index's stocks, not its series
+        "BIST 100'deki hisseler haftanın günlerine göre nasıl?",
+        "BIST 100 içindeki hisselerde dönüş olayları ne gösteriyor?",
+        "Weekday returns of BIST 100 constituent stocks",
+        "How did bank stocks in BIST 100 move last year?",
+        "BIST 100 bankacılık hisseleri son çeyrekte nasıl gitti?",
+        "Endeksteki şirketler geçen yıl nasıl seyretti?",
     ],
 )
 def test_a_question_without_exactly_one_index_subject_names_none(question):
     assert named_index(question) is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Compare THYAO and ASELS weekday returns against BIST 100.",
+        "THYAO ve ASELS'in BIST 100'e göre teknik dönüşleri",
+    ],
+)
+def test_several_named_stocks_are_never_replaced_by_an_index(question):
+    for model_ticker in (None, "TUPRS"):
+        grounded = ground_intent(model_intent(ticker=model_ticker), question)
+        assert grounded.ticker is None
 
 
 @pytest.mark.parametrize("scenario", ["CALENDAR_PATTERN", "PRICE_SUMMARY", "TECHNICAL_REVERSAL"])

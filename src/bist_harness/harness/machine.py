@@ -47,6 +47,7 @@ from bist_harness.harness.intent import (
     Intent,
     _guess_language,
     check_intent,
+    fold_text,
     keyword_guard,
     parse_intent,
     reversal_grounding,
@@ -188,6 +189,24 @@ INDEX_NO_BACKTEST = {
         "universe; no backtest was run for an index, so no candidate label is given."
     ),
 }
+
+
+NO_BACKTEST_ON_INDEX = "NO_BACKTEST_ON_INDEX"  # reason on the skipped backtest states
+INDEX_SKIPPED_STATES = ("PREVIEW_STRATEGIES", "RUN_BACKTEST")
+
+# The weekday tool reports mean, median and positive rate per weekday, not volatility: a
+# calendar answer to a question that asks for volatility says so (a fixed harness sentence).
+WEEKDAY_VOLATILITY_NOTE = {
+    "tr": "Not: Haftanın günlerine göre oynaklık (volatilite) haftanın günü aracıyla hesaplanmaz.",
+    "en": "Note: Volatility per weekday is not computed by the weekday tool.",
+}
+_ASKS_VOLATILITY = re.compile(r" (?:volatil[a-z]*|oynaklik[a-z]*)(?= )")
+
+
+def _weekday_volatility_asked(intent: Intent, question: str) -> bool:
+    return intent.scenario == "CALENDAR_PATTERN" and bool(
+        _ASKS_VOLATILITY.search(fold_text(question))
+    )
 
 
 def _index_without_backtest(intent: Intent) -> bool:
@@ -337,6 +356,8 @@ class _Run:
         self.analysis = analysis
         self.conn = conn
         self.observer = observer
+        # why a state the route leaves out did not run, written on its NOT_APPLICABLE record
+        self.skip_reasons: dict[str, str] = {}
 
     def _notify(self, kind: str, record: object) -> None:
         """Tell the observer about a new record; its failure never touches the analysis."""
@@ -380,7 +401,9 @@ class _Run:
         done = {r.state for r in self.analysis.trail}
         for state in STATES:
             if state != "LOG_AND_CLOSE" and state not in done and state not in route:
-                self.analysis.trail.append(session.StateRecord(state, "NOT_APPLICABLE"))
+                reason = self.skip_reasons.get(state)
+                detail = {"reason": reason} if reason else {}
+                self.analysis.trail.append(session.StateRecord(state, "NOT_APPLICABLE", detail))
         order = {s: i for i, s in enumerate(STATES)}
         self.analysis.trail.sort(key=lambda r: order[r.state])
         self.mark("LOG_AND_CLOSE", "RAN", outcome=outcome)
@@ -573,8 +596,18 @@ def run_analysis(
         else route_for(intent.scenario, intent.ticker, sector_overview=sector_overview)
     )
     index_without_backtest = not informational and _index_without_backtest(intent)
+    if index_without_backtest:  # the trace says why the backtest states did not run
+        run.skip_reasons.update(dict.fromkeys(INDEX_SKIPPED_STATES, NO_BACKTEST_ON_INDEX))
     if not informational:
-        run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
+        # an index subject is noted on START (a stock run's record is unchanged)
+        index_note = {"index_subject": True} if snapshot.is_index(intent.ticker) else {}
+        run.mark(
+            "START",
+            "RAN",
+            scenario=intent.scenario,
+            harness_version=HARNESS_VERSION,
+            **index_note,
+        )
     run.save()
     own_id = {"analysis_id": analysis.analysis_id}
     evidence: Any = ()
@@ -700,6 +733,8 @@ def run_analysis(
             )
             if section:
                 answer = f"{answer}\n\n{section}"
+            if _weekday_volatility_asked(intent, question):  # fixed harness sentence
+                answer = f"{answer}\n\n{WEEKDAY_VOLATILITY_NOTE[language]}"
             if index_without_backtest:  # a harness sentence after validation, like the above
                 answer = f"{answer}\n\n{INDEX_NO_BACKTEST[language]}"
             if sector_overview:

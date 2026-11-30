@@ -31,6 +31,7 @@ class _Job:
         self.events: list[dict] = []
         self.finished = False
         self.scenario: str | None = None
+        self.ticker: str | None = None
 
 
 class JobRunner:
@@ -109,6 +110,10 @@ class JobRunner:
             if record.state == "START":
                 scenario = (record.detail or {}).get("scenario")
                 job.scenario = scenario if scenario in routes.ROUTES else None
+            elif record.state == "SELECT_UNIVERSE":
+                # the subject decides the route (an index takes no backtest, Part A)
+                ticker = (record.detail or {}).get("ticker")
+                job.ticker = ticker if isinstance(ticker, str) else None
             self._emit(
                 job,
                 {
@@ -141,7 +146,7 @@ class JobRunner:
     def _next_step(job: _Job, state: str) -> int | None:
         if job.scenario is None:
             return None
-        route = routes.ROUTES[job.scenario]
+        route = routes.route_for(job.scenario, job.ticker)
         if state not in route:
             return None
         i = route.index(state)

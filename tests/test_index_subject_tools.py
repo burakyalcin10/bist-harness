@@ -4,6 +4,7 @@ real outcome with the model's own tool calls."""
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -152,9 +153,13 @@ def test_an_index_run_is_never_offered_a_candidate_label():
         ],
     )
     seen: list[tuple[str, ...]] = []
+    as_stock: list[tuple[str, ...]] = []
 
     def explain(analysis, client, evidence, gate):
         seen.append(eligible_actions(analysis, evidence, gate))
+        # the same evidence read as a stock run: its missing backtest leaves INVESTIGATE only
+        stock = dataclasses.replace(analysis, intent={**analysis.intent, "ticker": "ASELS"})
+        as_stock.append(eligible_actions(stock, evidence, gate))
         return labelled_explanation(analysis, client, evidence, gate)
 
     analysis = machine.run_analysis(
@@ -165,5 +170,51 @@ def test_an_index_run_is_never_offered_a_candidate_label():
         explain_fn=explain,
     )
     assert analysis.outcome != machine.ANALYSIS_UNSAFE
-    assert seen and set(seen[0]) <= {"HOLD", "WATCH", "INVESTIGATE"}
-    assert "TECHNICAL_REVERSAL_CANDIDATE" not in seen[0]
+    # complete evidence without a backtest: the base labels, never a candidate
+    assert seen == [("HOLD", "WATCH", "INVESTIGATE")]
+    assert as_stock == [("INVESTIGATE",)]
+    # the trace says why the backtest did not run
+    assert record_of(analysis, "START").detail["index_subject"] is True
+    for state in ("PREVIEW_STRATEGIES", "RUN_BACKTEST"):
+        record = record_of(analysis, state)
+        assert record.status == "NOT_APPLICABLE"
+        assert record.detail == {"reason": "NO_BACKTEST_ON_INDEX"}
+
+
+def test_a_stock_run_records_no_index_subject():
+    client = ScriptedClient(
+        intent(scenario="PRICE_SUMMARY", ticker="ASELS", **PERIOD),
+        [call("get_stock_history", ticker="ASELS", **PERIOD)],
+        [call("calculate_indicators", ticker="ASELS", **PERIOD, indicators=[])],
+    )
+    analysis = machine.run_analysis(
+        "How did ASELS trade from 2025-01-02 to 2025-06-30?",
+        client,
+        call_tool=real_tools,
+        today=TODAY,
+        explain_fn=labelled_explanation,
+    )
+    assert "index_subject" not in record_of(analysis, "START").detail
+    assert record_of(analysis, "RUN_BACKTEST").detail == {}
+
+
+@pytest.mark.parametrize(
+    ("question", "noted"),
+    [
+        (WEEKDAY_QUESTION, True),  # it asks for volatility
+        ("Test weekday effects in BIST 100 daily returns.", False),
+    ],
+)
+def test_a_weekday_answer_says_volatility_is_not_computed_when_asked(question, noted):
+    end = TODAY
+    start = date.fromisoformat(TODAY) - timedelta(days=DEFAULT_PERIOD_DAYS["CALENDAR_PATTERN"])
+    period = {"start": start.isoformat(), "end": end}
+    client = ScriptedClient(
+        intent(scenario="CALENDAR_PATTERN", ticker=None, start=None, end=None),
+        [call("get_index_history", index="XU100", **period)],
+        [call("test_weekday_pattern", ticker="XU100", pattern="WEEKDAY_MEANS", **period)],
+    )
+    analysis = machine.run_analysis(
+        question, client, call_tool=real_tools, today=TODAY, explain_fn=labelled_explanation
+    )
+    assert (machine.WEEKDAY_VOLATILITY_NOTE["en"] in analysis.answer) is noted

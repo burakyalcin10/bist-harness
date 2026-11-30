@@ -73,6 +73,24 @@ def test_next_step_follows_the_route():
     assert ev[0]["state"] == "START" and ev[0]["next_step"] == 1
 
 
+def test_next_step_of_an_index_run_skips_the_backtest():
+    """30 Nov design, Part A: an index subject's route has no backtest, so the step after
+    BUILD_EVIDENCE is the risk gate, not the strategy preview."""
+
+    def run(question, observer):
+        detail = {"scenario": "CALENDAR_PATTERN", "index_subject": True}
+        observer("state", session.StateRecord("START", "RAN", detail))
+        observer("state", session.StateRecord("SELECT_UNIVERSE", "RAN", {"ticker": "XU100"}))
+        observer("state", session.StateRecord("BUILD_EVIDENCE", "RAN"))
+        return _analysis()
+
+    r = jobs.JobRunner(run, today="2024-06-28")
+    ev = _wait(r, r.start("q"))
+    assert ev[2]["state"] == "BUILD_EVIDENCE"
+    assert ev[2]["next_step"] == jobs._STEP_OF_STATE["RISK_GATE"]
+    assert ev[2]["next_step"] != jobs._STEP_OF_STATE["PREVIEW_STRATEGIES"]
+
+
 def test_call_event_has_no_output():
     r = jobs.JobRunner(_fake_run, today="2024-06-28")
     call = _wait(r, r.start("q"))[2]
