@@ -110,8 +110,16 @@ BUY_AND_HOLD = {
     "en": "; each strategy is also compared with equal-weight buy-and-hold of the universe",
     "tr": "; her strateji evrenin eşit ağırlıklı al-ve-tut getirisiyle de karşılaştırıldı",
 }
-# The study file records trades, not signals (backtest/engine.py): a signal during an open
-# trade, or without a full holding window, opens no trade, so the two counts differ.
+# Signals are not trades (backtest/engine.py): a signal during an open trade, or without a
+# full holding window, opens no trade, so the two counts differ. Said once, in the setup.
+SIGNALS_NOT_TRADES = {
+    "en": "Signals are not trades: a signal during an open trade, or without a full holding "
+    "window, opens no trade, so a strategy's signal count can exceed its trade count.",
+    "tr": "Sinyal ile işlem aynı şey değildir: açık bir işlem sırasında ya da tam bir elde "
+    "tutma penceresi olmadan gelen sinyal işlem açmaz; bu yüzden sinyal sayısı işlem "
+    "sayısından büyük olabilir.",
+}
+# The file holds no signal count at all: the same reason, with "not recorded".
 SIGNALS = {
     "en": "Number of signals: not recorded in the study file; it records trades (a signal "
     "during an open trade, or without a full holding window, opens none).",
@@ -124,10 +132,9 @@ INCOMPLETE = {
     "tr": "Bu stratejinin çalışma dosyasındaki satırı eksik; kayıtlı değerleri gösterilmiyor "
     "(onları gösteren bir kanıt öğesi yok).",
 }
-SHARPE_UNCITED = {
-    "en": "Sharpe ratio: recorded in the study file but not shown (no evidence item cites it).",
-    "tr": "Sharpe oranı: çalışma dosyasında var ama gösterilmiyor (onu gösteren bir kanıt öğesi "
-    "yok).",
+UNCITED = {
+    "en": "{name}: recorded in the study file but not shown (no evidence item cites it).",
+    "tr": "{name}: çalışma dosyasında var ama gösterilmiyor (onu gösteren bir kanıt öğesi yok).",
 }
 UNIVERSE_WIDE = {
     "en": "These are universe-wide results: each strategy was evaluated over the whole study "
@@ -150,9 +157,15 @@ UNREADABLE = {
 }
 
 # The metrics the review asked for, in answer order: (field, names). ``sharpe`` stands for
-# any key of the row that names a Sharpe ratio; no evidence template cites one.
+# any key of the row that names a Sharpe ratio; only the file's own ``sharpe`` is cited.
 SHARPE = "sharpe"
+SIGNAL_COUNT = "signals"
+# Fields with an evidence item of their own (evidence.SCENARIO_ONLY), in answer order around
+# the trades sentence: the signals before it, the CAGR and the Sharpe ratio after it.
+BEFORE_TRADES = (SIGNAL_COUNT,)
+AFTER_TRADES = ("cagr_pct", SHARPE)
 METRICS: tuple[tuple[str, dict[str, str]], ...] = (
+    (SIGNAL_COUNT, {"en": "Number of signals", "tr": "Sinyal sayısı"}),
     ("trades", {"en": "Number of trades", "tr": "İşlem sayısı"}),
     ("win_rate_pct", {"en": "Win rate", "tr": "Kazanan oranı"}),
     (
@@ -160,6 +173,7 @@ METRICS: tuple[tuple[str, dict[str, str]], ...] = (
         {"en": "Average trade return", "tr": "İşlem başına ortalama getiri"},
     ),
     ("cumulative_return_pct", {"en": "Cumulative return", "tr": "Kümülatif getiri"}),
+    ("cagr_pct", {"en": "CAGR", "tr": "Yıllık bileşik getiri (CAGR)"}),
     (SHARPE, {"en": "Sharpe ratio", "tr": "Sharpe oranı"}),
     ("max_drawdown_pct", {"en": "Maximum drawdown", "tr": "En büyük düşüş"}),
     ("excess_vs_xu100_pct", {"en": "Difference from XU100", "tr": "XU100'e göre fark"}),
@@ -205,11 +219,6 @@ def _names_benchmark(output: dict) -> bool:
     return any("xu100" in str(key).lower() for row in _rows(output) for key in row)
 
 
-def _records_signals(output: dict) -> bool:
-    keys = [*output, *(key for row in _rows(output) for key in row)]
-    return any("signal" in str(key).lower() for key in keys)
-
-
 def unreadable(code: str, language: str) -> str:
     """The answer when the study file could not be read: nothing stands in for it."""
     language = _language(language)
@@ -223,9 +232,24 @@ def _strategy_block(
     once in the setup block."""
     code = str(row["strategy"])
     lines = [code]
+    metric_names = dict(METRICS)
+    uncited: list[str] = []
+
+    def own_item(field: str) -> None:
+        """The field's own evidence item, cited; held without one: never shown bare."""
+        found = _item(evidence, f"strategies[{code}].{field}")
+        if found is not None:
+            lines.append(_cited(found))
+        elif _has(row, field):
+            uncited.append(metric_names[field][language])
+
+    for field in BEFORE_TRADES:
+        own_item(field)
     item = _item(evidence, f"strategies[{code}].trades")
     if item is not None:
         lines.append(_cited(item))
+    for field in AFTER_TRADES:
+        own_item(field)
     missing = [names[language] for field, names in METRICS if not _has(row, field)]
     shown = [
         names[language]
@@ -233,8 +257,7 @@ def _strategy_block(
         if not _has(row, field) and field not in said_once
     ]
     lines += [f"- {name}: {NOT_RECORDED[language]}." for name in shown]
-    if _has(row, SHARPE):  # held by the file, but no template cites it: never shown bare
-        lines.append(f"- {SHARPE_UNCITED[language]}")
+    lines += [f"- {UNCITED[language].format(name=name)}" for name in uncited]
     if item is None and len(missing) < len(METRICS):
         lines.append(f"- {INCOMPLETE[language]}")
     return lines
@@ -257,12 +280,21 @@ def answer(output: dict, evidence: list, *, language: str, ticker: str | None) -
     if _names_benchmark(output):
         both = any(_has(row, "excess_vs_buy_and_hold_pct") for row in rows)
         lines.append(f"- {BENCHMARK[language]}{BUY_AND_HOLD[language] if both else ''}.")
-    if not _records_signals(output):
-        lines.append(f"- {SIGNALS[language]}")
-    # a metric no row holds is said once here, not under every strategy
-    said_once = frozenset({SHARPE} if rows and not any(_has(r, SHARPE) for r in rows) else ())
-    names = dict(METRICS)
-    lines += [f"- {names[field][language]}: {NOT_RECORDED[language]}." for field in said_once]
+    # signals are not trades: said once, with "not recorded" when no row holds a count
+    held_signals = any(_has(row, SIGNAL_COUNT) for row in rows)
+    lines.append(f"- {(SIGNALS_NOT_TRADES if held_signals else SIGNALS)[language]}")
+    # a signal count, CAGR or Sharpe ratio no row holds is said once here, not under every
+    # strategy (the signal count by the line above)
+    said_once = frozenset(
+        field
+        for field in (*BEFORE_TRADES, *AFTER_TRADES)
+        if rows and not any(_has(row, field) for row in rows)
+    )
+    lines += [
+        f"- {names[language]}: {NOT_RECORDED[language]}."
+        for field, names in METRICS
+        if field in said_once and field != SIGNAL_COUNT
+    ]
     lines += ["", RESULTS[language]]
     for row in rows:
         lines += _strategy_block(row, evidence, language, said_once=said_once)

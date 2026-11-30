@@ -278,6 +278,23 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "Evren genelinde {strategy} stratejisi{about_tr}: {trades} işlem, kazanan oranı %{win_rate_pct}, işlem başına ortalama getiri %{average_trade_return_pct}, kümülatif getiri %{cumulative_return_pct}, en büyük düşüş %{max_drawdown_pct}; XU100'e göre {excess_vs_xu100_pct} puan, eşit ağırlıklı al-ve-tut'a göre {excess_vs_buy_and_hold_pct} puan fark.",
         "Across the universe the {strategy} strategy{rule_en} made {trades} trades with a win rate of {win_rate_pct}%, an average trade return of {average_trade_return_pct}%, a cumulative return of {cumulative_return_pct}% and a maximum drawdown of {max_drawdown_pct}%; it differed by {excess_vs_xu100_pct} points from XU100 and by {excess_vs_buy_and_hold_pct} points from equal-weight buy-and-hold.",
     ),
+    # Only in the PREREGISTERED_RESULTS scenario (SCENARIO_ONLY): the signal count, CAGR and
+    # Sharpe ratio the study file records per strategy (backtest/engine.py: CAGR annualises
+    # the cumulative return over 252 trading days; Sharpe is the mean daily portfolio return
+    # over its standard deviation times the square root of 252, risk-free rate 0; the
+    # sentences say "no interest rate subtracted", as the validator reads "risk-free" as advice).
+    ("get_preregistered_strategy_results", "strategies.signals"): _t(
+        "Evren genelinde {strategy} stratejisi {signals} sinyal günü kaydetti (tüm hisselerde).",
+        "Across the universe the {strategy} strategy recorded {signals} signals (signal days over all stocks).",
+    ),
+    ("get_preregistered_strategy_results", "strategies.cagr_pct"): _t(
+        "{strategy} stratejisinin yıllık bileşik getirisi (CAGR, kümülatif getirinin işlem günleriyle yıllıklaştırılmışı) yılda %{cagr_pct} oldu.",
+        "The {strategy} strategy's compound annual growth rate (CAGR, the cumulative return annualised over trading days) was {cagr_pct}% a year.",
+    ),
+    ("get_preregistered_strategy_results", "strategies.sharpe"): _t(
+        "{strategy} stratejisinin Sharpe oranı, günlük portföy getirilerinden yıllıklaştırılmış (faiz getirisi düşülmeden), {sharpe} oldu.",
+        "The {strategy} strategy had a Sharpe ratio of {sharpe}, annualised from daily portfolio returns with no interest rate subtracted.",
+    ),
     # --- speech (context only; the numbers of an unverified claim are never evidence) ---
     ("get_speech_features", "verified_claims.upper"): _t(
         "{speaker} ({meeting_date}) politika faizini %{lower} – %{upper} aralığında belirtti; {checked_against} serisi bunu doğruluyor (yalnızca bağlam).",
@@ -622,13 +639,30 @@ def _study_stocks_only(call, question: str = ""):
     return dataclasses.replace(call, output={**call.output, "members": members})
 
 
-def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
-    """(field path, value, sentence) for each template of the call's tool, in template order."""
+# Templates that give items only in one scenario. The pre-registered answer cites the study
+# file's signals, CAGR and Sharpe; every other scenario that reads the same file (a refused
+# advice or prediction question's past record) keeps exactly its earlier evidence, so its
+# labels, its committed set and its evidence bundle are unchanged and recorded runs replay
+# MATCH.
+SCENARIO_ONLY: dict[tuple[str, str], str] = {
+    ("get_preregistered_strategy_results", "strategies.signals"): "PREREGISTERED_RESULTS",
+    ("get_preregistered_strategy_results", "strategies.cagr_pct"): "PREREGISTERED_RESULTS",
+    ("get_preregistered_strategy_results", "strategies.sharpe"): "PREREGISTERED_RESULTS",
+}
+
+
+def _items_of_call(
+    call, language: str, scenario: str | None = None
+) -> list[tuple[str, object, str]]:
+    """(field path, value, sentence) for each template of the call's tool, in template order;
+    a SCENARIO_ONLY template only in its own scenario."""
     output = call.output
     top = {k: v for k, v in output.items() if not isinstance(v, dict | list)}
     found = []
     for key in TEMPLATES:
         if key[0] != call.tool:
+            continue
+        if key in SCENARIO_ONLY and SCENARIO_ONLY[key] != scenario:
             continue
         name = key[1]
         if "." not in name:
@@ -809,6 +843,9 @@ OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
     "PREREGISTERED_RESULTS": (
         ("get_preregistered_strategy_results", "universe_size"),
         ("get_preregistered_strategy_results", "strategies.trades"),
+        ("get_preregistered_strategy_results", "strategies.signals"),
+        ("get_preregistered_strategy_results", "strategies.cagr_pct"),
+        ("get_preregistered_strategy_results", "strategies.sharpe"),
     ),
     "NEWS_CONTEXT": (
         ("get_speech_features", "verified_claims.upper"),
@@ -938,7 +975,7 @@ def build_evidence(analysis, *, language: str) -> list[Evidence]:
                 call, analysis.question
             )  # a stock question: its peers' rows add nothing
         for field, value, sentence in _lead_items(
-            _items_of_call(call, language), scenario, call.tool
+            _items_of_call(call, language, scenario), scenario, call.tool
         ):
             items.append(
                 Evidence(

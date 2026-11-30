@@ -19,7 +19,10 @@
    "benchmark_xu100_return_pct": 20.47,
    "excess_vs_xu100_pct": -50.98,
    "benchmark_buy_and_hold_return_pct": 35.33,
-   "excess_vs_buy_and_hold_pct": -65.84
+   "excess_vs_buy_and_hold_pct": -65.84,
+   "signals": 1031,
+   "cagr_pct": -17.8,
+   "sharpe": -0.56
   },
   {
    "strategy": "B_TECH_SECTOR",
@@ -32,7 +35,10 @@
    "benchmark_xu100_return_pct": 20.47,
    "excess_vs_xu100_pct": -12.01,
    "benchmark_buy_and_hold_return_pct": 35.33,
-   "excess_vs_buy_and_hold_pct": -26.87
+   "excess_vs_buy_and_hold_pct": -26.87,
+   "signals": 186,
+   "cagr_pct": 4.47,
+   "sharpe": 0.3
   },
   {
    "strategy": "C_TECH_SECTOR_FUND",
@@ -45,7 +51,10 @@
    "benchmark_xu100_return_pct": 20.47,
    "excess_vs_xu100_pct": -5.3,
    "benchmark_buy_and_hold_return_pct": 35.33,
-   "excess_vs_buy_and_hold_pct": -20.16
+   "excess_vs_buy_and_hold_pct": -20.16,
+   "signals": 51,
+   "cagr_pct": 7.9,
+   "sharpe": 0.45
   },
   {
    "strategy": "D_FULL_STRUCTURED",
@@ -58,7 +67,10 @@
    "benchmark_xu100_return_pct": 20.47,
    "excess_vs_xu100_pct": -5.3,
    "benchmark_buy_and_hold_return_pct": 35.33,
-   "excess_vs_buy_and_hold_pct": -20.16
+   "excess_vs_buy_and_hold_pct": -20.16,
+   "signals": 51,
+   "cagr_pct": 7.9,
+   "sharpe": 0.45
   },
   {
    "strategy": "E_FULL_CONTEXTUAL",
@@ -71,7 +83,10 @@
    "benchmark_xu100_return_pct": 20.47,
    "excess_vs_xu100_pct": -20.59,
    "benchmark_buy_and_hold_return_pct": 35.33,
-   "excess_vs_buy_and_hold_pct": -35.45
+   "excess_vs_buy_and_hold_pct": -35.45,
+   "signals": 49,
+   "cagr_pct": -0.06,
+   "sharpe": 0.11
   }
  ],
  "warnings": [

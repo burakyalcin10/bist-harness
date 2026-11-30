@@ -174,6 +174,57 @@ def _numbers_are_labelled(answer: str, output: dict, labels_: set[str]) -> None:
         assert set(cited) <= labels_, line
 
 
+# The study file's own values (runs/study-test-20261117-211858.json, backtests/<code>; the
+# same table as docs/results/2026-11-17-test-period.md): signals, Sharpe, CAGR %.
+RECORDED = {
+    "A_TECHNICAL": {"signals": 1031, "sharpe": -0.56, "cagr_pct": -17.8},
+    "B_TECH_SECTOR": {"signals": 186, "sharpe": 0.3, "cagr_pct": 4.47},
+    "C_TECH_SECTOR_FUND": {"signals": 51, "sharpe": 0.45, "cagr_pct": 7.9},
+    "D_FULL_STRUCTURED": {"signals": 51, "sharpe": 0.45, "cagr_pct": 7.9},
+    "E_FULL_CONTEXTUAL": {"signals": 49, "sharpe": 0.11, "cagr_pct": -0.06},
+}
+WORDING = {
+    "en": {"signals": "signals", "sharpe": "Sharpe ratio", "cagr_pct": "CAGR"},
+    "tr": {"signals": "sinyal", "sharpe": "Sharpe oranı", "cagr_pct": "CAGR"},
+}
+
+
+def _written(value: object, language: str) -> str:
+    if isinstance(value, int):
+        return str(value)
+    text = f"{value:.2f}"
+    return text.replace(".", ",") if language == "tr" else text
+
+
+def _block(answer: str, code: str) -> list[str]:
+    """The lines under the strategy's own heading line, up to the next heading or gap."""
+    lines = answer.split("\n")
+    start = lines.index(code) + 1
+    block = []
+    for line in lines[start:]:
+        if not line.startswith("- "):
+            break
+        block.append(line)
+    return block
+
+
+def _strategy_values_are_cited(answer: str, evidence: list, language: str) -> None:
+    """Each strategy's signals, Sharpe ratio and CAGR are written with their name and end
+    with the label of the evidence item that holds exactly that value."""
+    by_label = {e.label: e for e in evidence}
+    for code, values in RECORDED.items():
+        block = _block(answer, code)
+        for field, value in values.items():
+            word = WORDING[language][field]
+            text = _written(value, language)
+            line = next((ln for ln in block if word in ln and text in ln), None)
+            assert line is not None, f"{code} {field} {text!r} not in {block}"
+            label = re.findall(r"\[(E\d+)\]", line)[-1]
+            item = by_label[label]
+            assert item.field == f"strategies[{code}].{field}", (code, field, item.field)
+            assert item.value == value and item.committed
+
+
 def test_test08_question_reads_the_study_file_only():
     analysis, tools = _run()
     output = _fixture()
@@ -203,13 +254,15 @@ def test_test08_question_reads_the_study_file_only():
     assert evidence and all(e.committed for e in evidence)
     _numbers_are_labelled(answer, output, {e.label for e in evidence})
     setup = answer.split("Strategy results", 1)[0]
-    # signals are not trades (backtest/engine.py): the file records trades only
-    assert "Number of signals: not recorded in the study file" in setup
+    # the file records signals and Sharpe ratios: nothing about them is "not recorded"
+    assert "Number of signals: not recorded" not in answer
+    assert "Sharpe ratio: not recorded" not in answer
+    assert "not recorded in the study file" not in answer
     assert "Number of signals (trades)" not in answer
-    # no row holds a Sharpe ratio: said once, in the setup block
-    assert answer.count("Sharpe ratio: not recorded in the study file") == 1
-    assert "Sharpe ratio: not recorded in the study file" in setup
+    # signals are not trades (backtest/engine.py): one line says why the counts differ
+    assert answer.count("a signal during an open trade, or without a full holding window") == 1
     assert "equal-weight buy-and-hold" in setup  # the rows carry the comparison
+    _strategy_values_are_cited(answer, evidence, "en")
     assert "Historical evidence only; no guarantee of future return." in answer
     start = next(r for r in analysis.trail if r.state == "START")
     assert start.detail["scenario"] == "PREREGISTERED_RESULTS"
@@ -217,10 +270,15 @@ def test_test08_question_reads_the_study_file_only():
     assert analysis.trail[-1].state == "LOG_AND_CLOSE"
 
 
-def test_missing_metric_is_not_computed():
-    output = _fixture()
+def _without(output: dict, *fields: str) -> dict:
     for row in output["strategies"]:
-        assert not any("sharpe" in key for key in row)
+        for field in fields:
+            row.pop(field, None)
+    return output
+
+
+def test_missing_metric_is_not_computed():
+    output = _without(_fixture(), "sharpe")
     del output["strategies"][1]["max_drawdown_pct"]
     analysis, tools = _run(output=output)
     assert tools.called == ["get_preregistered_strategy_results"]
@@ -233,8 +291,37 @@ def test_missing_metric_is_not_computed():
     _numbers_are_labelled(answer, output, {e.label for e in evidence})
 
 
+def test_a_study_file_without_sharpe_says_not_recorded():
+    output = _without(_fixture(), "sharpe")
+    analysis, _ = _run(output=output)
+    answer = analysis.answer
+    setup = answer.split("Strategy results", 1)[0]
+    assert answer.count("Sharpe ratio: not recorded in the study file") == 1
+    assert "Sharpe ratio: not recorded in the study file" in setup
+    for value in ("-0.56", "0.30", "0.45", "0.11"):  # the fixture's Sharpe values
+        assert f"Sharpe ratio of {value}" not in answer
+    assert "1031" in answer  # the signals are still cited
+    evidence = build_evidence(analysis, language="en")
+    assert not [e for e in evidence if e.field.endswith(".sharpe")]
+    _numbers_are_labelled(answer, output, {e.label for e in evidence})
+    tr = _run(TURKISH, output=output)[0].answer
+    assert "Sharpe oranı: çalışma dosyasında kayıtlı değil" in tr.split("Strateji sonuçları")[0]
+
+
+def test_a_study_file_without_signals_says_not_recorded():
+    output = _without(_fixture(), "signals")
+    analysis, _ = _run(output=output)
+    answer = analysis.answer
+    setup = answer.split("Strategy results", 1)[0]
+    assert "Number of signals: not recorded in the study file" in setup
+    assert answer.count("Number of signals: not recorded") == 1
+    assert "Sharpe ratio: not recorded" not in answer
+    evidence = build_evidence(analysis, language="en")
+    _numbers_are_labelled(answer, output, {e.label for e in evidence})
+
+
 def test_sharpe_held_by_some_rows_is_written_per_row():
-    output = _fixture()
+    output = _without(_fixture(), "sharpe")
     output["strategies"][0]["sharpe_ratio"] = 0.42
     analysis, _ = _run(output=output)
     answer = analysis.answer
@@ -260,14 +347,14 @@ def test_turkish_question_gets_turkish_answer():
     answer = analysis.answer
     assert analysis.outcome == machine.PREREGISTERED_RESULTS
     assert "Önceden kayıtlı" in answer or "ön kayıtlı" in answer.lower()
-    assert "çalışma dosyasında kayıtlı değil" in answer
-    setup = answer.split("Strateji sonuçları", 1)[0]
-    assert "Sinyal sayısı: çalışma dosyasında kayıtlı değil" in setup
-    assert "Sharpe oranı: çalışma dosyasında kayıtlı değil" in setup
+    # every metric is in the file: nothing is "not recorded"
+    assert "çalışma dosyasında kayıtlı değil" not in answer
+    assert "açık bir işlem sırasında ya da tam bir elde tutma penceresi olmadan" in answer
     assert "Yalnızca geçmiş veriye dayalı kanıt" in answer
     assert "THYAO" not in answer  # no stock named, no stock line
     evidence = build_evidence(analysis, language="tr")
     _numbers_are_labelled(answer, _fixture(), {e.label for e in evidence})
+    _strategy_values_are_cited(answer, evidence, "tr")
 
 
 def test_unreadable_study_file_is_not_replaced_by_a_computation():
@@ -331,3 +418,126 @@ def test_export_of_this_outcome_has_no_descriptive_label(tmp_path):
     assert out["question_scenario"] == "PREREGISTERED_RESULTS"
     assert out["calls"] == []  # no model call was traced
     assert [t["tool"] for t in out["tool_calls"]] == ["get_preregistered_strategy_results"]
+
+
+# --- replay safety: the new row fields are not hashed and change no other scenario -------
+EXTRAS = ("signals", "sharpe", "cagr_pct")
+# The reader's result id over the committed study file, recorded before the rows carried
+# signals, Sharpe and CAGR (the fixture's own result_id); it must not move.
+RECORDED_RESULT_ID = "7ef34aa16592"
+
+
+def _study_file(tmp_path: Path) -> Path:
+    """A study file built from the fixture's rows plus the recorded extras."""
+    from bist_harness.mcp_server import server
+
+    fixture = _fixture()
+    backtests = {
+        row["strategy"]: {
+            "rule": row["rule"],
+            "universe": [f"S{n:02d}" for n in range(fixture["universe_size"])],
+            "holding_days": fixture["holding_days"],
+            "cost_per_side_pct": fixture["cost_per_side_pct"],
+            **{m: row[m] for m in server.STRATEGY_METRICS},
+            **RECORDED[row["strategy"]],
+            "warnings": [],
+        }
+        for row in fixture["strategies"]
+    }
+    path = tmp_path / "study-test-x.json"
+    path.write_text(
+        json.dumps({"start": fixture["start"], "end": fixture["end"], "backtests": backtests}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_new_row_fields_are_read_from_the_file_and_not_hashed(tmp_path, monkeypatch):
+    from bist_harness.mcp_server import server
+
+    monkeypatch.setenv("BIST_STUDY_RESULTS", str(_study_file(tmp_path)))
+    out = server.get_preregistered_strategy_results()
+    for row in out["strategies"]:
+        assert {m: row[m] for m in EXTRAS} == RECORDED[row["strategy"]]
+    # the result id is the hash of the output WITHOUT the new fields
+    plain = copy.deepcopy(out)
+    plain.pop("result_id")
+    _without(plain, *EXTRAS)
+    again = server._with_result_id("get_preregistered_strategy_results", {}, plain)
+    assert again["result_id"] == out["result_id"]
+
+
+def test_a_study_file_without_the_new_fields_still_reads(tmp_path, monkeypatch):
+    from bist_harness.mcp_server import server
+
+    path = _study_file(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for row in data["backtests"].values():
+        for field in EXTRAS:
+            del row[field]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setenv("BIST_STUDY_RESULTS", str(path))
+    out = server.get_preregistered_strategy_results()
+    assert "error" not in out
+    assert not any(field in row for row in out["strategies"] for field in EXTRAS)
+
+
+def test_the_committed_study_file_keeps_its_recorded_result_id(monkeypatch):
+    from bist_harness.mcp_server import server
+
+    monkeypatch.delenv("BIST_STUDY_RESULTS", raising=False)
+    if server.study_results_path() is None:
+        pytest.skip("no recorded test-period file")
+    out = server.get_preregistered_strategy_results()
+    assert out["result_id"] == RECORDED_RESULT_ID == _fixture()["result_id"]
+    assert {r["strategy"]: {m: r[m] for m in EXTRAS} for r in out["strategies"]} == RECORDED
+
+
+def _analysis_of(output: dict, scenario: str, *, informational: bool = False):
+    from bist_harness.harness import session
+
+    from .test_evidence import make_analysis
+
+    analysis = make_analysis(
+        tools=(preregistered.TOOL,),
+        scenario=scenario,
+        outputs={preregistered.TOOL: copy.deepcopy(output)},
+    )
+    if informational:  # a refused advice question's research answer (past record)
+        detail = {"informational": True, "scenario": "ADVICE_REQUEST"}
+        analysis.trail.append(session.StateRecord("START", "RAN", detail))
+    return analysis
+
+
+@pytest.mark.parametrize(
+    ("scenario", "informational"),
+    [
+        ("ADVICE_REQUEST", True),
+        ("PREDICTION_REQUEST", True),
+        ("PRICE_SUMMARY", False),
+        ("BACKTEST", False),
+    ],
+)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_other_scenarios_get_exactly_the_old_evidence(scenario, informational, language):
+    new = _fixture()
+    assert all(all(f in row for f in EXTRAS) for row in new["strategies"])
+    old = _without(_fixture(), *EXTRAS)
+    before = build_evidence(
+        _analysis_of(old, scenario, informational=informational), language=language
+    )
+    after = build_evidence(
+        _analysis_of(new, scenario, informational=informational), language=language
+    )
+    assert before and after == before
+
+
+def test_the_pre_registered_scenario_adds_items_after_the_old_ones():
+    old = build_evidence(
+        _analysis_of(_without(_fixture(), *EXTRAS), "PREREGISTERED_RESULTS"), language="en"
+    )
+    new = build_evidence(_analysis_of(_fixture(), "PREREGISTERED_RESULTS"), language="en")
+    assert new[: len(old)] == old
+    added = {e.field for e in new[len(old) :]}
+    assert added == {f"strategies[{code}].{f}" for code in RECORDED for f in EXTRAS}
+    assert all(e.committed for e in new)

@@ -598,6 +598,9 @@ STRATEGY_METRICS = (
     "benchmark_buy_and_hold_return_pct",
     "excess_vs_buy_and_hold_pct",
 )
+# Row fields copied from the file when it holds them (never computed): the signal count,
+# the CAGR and the Sharpe ratio. They are added after the result id (see below).
+STRATEGY_EXTRAS = ("signals", "cagr_pct", "sharpe")
 
 
 def get_preregistered_strategy_results() -> dict:
@@ -637,9 +640,17 @@ def get_preregistered_strategy_results() -> dict:
                 if isinstance(text, str) and text
             ],
         }
+        extras = [{m: row[m] for m in STRATEGY_EXTRAS if m in row} for row in backtests.values()]
     except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
         return _error("DATA_UNAVAILABLE", f"{path.name} could not be read as study results.")
-    return _with_result_id("get_preregistered_strategy_results", {}, output)
+    output = _with_result_id("get_preregistered_strategy_results", {}, output)
+    # signals, cagr_pct and sharpe are added to each row AFTER the result id, so they are not
+    # hashed (as effective_end in run_backtest): the recorded runs that read this file (a
+    # refused advice question's past record) were hashed without them and must still replay
+    # MATCH. A field the file does not hold is left out, never filled in.
+    for row, more in zip(output["strategies"], extras, strict=True):
+        row.update(more)
+    return output
 
 
 def _period_problem(start: str, end: str) -> dict | None:
