@@ -79,3 +79,15 @@ Requirements: answer-page spec Goals 2–5 and Settled 3, 4, 8. Tests: colour TT
 - [ ] Full suite `uv run pytest -q` → 0 failures; `uv run ruff check . && uv run ruff format --check .`; tailnet-suffix scan clean.
 - [ ] Commit `docs: Test 08 fixes and the CLI answer page (K-159, K-160)`; `uv run python scripts/build_submission.py` → "address scan: passed", clean tree.
 - [ ] Controller: ask the exact Test 08 question once through `bist --ask` (the route itself makes no model call, so it reads only the committed file) and open its answer page in the browser; ask Burak to Ctrl+click one `[E#]` badge in Windows Terminal to confirm the redirect keeps the card.
+
+### Task 7: The model stays in the loop on the pre-registered route (spec "Part 1 revision")
+
+**Files:** `src/bist_harness/harness/machine.py` (`_preregistered_run` and where it is entered: after `parse_intent`, not before), `src/bist_harness/harness/preregistered.py` (the answer becomes harness sections + "Interpretation" + the model's validated text via `research.shown_interpretation`), `src/bist_harness/harness/research.py` only if a small shared helper is needed; tests `tests/test_preregistered.py`, `tests/test_research_route.py`, trace/view/export tests that read `answer_by`.
+
+Requirements: spec "Part 1 revision" items 1–7. Tests:
+- `test_test08_calls_the_model_for_intent_and_explanation` — a scripted client: intent reply BACKTEST·THYAO, explanation reply citing [E#] numbers that exist → tools == only `get_preregistered_strategy_results` (never `run_backtest`); outcome `PREREGISTERED_RESULTS`; START detail records `model_scenario == "BACKTEST"`; the answer has the harness sections then "Interpretation" and the model's text; `answer_by == "harness+model"`; the trace export lists the model's chat calls.
+- `test_rejected_interpretation_keeps_the_sections` — the explanation fails validation → sections + the no-interpretation line, outcome unchanged.
+- `test_model_unavailable_at_intent_is_model_unavailable` — intent call raises → `MODEL_UNAVAILABLE`, no study read, no harness-only answer.
+- The previous "no model call" tests are replaced (a model that raises is now a MODEL_UNAVAILABLE case).
+- Replay: the 6 recorded examples still ALL MATCH (scratchpad `replay_examples.py`); the advice/research route unchanged.
+Commit: `fix(harness): pre-registered route keeps the model for intent and interpretation`; docs (K-160, demo.md) updated to the revised flow in a second commit.

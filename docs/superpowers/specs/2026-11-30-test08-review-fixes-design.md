@@ -57,6 +57,40 @@ The harness:
 `TOOL_SCHEMAS`, `machine._state_prompt`, `TOOL_STATE_PROMPT`, training data or
 `data/finetune/`.
 
+## Part 1 revision — the model stays in the loop (Burak, 30 Nov 2026)
+
+Burak rejected the no-model route ("model niye çağrılmasın"): the local fine-tuned model must
+take part in every answer. This revision **supersedes** Part 1's "What runs" (no model call)
+and keeps its detection, its read-only retrieval and its "Never" list. The flow is the
+research route's pattern (harness data + the model's validated interpretation):
+
+1. **Intent (model):** `parse_intent` runs as for every question; the model's label is kept.
+2. **Router (deterministic override):** when `asks_preregistered(question)` fires (same
+   phrases, guard and future-cue rules as now), the harness routes the run to
+   `PRE_REGISTERED_RESULTS_LOOKUP` whatever the model said, and records the model's proposed
+   scenario in the START detail (e.g. `model_scenario: "BACKTEST"`, `routed: "preregistered"`).
+   So a model mistake can never reach `run_backtest` or re-run the experiment. When the
+   detector does not fire but the model itself labels the question as a study-results
+   question, nothing changes (no new model scenario exists; prompts are frozen).
+3. **Retrieval (harness, read-only):** `get_preregistered_strategy_results` once, source
+   `harness`, as now; error → `ANALYSIS_UNSAFE` as now.
+4. **Evidence:** the study evidence as now (universe, strategies A–E with signals, trades,
+   win rate, average trade, cumulative, CAGR, Sharpe, max drawdown, benchmarks; experiment
+   file + SHA-256 in the opening line).
+5. **Model explanation:** the existing explanation step (`GENERATE_EXPLANATION`, existing
+   prompt, schema and retries — no prompt change) runs over exactly these evidence items and
+   writes the interpretation: what the universe-wide results show across A–E versus XU100 and
+   buy-and-hold, and (when a study stock is named) that no stock-specific result was
+   registered. The validator checks it like any explanation (numbers, labels, dates, scope).
+6. **Report (harness + model):** the harness's sections (setup, strategy results with
+   `[E#]`, the universe-wide line, the stock line) followed by "Interpretation" and the
+   model's validated text through `research.shown_interpretation` (restated bullets dropped);
+   if the model fails or is rejected, the harness's no-interpretation line stands (as in the
+   research route). `answer_by` = `harness+model`; the trace shows the model's intent and
+   explanation calls. Outcome `PREREGISTERED_RESULTS` unchanged.
+7. **Model unavailable:** if the intent call fails, the run ends `MODEL_UNAVAILABLE` exactly
+   as every other question does (no harness-only answer).
+
 ## Part 2 — display fixes (descriptive backtests and technicals)
 
 1. **Effective dates.** `run_backtest` output gains `effective_end` = the last data date
