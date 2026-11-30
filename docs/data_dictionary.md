@@ -181,6 +181,12 @@ jump limit). The window is the last `horizon_days` trading days of XU100 on or b
 `as_of`; every member's return ends on or before `effective_date`, so nothing after `as_of`
 is read. A sector needs at least 3 members with data to be ranked.
 
+A member's window is its own last `horizon_days` + 1 closes on or before `effective_date`:
+when a member has no bar on some index trading day (a halt, a missing day, a last bar up
+to 7 days old), its window starts and ends on its own trading days inside or just before
+the index window. Its return can therefore cover a slightly different span than XU100's;
+it never uses a day after `effective_date`, so this is no look-ahead.
+
 | Name | Definition | Unit |
 | --- | --- | --- |
 | `horizon_days` | Look-back window: 5, 10, 20 or 60 | trading days |
@@ -195,7 +201,10 @@ is read. A sector needs at least 3 members with data to be ranked.
 | `member_count`, `tickers` | Members whose return counted (universe and reference stocks) and their tickers | count / — |
 | `sector_count` | Sectors ranked (all of them, also those beyond the 12 rows) | count |
 | `strong_sector_count`, `strong_sectors` | Ranked sectors above the index: their number (all) and the names among the listed rows | count / — |
-| `warnings` | `NO_DATA`, `STALE_DATA`, `PRICE_JUMP` (members left out, named), `SECTOR_TOO_SMALL` (sectors not ranked), `DATA_ENDS_BEFORE_AS_OF` | — |
+| `warnings` | `NO_DATA`, `STALE_DATA`, `PRICE_JUMP` (members left out, named), `SECTOR_TOO_SMALL` (sectors not ranked), `DATA_ENDS_BEFORE_AS_OF`, `ROWS_LIMITED` (more than 12 sectors ranked: the total and the sectors not listed) | — |
+
+The evidence gives one sentence on `sector_count` and `strong_sector_count` (the totals, also
+when the listing is cut at 12) and one per listed sector on `excess_return_pct`.
 
 ## 9. Calendar layer — `test_weekday_pattern`
 

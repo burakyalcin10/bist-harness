@@ -138,6 +138,52 @@ def test_the_listing_keeps_the_twelve_strongest_sectors():
     )
     assert out["sector_count"] == 15 and len(out["sectors"]) == sector_tools.MAX_ROWS
     assert out["sectors"][0]["sector"] == "S14" and out["sectors"][-1]["sector"] == "S03"
+    # the cut is said (fix round 1): the total, the rule and the sectors left out
+    assert (
+        "ROWS_LIMITED: 15 sectors ranked; the 12 with the largest excess return are listed; "
+        "not listed: S02, S01, S00."
+    ) in out["warnings"]
+    assert out["strong_sector_count"] == 14  # S00 equals the index; counted over all 15
+
+
+def test_no_rows_limited_warning_when_every_sector_is_listed():
+    assert not any(w.startswith("ROWS_LIMITED") for w in rank()["warnings"])
+
+
+def test_a_member_whose_last_bar_is_too_old_is_left_out_as_stale():
+    delta = PeerGroup("Delta", universe=("D1", "D2"), reference=("D3", "D4"))
+    stale = series(50).iloc[:-10]  # its last bar is two weeks before as_of
+    data = {"D1": series(1), "D2": series(2), "D3": series(3), "D4": stale}
+    out = sector_tools.rank_sectors_vs_index(
+        data, (delta,), horizon_days=20, as_of=AS_OF, benchmark=series(0)
+    )
+    (row,) = out["sectors"]
+    assert row["tickers"] == ["D1", "D2", "D3"] and row["mean_return_pct"] == 2.0
+    last = stale.index[-1].date()
+    assert any(w.startswith("STALE_DATA") and f"D4 ({last})" in w for w in out["warnings"])
+
+
+def test_an_as_of_after_the_data_ranks_the_last_day_and_says_so():
+    as_of = str((INDEX[-1] + pd.Timedelta(days=30)).date())
+    out = rank(as_of=as_of)
+    assert out["effective_date"] == AS_OF and out["as_of"] == as_of
+    assert out["sectors"] == rank()["sectors"]
+    assert any(w.startswith("DATA_ENDS_BEFORE_AS_OF") for w in out["warnings"])
+
+
+def test_without_xu100_history_the_tool_reports_data_unavailable(monkeypatch):
+    from bist_harness.errors import DataUnavailableError
+
+    real = srv.load_history
+
+    def load(symbol):
+        if symbol == "XU100":
+            raise DataUnavailableError("Snapshot s has no data for XU100.")
+        return real(symbol)
+
+    monkeypatch.setattr(srv, "load_history", load)
+    out = srv.rank_sectors_vs_index(20, "2025-06-30")
+    assert out["error"]["code"] == "DATA_UNAVAILABLE" and "XU100" in out["error"]["message"]
 
 
 # --- the MCP tool on the golden snapshot ----------------------------------------------------
@@ -344,8 +390,13 @@ def test_one_committed_sentence_per_ranked_sector():
     items = [
         i for i in build_evidence(analysis, language="en") if i.tool == "rank_sectors_vs_index"
     ]
-    assert len(items) == len(output["sectors"]) == 1
-    item = items[0]
+    total, *rows = items
+    assert len(rows) == len(output["sectors"]) == 1
+    # the totals first (fix round 1): how many sectors were ranked, how many beat the index
+    assert total.committed and total.field == "sector_count" and total.value == 1
+    assert "1 sectors were ranked against XU100" in total.sentence
+    assert "the equal-weight mean return of 1 of them was above the index" in total.sentence
+    item = rows[0]
     assert item.committed and item.field == "sectors[Banking].excess_return_pct"
     banking = output["sectors"][0]
     for text in (
@@ -361,8 +412,21 @@ def test_one_committed_sentence_per_ranked_sector():
     ):
         assert text in item.sentence, (text, item.sentence)
     tr = [i for i in build_evidence(analysis, language="tr") if i.tool == "rank_sectors_vs_index"]
-    assert "Banking" in tr[0].sentence and "XU100" in tr[0].sentence
-    assert "%" + f"{banking['mean_return_pct']:.2f}".replace(".", ",") in tr[0].sentence
+    assert "1 sektör XU100 endeksiyle karşılaştırıldı" in tr[0].sentence
+    assert "Banking" in tr[1].sentence and "XU100" in tr[1].sentence
+    assert "%" + f"{banking['mean_return_pct']:.2f}".replace(".", ",") in tr[1].sentence
+
+
+def test_the_total_is_committed_when_the_listing_is_cut():
+    """19 ranked sectors, 12 listed: the answer can still state the total (fix round 1)."""
+    analysis, output = overview_analysis()
+    cut = {**output, "sector_count": 19, "strong_sector_count": 3}
+    analysis.tool_calls[0] = ToolCallRecord(
+        1, STATE, "rank_sectors_vs_index", analysis.tool_calls[0].arguments, cut, "r1"
+    )
+    total = next(i for i in build_evidence(analysis, language="en") if i.field == "sector_count")
+    assert total.committed and total.value == 19
+    assert "19 sectors were ranked" in total.sentence and "3 of them" in total.sentence
 
 
 def test_an_overview_run_is_never_offered_a_candidate_label():
@@ -449,4 +513,44 @@ def test_an_overview_follow_up_of_an_unranked_sector_is_rejected_and_the_run_goe
     steel = next(c for c in analysis.tool_calls if c.tool == "rank_sector_relative_strength")
     assert steel.allowed is False and steel.output["error"]["code"] == "INTENT_MISMATCH"
     assert any(c.tool == "rank_sectors_vs_index" and c.allowed for c in analysis.tool_calls)
+    assert analysis.outcome != machine.ANALYSIS_UNSAFE
+
+
+# --- fix round 1: through grounding, a named sector the universe lacks is not an overview ---
+def test_a_named_sector_outside_the_universe_ends_unknown_sector_not_an_overview():
+    client = ScriptedClient(
+        intent(scenario="SECTOR_LAGGARD", ticker=None, sector="Technology", language="tr")
+    )
+    analysis = machine.run_analysis(
+        "Teknoloji sektöründe geride kalan hisseler hangileri?",
+        client,
+        call_tool=real_tools,
+        today=TODAY,
+        explain_fn=labelled_explanation,
+    )
+    assert analysis.outcome == machine.ANALYSIS_UNSAFE
+    assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_SECTOR"
+    assert not analysis.tool_calls and not client.tool_turns()
+
+
+@pytest.mark.parametrize(
+    ("question", "sector"),
+    [
+        (OVERVIEW_QUESTION, "BIST 100"),
+        (OVERVIEW_QUESTION, "All sectors"),
+        ("Hangi hisse sektörünün gerisinde kaldı?", "Technology"),  # invented by the model
+    ],
+)
+def test_an_invented_or_generic_sector_runs_as_the_overview(question, sector):
+    start, end = "2026-05-21", TODAY
+    client = ScriptedClient(
+        intent(scenario="SECTOR_LAGGARD", ticker=None, sector=sector, start=None, end=None),
+        [call("get_index_history", index="XU100", start=start, end=end)],
+        [call("rank_sectors_vs_index", horizon_days=20, as_of=TODAY)],
+    )
+    analysis = machine.run_analysis(
+        question, client, call_tool=real_tools, today=TODAY, explain_fn=labelled_explanation
+    )
+    assert analysis.intent["sector"] is None
+    assert visited(analysis) == list(routes.SECTOR_OVERVIEW_ROUTE)
     assert analysis.outcome != machine.ANALYSIS_UNSAFE

@@ -16,6 +16,8 @@ member rules.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import pandas as pd
 
 from bist_harness.data.peers import MIN_PEERS, PeerGroup
@@ -190,7 +192,7 @@ def _usable_returns(
 
 def rank_sectors_vs_index(
     closes: dict[str, pd.Series],
-    groups,
+    groups: Iterable[PeerGroup],
     *,
     horizon_days: int,
     as_of: str,
@@ -277,6 +279,12 @@ def rank_sectors_vs_index(
             }
         )
     shown = rows[:MAX_ROWS]
+    if len(rows) > MAX_ROWS:  # the cut is said, never silent (Part B fix round 1)
+        left = ", ".join(row["sector"] for row in rows[MAX_ROWS:])
+        warnings.append(
+            f"ROWS_LIMITED: {len(rows)} sectors ranked; the {MAX_ROWS} with the largest excess "
+            f"return are listed; not listed: {left}."
+        )
     result.update(
         effective_date=str(effective.date()),
         window_start_date=str(index_window.index[0].date()),

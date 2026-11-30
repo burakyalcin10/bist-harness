@@ -652,6 +652,65 @@ def _sector_grounding(codes: set[str], folded: str, sector: str) -> str | None:
     return None
 
 
+# Words that name no particular sector (Part B fix round 1): the market or index, "all",
+# "which", a stock or a company, a possessive, a strength word, a day count. A sector made
+# only of these words ("BIST 100", "All sectors", "sektörler") is a sector overview; one of
+# them before "sector" ("BIST 100 sectors", "their sector", "hisse sektörünün", "20-day
+# sector returns") is no sector the question names. Folded; a word matches by its start.
+_GENERIC_SECTOR_WORDS = tuple(
+    """
+    bist xu index endeks market piyasa borsa universe evren all every each tum butun her
+    which hangi what ne sector sektor industr endustri group grup stock share hisse senet
+    compan sirket firma its their his own kendi the this that bu su same ayni other diger
+    related ilgili overall genel strong weak best worst top lead lag guclu zayif en day gun
+    week hafta month ay prior previous onceki son return getiri a an of in and or ve ile by
+    per
+    """.split()
+)
+_SECTOR_WORD = re.compile(r" ([a-z0-9]+) (?:sektor|sector|industr|endustri)")
+
+
+def _generic_sector_word(word: str) -> bool:
+    if any(ch.isdigit() for ch in word):
+        return True
+    return any(word == g or (len(g) >= 3 and word.startswith(g)) for g in _GENERIC_SECTOR_WORDS)
+
+
+def _generic_sector(sector: str) -> bool:
+    """A sector value made only of generic words ("BIST 100", "All sectors", "sektörler")."""
+    words = fold_text(sector).split()
+    return not words or all(_generic_sector_word(w) for w in words)
+
+
+def _sector_word_of_question(folded: str) -> str | None:
+    """The first particular word the question puts before "sector"/"sektör" ("teknoloji"
+    in "Teknoloji sektöründe"); None when every such word is generic."""
+    return next((w for w in _SECTOR_WORD.findall(folded) if not _generic_sector_word(w)), None)
+
+
+def _user_named_sector(folded: str, model_sector: str | None) -> str | None:
+    """The sector a SECTOR_LAGGARD question without a stock names, when no peer group's
+    words are in it (Part B fix round 1); None means a sector overview.
+
+    - the model's sector when it resolves to no peer group, is not generic and the question
+      words it (a part of its name, or a particular word before "sector": the model
+      translates "Teknoloji" to "Technology");
+    - else the particular word before "sector" itself (its group when it resolves to one);
+    - else None: an invented or generic sector ("BIST 100", "all sectors") is dropped.
+    """
+    word = _sector_word_of_question(folded)
+    if (
+        model_sector is not None
+        and peers.sector_group(model_sector) is None
+        and not _generic_sector(model_sector)
+        and (word or any(f" {stem}" in folded for stem in _sector_stems(model_sector)))
+    ):
+        return model_sector
+    if word is None:
+        return None
+    return peers.sector_group(word) or word
+
+
 def _named_sector(folded: str) -> str | None:
     """The one peer group whose Turkish/English sector words the question uses; None for
     none or several."""
@@ -786,17 +845,30 @@ def ground_intent(intent: Intent, question: str) -> Intent:
         named = _named_ticker(codes, folded) or _index_subject(intent, question, codes, folded)
         if named is not None:
             values["ticker"] = named
-    if intent.sector is None and intent.scenario == "SECTOR_LAGGARD":
-        # The model left the sector out and no stock is named (neither by it nor by the
-        # question): the one sector the question words fills it; none or several do not.
-        if values.get("ticker", intent.ticker) is None and _named_ticker(codes, folded) is None:
-            named_sector = _named_sector(folded)
-            if named_sector is not None:
-                values["sector"] = named_sector
+    # A SECTOR_LAGGARD question with no stock (neither the model's nor the question's) and
+    # no sector is a sector overview (Part B). So the sector the question words is read
+    # first: the one peer group whose words it uses, else a sector the user named that the
+    # universe lacks (kept, so the intent check says UNKNOWN_SECTOR). An invented or generic
+    # sector of the model ("BIST 100", "all sectors") is dropped (Part B fix round 1).
+    no_stock = (
+        intent.scenario == "SECTOR_LAGGARD"
+        and values.get("ticker", intent.ticker) is None
+        and _named_ticker(codes, folded) is None
+    )
+    if intent.sector is None and no_stock:
+        named_sector = _named_sector(folded) or _user_named_sector(folded, None)
+        if named_sector is not None:
+            values["sector"] = named_sector
     if intent.sector is not None:
         how = _sector_grounding(codes, folded, intent.sector)
         if how is None:
             values["sector"] = None
+            if no_stock:
+                named_sector = _named_sector(folded) or _user_named_sector(folded, intent.sector)
+                if named_sector == intent.sector:
+                    del values["sector"]
+                elif named_sector is not None:
+                    values["sector"] = named_sector
         elif how == "stock":
             noted["sector_unworded"] = [intent.sector, intent.sector]
     dates = named_dates(question)

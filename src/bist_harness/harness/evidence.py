@@ -132,7 +132,12 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "{ticker} için {sector} sektörüne göre {as_of} tarihine kadarki {horizon_days} işlem günlük gecikme skoru {lag_score_pct} puan (getiri eksi sektör medyanı; negatif geride kalmayı gösterir).",
         "The lag score of {ticker} against the {sector} sector over the {horizon_days} trading days to {as_of} was {lag_score_pct} points (return minus sector median; negative means lagging).",
     ),
-    # every sector against the index (30 Nov design, Part B): one sentence per ranked sector
+    # every sector against the index (30 Nov design, Part B): the totals (the listing holds at
+    # most 12 sectors; fix round 1), then one sentence per listed sector
+    ("rank_sectors_vs_index", "sector_count"): _t(
+        "{window_start_date} ile {effective_date} arasındaki {horizon_days} işlem gününde {sector_count} sektör {benchmark} endeksiyle karşılaştırıldı; {strong_sector_count} sektörün eşit ağırlıklı ortalama getirisi endeksin üzerindeydi.",
+        "Over the {horizon_days} trading days from {window_start_date} to {effective_date}, {sector_count} sectors were ranked against {benchmark}; the equal-weight mean return of {strong_sector_count} of them was above the index.",
+    ),
     ("rank_sectors_vs_index", "sectors.excess_return_pct"): _t(
         "{sector} sektörünün {window_start_date} ile {effective_date} arasındaki {horizon_days} işlem günlük eşit ağırlıklı ortalama getirisi %{mean_return_pct}, {benchmark} endeksinin getirisi %{benchmark_return_pct}; fark {excess_return_pct} puan ({member_count} hisse: {tickers_text}).",
         "Over the {horizon_days} trading days from {window_start_date} to {effective_date}, the equal-weight mean return of the {sector} sector ({member_count} stocks: {tickers_text}) was {mean_return_pct}% against {benchmark_return_pct}% for {benchmark}, an excess of {excess_return_pct} points.",
@@ -851,7 +856,10 @@ MINIMUM: dict[str, tuple[tuple[str, tuple[_Key, ...]], ...]] = {
 OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
     # a sector overview's ranking of every sector against XU100 (30 Nov design, Part B); a
     # stock or sector run is never offered the tool, so its committed set is unchanged
-    "SECTOR_LAGGARD": (("rank_sectors_vs_index", "sectors.excess_return_pct"),),
+    "SECTOR_LAGGARD": (
+        ("rank_sectors_vs_index", "sector_count"),
+        ("rank_sectors_vs_index", "sectors.excess_return_pct"),
+    ),
     # the disclosure count of a refused advice question's past record (informational run);
     # a plain price summary never calls the news tool
     "PRICE_SUMMARY": (("get_news_events", "total"),),

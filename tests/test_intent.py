@@ -557,10 +557,10 @@ def test_a_sector_question_without_a_ticker_keeps_a_named_resolvable_sector():
     assert intent.grounded == {}
 
 
-@pytest.mark.parametrize("sector", ["Steel", "Bankacılık"])
+@pytest.mark.parametrize("sector", ["Steel", "Bankacılık", "Technology", "BIST 100"])
 def test_a_sector_question_without_ticker_or_named_sector_is_a_sector_overview(sector):
-    """The model's unworded sector is still dropped; since the 30 Nov design (Part B) the
-    question then runs as a sector overview instead of ending UNKNOWN_SECTOR."""
+    """The model's unworded (invented) sector is still dropped; since the 30 Nov design
+    (Part B) the question then runs as a sector overview instead of ending UNKNOWN_SECTOR."""
     intent, problem = ask(
         "Hangi hisse sektörünün gerisinde kaldı?",
         scenario="SECTOR_LAGGARD",
@@ -569,6 +569,56 @@ def test_a_sector_question_without_ticker_or_named_sector_is_a_sector_overview(s
     )
     assert intent.sector is None
     assert problem is None
+
+
+# Part B fix round 1: a sector the user names that the universe lacks stays UNKNOWN_SECTOR
+# (Part C answers it with the capability map); only an invented or generic one is dropped.
+@pytest.mark.parametrize(
+    ("question", "sector", "kept"),
+    [
+        # "Technology" is a label of ASELS's row, so it resolves (Defense / Vehicles), but
+        # the question does not word that group: the user's own word is kept instead
+        ("Teknoloji sektöründe geride kalan hisseler hangileri?", "Technology", "teknoloji"),
+        ("Teknoloji sektöründe geride kalan hisseler hangileri?", "Teknoloji", "Teknoloji"),
+        ("Teknoloji sektöründe geride kalan hisseler hangileri?", None, "teknoloji"),
+        ("Which stocks lagged the crypto sector last month?", "Crypto", "Crypto"),
+        ("Which tourism stocks lagged their sector?", "Tourism", "Tourism"),
+    ],
+)
+def test_a_named_sector_outside_the_universe_stays_unknown_sector(question, sector, kept):
+    intent, problem = ask(question, scenario="SECTOR_LAGGARD", ticker=None, sector=sector)
+    assert intent.sector == kept
+    assert problem == "UNKNOWN_SECTOR"
+    if kept != sector:
+        assert intent.grounded["sector"] == [sector, kept]
+
+
+INSTRUCTOR_SECTOR_QUESTION = (
+    "Identify strong BIST 100 sectors using prior 20-day sector returns versus XU100. "
+    "Within them, test whether stocks lagging their sector later catch up. Avoid "
+    "look-ahead bias; cite Evidence IDs. No investment advice."
+)
+
+
+@pytest.mark.parametrize(
+    "sector", [None, "BIST 100", "All sectors", "Sektörler", "XU100", "Technology"]
+)
+def test_the_instructors_sector_question_is_a_sector_overview(sector):
+    intent, problem = ask(
+        INSTRUCTOR_SECTOR_QUESTION, scenario="SECTOR_LAGGARD", ticker=None, sector=sector
+    )
+    assert (intent.ticker, intent.sector, problem) == (None, None, None)
+
+
+def test_an_unresolvable_model_sector_gives_way_to_the_sector_the_question_words():
+    intent, problem = ask(
+        "Çelik sektöründe geride kalan hisse hangisi?",
+        scenario="SECTOR_LAGGARD",
+        ticker=None,
+        sector="Metals",
+    )
+    assert (intent.sector, problem) == ("Steel", None)
+    assert intent.grounded["sector"] == ["Metals", "Steel"]
 
 
 @pytest.mark.parametrize(("sector", "kept"), [("Telecom", "Telecom"), ("Banking", None)])
