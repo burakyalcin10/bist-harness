@@ -140,6 +140,27 @@ def _run(question: str = TEST08, output: dict | None = None, client: StudyClient
     return analysis, tools
 
 
+def rejected_explanation(prompt: str, language: str) -> str:
+    """A number no evidence item holds: the validator rejects it on both attempts."""
+    return f"The strategies returned 99.99% on average.\n{DISCLAIMER[language]}"
+
+
+def _sections(question: str = TEST08, output: dict | None = None):
+    """The harness's sections: the answer when the model's explanation was rejected."""
+    return _run(question, output, StudyClient(explain=rejected_explanation))
+
+
+def restating(count: int | None = None):
+    """The fine-tuned model's habit: each evidence sentence copied with its label, one per
+    line (the first ``count`` items, or all), then the disclaimer."""
+
+    def explain(prompt: str, language: str) -> str:
+        items = _items(prompt)[:count]
+        return "\n".join([*(f"{s} [{lab}]" for lab, s in items), DISCLAIMER[language]])
+
+    return explain
+
+
 def test_detects_pre_registered_questions():
     for question in (
         TEST08,
@@ -294,14 +315,14 @@ def _strategy_values_are_cited(answer: str, evidence: list, language: str) -> No
 
 
 def test_test08_question_reads_the_study_file_only():
-    analysis, tools = _run()
+    analysis, tools = _sections()
     output = _fixture()
     assert tools.called == ["get_preregistered_strategy_results"]
     assert [c.tool for c in analysis.tool_calls] == ["get_preregistered_strategy_results"]
     assert all(c.source == "harness" for c in analysis.tool_calls)
     assert analysis.outcome == machine.PREREGISTERED_RESULTS == "PREREGISTERED_RESULTS"
     assert machine.question_scenario(analysis) == "PREREGISTERED_RESULTS"
-    assert machine.answer_by(analysis) == "harness+model"
+    assert machine.answer_by(analysis) == "harness"  # the model's text was rejected
     assert not machine.is_informational(analysis)
     answer = analysis.answer
     for text in (
@@ -348,7 +369,7 @@ def _without(output: dict, *fields: str) -> dict:
 def test_missing_metric_is_not_computed():
     output = _without(_fixture(), "sharpe")
     del output["strategies"][1]["max_drawdown_pct"]
-    analysis, tools = _run(output=output)
+    analysis, tools = _sections(output=output)
     assert tools.called == ["get_preregistered_strategy_results"]
     answer = analysis.answer
     assert answer.count("Sharpe ratio: not recorded in the study file") == 1
@@ -361,7 +382,7 @@ def test_missing_metric_is_not_computed():
 
 def test_a_study_file_without_sharpe_says_not_recorded():
     output = _without(_fixture(), "sharpe")
-    analysis, _ = _run(output=output)
+    analysis, _ = _sections(output=output)
     answer = analysis.answer
     setup = answer.split("Strategy results", 1)[0]
     assert answer.count("Sharpe ratio: not recorded in the study file") == 1
@@ -372,13 +393,13 @@ def test_a_study_file_without_sharpe_says_not_recorded():
     evidence = build_evidence(analysis, language="en")
     assert not [e for e in evidence if e.field.endswith(".sharpe")]
     _numbers_are_labelled(answer, output, {e.label for e in evidence})
-    tr = _run(TURKISH, output=output)[0].answer
+    tr = _sections(TURKISH, output=output)[0].answer
     assert "Sharpe oranı: çalışma dosyasında kayıtlı değil" in tr.split("Strateji sonuçları")[0]
 
 
 def test_a_study_file_without_signals_says_not_recorded():
     output = _without(_fixture(), "signals")
-    analysis, _ = _run(output=output)
+    analysis, _ = _sections(output=output)
     answer = analysis.answer
     setup = answer.split("Strategy results", 1)[0]
     assert "Number of signals: not recorded in the study file" in setup
@@ -391,7 +412,7 @@ def test_a_study_file_without_signals_says_not_recorded():
 def test_sharpe_held_by_some_rows_is_written_per_row():
     output = _without(_fixture(), "sharpe")
     output["strategies"][0]["sharpe_ratio"] = 0.42
-    analysis, _ = _run(output=output)
+    analysis, _ = _sections(output=output)
     answer = analysis.answer
     setup = answer.split("Strategy results", 1)[0]
     assert "Sharpe ratio" not in setup
@@ -405,13 +426,13 @@ def test_benchmark_line_names_buy_and_hold_only_when_the_rows_carry_it():
     output = _fixture()
     for row in output["strategies"]:
         del row["excess_vs_buy_and_hold_pct"]
-    answer = _run(output=output)[0].answer
+    answer = _sections(output=output)[0].answer
     benchmark = next(line for line in answer.split("\n") if line.startswith("- Benchmark"))
     assert "XU100" in benchmark and "buy-and-hold" not in benchmark
 
 
 def test_turkish_question_gets_turkish_answer():
-    analysis, _ = _run(TURKISH)
+    analysis, _ = _sections(TURKISH)
     answer = analysis.answer
     assert analysis.outcome == machine.PREREGISTERED_RESULTS
     assert "Önceden kayıtlı" in answer or "ön kayıtlı" in answer.lower()
@@ -498,6 +519,71 @@ def _sections_then_interpretation(answer: str, language: str = "en") -> tuple[st
     return "\n".join(lines[:at]), "\n".join(lines[at + 1 :])
 
 
+def _body_and_frame(answer: str, model_text: str) -> tuple[str, str]:
+    """The body (the lines after the opening line and its gap, up to the frame) and the
+    frame after it; the body is as many lines as the model's text without its disclaimer."""
+    lines = answer.split("\n")
+    assert lines[1] == "", answer
+    size = len(model_text.removesuffix(f"\n{DISCLAIMER['en']}").split("\n"))
+    return "\n".join(lines[2 : 2 + size]), "\n".join(lines[2 + size :])
+
+
+def _every_item_once(answer: str, evidence: list) -> None:
+    """Every committed study item's label appears in the answer exactly once."""
+    for item in evidence:
+        assert len(re.findall(rf"\b{item.label}\b", answer)) == 1, item.label
+
+
+def test_restating_model_text_is_the_body():
+    # the real-model run (AN-b0ed10d900ba): the model copied evidence sentences with labels
+    client = StudyClient(BACKTEST_THYAO, restating(6))
+    analysis, _ = _run(client=client)
+    evidence = build_evidence(analysis, language="en")
+    prompt = next(m["content"] for m in client.requests[1]["messages"] if m["role"] == "user")
+    model_text = restating(6)(prompt, "en")
+    lines = analysis.answer.split("\n")
+    assert preregistered.is_opening(lines[0], "en") and lines[1] == ""
+    # the model's six restated lines are shown as written: nothing is dropped
+    assert lines[2:8] == [f"{e.sentence} [{e.label}]" for e in evidence[:6]]
+    assert lines[8:10] == ["", "Not covered by the model's text"]
+    block = lines[10 : 10 + len(evidence) - 6]
+    assert block == [f"- {e.sentence} [{e.label}]" for e in evidence[6:]]
+    assert [e.label for e in evidence[6:]] == [f"E{n}" for n in range(7, 22)]
+    _every_item_once(analysis.answer, evidence)
+    assert "only restated the evidence" not in analysis.answer
+    assert analysis.answer.endswith(DISCLAIMER["en"])
+    assert analysis.answer.count(DISCLAIMER["en"]) == 1
+    assert "THYAO: the pre-registered study recorded no stock-specific result" in analysis.answer
+    assert machine.answer_by(analysis) == "harness+model"
+    assert research.model_part(analysis.answer, "en") == model_text
+    _numbers_are_labelled(analysis.answer, _fixture(), {e.label for e in evidence})
+
+
+def test_model_citing_every_item_leaves_no_block():
+    analysis, _ = _run(client=StudyClient(BACKTEST_THYAO, restating()))
+    evidence = build_evidence(analysis, language="en")
+    assert "Not covered by the model's text" not in analysis.answer
+    _every_item_once(analysis.answer, evidence)
+    explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
+    assert explained.detail["not_covered"] == []
+    assert machine.answer_by(analysis) == "harness+model"
+
+
+def test_the_frame_keeps_what_the_file_does_not_record():
+    output = _without(_fixture(), "sharpe")
+    del output["strategies"][1]["max_drawdown_pct"]
+    analysis, _ = _run(output=output)
+    answer = analysis.answer
+    assert "Study file notes" in answer.split("\n")
+    assert answer.count("Sharpe ratio: not recorded in the study file") == 1
+    assert "- B_TECH_SECTOR: Maximum drawdown: not recorded in the study file." in answer
+    assert "35.02" not in answer
+    benchmark = next(ln for ln in answer.split("\n") if ln.startswith("- Benchmark"))
+    assert "XU100" in benchmark
+    assert answer.count("a signal during an open trade, or without a full holding window") == 1
+    assert machine.answer_by(analysis) == "harness+model"
+
+
 def test_test08_calls_the_model_for_intent_and_explanation(tmp_path):
     conn = db.connect(tmp_path / "t.sqlite")
     client = StudyClient(BACKTEST_THYAO, interpretation_of_test08)
@@ -521,18 +607,23 @@ def test_test08_calls_the_model_for_intent_and_explanation(tmp_path):
     assert all(e.tool == "get_preregistered_strategy_results" for e in evidence)
     explained = next(r for r in analysis.trail if r.state == "GENERATE_EXPLANATION")
     assert explained.status == "RAN" and explained.detail["fallback"] is False
-    assert explained.detail["interpretation_shown"] is True
-    # the answer: the harness's sections, then "Interpretation" and the model's checked text
-    sections, interpretation = _sections_then_interpretation(analysis.answer)
-    assert sections.startswith("These are the pre-registered study results")
-    assert "not re-run or optimised" in sections.split("\n")[0]
-    assert _fixture()["sha256"] in sections.split("\n")[0]
-    assert "universe-wide results" in sections
-    assert any("THYAO" in ln and "no stock-specific result" in ln for ln in sections.split("\n"))
-    assert interpretation == interpretation_of_test08(prompt, "en")
-    assert interpretation.endswith(DISCLAIMER["en"])
+    # the answer: the opening line, the model's checked text as the body, then the frame
+    model_text = interpretation_of_test08(prompt, "en")
+    body, frame = _body_and_frame(analysis.answer, model_text)
+    assert body == model_text.removesuffix(f"\n{DISCLAIMER['en']}")
+    opening = analysis.answer.split("\n")[0]
+    assert opening.startswith("These are the pre-registered study results")
+    assert "not re-run or optimised" in opening and _fixture()["sha256"] in opening
+    assert "universe-wide results" in frame
+    assert any("THYAO" in ln and "no stock-specific result" in ln for ln in frame.split("\n"))
+    assert "Interpretation" not in analysis.answer.split("\n")
+    # the items the model did not cite follow it, each once; the cited ones are not repeated
+    cited = {"E1", "E2", "E4"}
+    assert explained.detail["not_covered"] == [e.label for e in evidence if e.label not in cited]
+    _every_item_once(analysis.answer, evidence)
+    assert analysis.answer.endswith(DISCLAIMER["en"])
     assert analysis.answer.count(DISCLAIMER["en"]) == 1
-    _numbers_are_labelled(sections, _fixture(), {e.label for e in evidence})
+    _numbers_are_labelled(frame, _fixture(), {e.label for e in evidence})
     assert machine.answer_by(analysis) == "harness+model"
     # the trace export lists both model chat calls and the one harness read
     out = trace_export.export_analysis(conn, analysis.analysis_id)
@@ -540,8 +631,8 @@ def test_test08_calls_the_model_for_intent_and_explanation(tmp_path):
     assert len(out["calls"]) == 2
     assert [t["tool"] for t in out["tool_calls"]] == ["get_preregistered_strategy_results"]
     assert [t["source"] for t in out["tool_calls"]] == ["harness"]
-    # the model-written part is exactly the interpretation (the evaluation's rule)
-    assert research.model_part(analysis.answer, "en") == interpretation
+    # the model-written part is exactly the model's text (the evaluation's rule)
+    assert research.model_part(analysis.answer, "en") == model_text
 
 
 @pytest.mark.parametrize("scenario", ["BACKTEST", "PRICE_SUMMARY", "OUT_OF_SCOPE"])
@@ -590,11 +681,16 @@ def test_model_unavailable_at_intent_is_model_unavailable():
     assert machine.answer_by(analysis) == "harness"
 
 
-def test_turkish_interpretation_heading():
+def test_turkish_body_and_frame():
     analysis, _ = _run(TURKISH)
-    sections, interpretation = _sections_then_interpretation(analysis.answer, "tr")
-    assert sections.startswith("Bunlar ön kayıtlı çalışmanın sonuçlarıdır")
-    assert interpretation.endswith(DISCLAIMER["tr"])
+    lines = analysis.answer.split("\n")
+    assert lines[0].startswith("Bunlar ön kayıtlı çalışmanın sonuçlarıdır")
+    assert lines[2].startswith("Çalışma dosyası her strateji için evren geneli sonuçları")
+    assert "Modelin metninde yer almayanlar" in lines
+    assert "Çalışma dosyası notları" in lines
+    assert analysis.answer.endswith(DISCLAIMER["tr"])
+    assert analysis.answer.count(DISCLAIMER["tr"]) == 1
+    _every_item_once(analysis.answer, build_evidence(analysis, language="tr"))
     assert machine.answer_by(analysis) == "harness+model"
 
 
@@ -603,24 +699,50 @@ def test_view_shows_the_headings_and_the_models_reading():
     v = view.build_view(analysis, today="2026-11-30")
     lines = [ln.strip() for ln in analysis.answer.split("\n") if ln.strip()]
     headed = [lines[i] for i in v["answer_headings"]]
-    assert headed == ["Test setup", "Strategy results (universe-wide)", "Interpretation"]
+    assert headed == ["Not covered by the model's text", "Study file notes"]
     assert v["answer_full"] is True
     first = v["steps"][0]["detail"]
     assert "model read Strategy test" in first, first
+    rejected, _ = _sections()
+    v = view.build_view(rejected, today="2026-11-30")
+    lines = [ln.strip() for ln in rejected.answer.split("\n") if ln.strip()]
+    headed = [lines[i] for i in v["answer_headings"]]
+    assert headed == ["Test setup", "Strategy results (universe-wide)", "Interpretation"]
 
 
-@pytest.mark.parametrize(("explain", "part"), [(plain_interpretation, "model"), (None, "harness")])
-def test_export_says_who_wrote_each_part(tmp_path, explain, part):
-    def rejected(prompt: str, language: str) -> str:
-        return f"Returns were 99.99% [E1].\n{DISCLAIMER[language]}"
+SHOWN_PARTS = {
+    "opening": "harness",
+    "body": "model",
+    "not_covered": "harness",
+    "notes": "harness",
+    "closing": "harness",
+}
+SECTIONS_PARTS = {"opening": "harness", "sections": "harness", "interpretation": "harness"}
 
+
+@pytest.mark.parametrize(
+    ("explain", "parts"),
+    [(plain_interpretation, SHOWN_PARTS), (rejected_explanation, SECTIONS_PARTS)],
+)
+def test_export_says_who_wrote_each_part(tmp_path, explain, parts):
     conn = db.connect(tmp_path / "t.sqlite")
-    client = StudyClient(BACKTEST_THYAO, explain or rejected)
+    client = StudyClient(BACKTEST_THYAO, explain)
     analysis = demo.run_question(
         TEST08, client=client, conn=conn, call_tool=StudyTools(), today=TODAY
     )
     out = trace_export.export_analysis(conn, analysis.analysis_id)
-    assert out["answer_parts"] == {"sections": "harness", "interpretation": part}
+    assert out["answer_parts"] == parts
+
+
+def test_export_of_an_unreadable_study_file_has_no_answer_parts(tmp_path):
+    conn = db.connect(tmp_path / "t.sqlite")
+    tools = StudyTools({"error": {"code": "DATA_UNAVAILABLE", "message": "no study file"}})
+    analysis = demo.run_question(
+        TEST08, client=StudyClient(), conn=conn, call_tool=tools, today=TODAY
+    )
+    assert analysis.outcome == machine.ANALYSIS_UNSAFE
+    out = trace_export.export_analysis(conn, analysis.analysis_id)
+    assert "answer_parts" not in out
 
 
 def test_eval_record_validates_only_the_interpretation():

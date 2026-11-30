@@ -100,6 +100,10 @@ NO_SHA = {"en": "no SHA-256 recorded", "tr": "SHA-256 kaydı yok"}
 UNKNOWN_FILE = {"en": "(file name not recorded)", "tr": "(dosya adı kayıtlı değil)"}
 SETUP = {"en": "Test setup", "tr": "Test düzeni"}
 RESULTS = {"en": "Strategy results (universe-wide)", "tr": "Strateji sonuçları (evren geneli)"}
+# The frame after the model's text (spec item 6 amended): the study items it did not cite,
+# then the harness's notes on the file (benchmark, signals versus trades, what is not recorded)
+NOT_COVERED = {"en": "Not covered by the model's text", "tr": "Modelin metninde yer almayanlar"}
+NOTES = {"en": "Study file notes", "tr": "Çalışma dosyası notları"}
 NOT_RECORDED = {"en": "not recorded in the study file", "tr": "çalışma dosyasında kayıtlı değil"}
 SETUP_MISSING = {
     "en": "Test period, universe size, holding days and cost per side: not recorded in the "
@@ -228,13 +232,13 @@ def unreadable(code: str, language: str) -> str:
     return f"{UNREADABLE[language].format(code=code)}\n{DISCLAIMER[language]}"
 
 
-def _strategy_block(
+def _strategy_lines(
     row: dict, evidence: Sequence[Evidence], language: str, *, said_once: frozenset[str]
-) -> list[str]:
-    """One strategy's lines; ``said_once`` are the fields no row holds, already written
-    once in the setup block."""
+) -> tuple[list[str], list[str]]:
+    """One strategy's ``(cited item lines, note lines)``; ``said_once`` are the fields no
+    row holds, already written once in the setup notes."""
     code = str(row["strategy"])
-    lines = [code]
+    lines: list[str] = []
     metric_names = dict(METRICS)
     uncited: list[str] = []
 
@@ -259,11 +263,58 @@ def _strategy_block(
         for field, names in METRICS
         if not _has(row, field) and field not in said_once
     ]
-    lines += [f"- {name}: {NOT_RECORDED[language]}." for name in shown]
-    lines += [f"- {UNCITED[language].format(name=name)}" for name in uncited]
+    notes = [f"{name}: {NOT_RECORDED[language]}." for name in shown]
+    notes += [UNCITED[language].format(name=name) for name in uncited]
     if item is None and len(missing) < len(METRICS):
-        lines.append(f"- {INCOMPLETE[language]}")
-    return lines
+        notes.append(INCOMPLETE[language])
+    return lines, notes
+
+
+def _setup_notes(output: dict, language: str) -> tuple[list[str], frozenset[str]]:
+    """The setup lines that cite no item (stock list, benchmark, signals versus trades, the
+    metrics no row holds) and the fields said once there."""
+    notes: list[str] = []
+    stocks = output.get("universe")
+    if isinstance(stocks, list) and stocks and all(isinstance(s, str) for s in stocks):
+        notes.append(STOCK_LIST[language].format(stocks=", ".join(stocks)))
+    rows = _rows(output)
+    if _names_benchmark(output):
+        both = any(_has(row, "excess_vs_buy_and_hold_pct") for row in rows)
+        notes.append(f"{BENCHMARK[language]}{BUY_AND_HOLD[language] if both else ''}.")
+    # signals are not trades: said once, with "not recorded" when no row holds a count
+    held_signals = any(_has(row, SIGNAL_COUNT) for row in rows)
+    notes.append((SIGNALS_NOT_TRADES if held_signals else SIGNALS)[language])
+    # a signal count, CAGR or Sharpe ratio no row holds is said once here, not under every
+    # strategy (the signal count by the line above)
+    said_once = frozenset(
+        field
+        for field in (*BEFORE_TRADES, *AFTER_TRADES)
+        if rows and not any(_has(row, field) for row in rows)
+    )
+    notes += [
+        f"{names[language]}: {NOT_RECORDED[language]}."
+        for field, names in METRICS
+        if field in said_once and field != SIGNAL_COUNT
+    ]
+    return notes, said_once
+
+
+_CITATION = re.compile(r"\[([^\[\]]*)\]")
+
+
+def cited_labels(text: str) -> set[str]:
+    """The evidence labels a text cites (``[E1]``, ``[E1, E2]``)."""
+    return {label for group in _CITATION.findall(text) for label in re.findall(r"E\d+", group)}
+
+
+def not_covered(text: str, evidence: Sequence[Evidence]) -> list[Evidence]:
+    """The committed study items whose label ``text`` does not cite, in evidence order."""
+    cited = cited_labels(text)
+    return [
+        e
+        for e in evidence
+        if e.tool == TOOL and getattr(e, "committed", False) and e.label not in cited
+    ]
 
 
 def is_opening(line: str, language: str) -> bool:
@@ -280,51 +331,93 @@ def answer(
     ticker: str | None,
     interpretation: str | None = None,
 ) -> str:
-    """The shown answer: the harness's sections, written from the study reader's ``output``
-    and its evidence items (every number comes from an evidence sentence and ends with its
-    label), then the ``Interpretation`` heading and the model's validated ``interpretation``
-    without its lines that only restate a section bullet; the no-interpretation line when
-    there is none to show (the model failed or was rejected)."""
+    """The shown answer (spec item 6 amended).
+
+    With the model's validated ``interpretation``: the harness's opening line (file,
+    SHA-256, not re-run or optimised); the model's text as the body, shown as written (its
+    closing disclaimer moves to the end of the answer); then the frame: the committed study
+    items it did not cite under "Not covered by the model's text" (each as ``- {sentence}
+    [{label}]``, so every item appears once; no block when it cited them all), the study
+    file notes (benchmark, signals versus trades, what the file does not record), the
+    universe-wide line, the stock line and the disclaimer.
+
+    Without one (the model failed or was rejected): the harness's sections, written from the
+    study reader's ``output`` and its evidence items (every number comes from an evidence
+    sentence and ends with its label), then the ``Interpretation`` heading and the
+    no-interpretation line."""
     language = _language(language)
     sha256 = output.get("sha256")
     sha = SHA[language].format(sha256=sha256) if sha256 else NO_SHA[language]
     source_file = output.get("source_file") or UNKNOWN_FILE[language]
-    lines = [OPENING[language].format(source_file=source_file, sha=sha), "", SETUP[language]]
+    opening = OPENING[language].format(source_file=source_file, sha=sha)
+    rows = _rows(output)
+    notes, said_once = _setup_notes(output, language)
+    closing = [UNIVERSE_WIDE[language]]
+    if ticker:
+        closing.append(STOCK_LINE[language].format(ticker=ticker))
+    if interpretation is not None:
+        return _with_body(
+            opening, interpretation, evidence, rows, notes, said_once, closing, language
+        )
+    lines = [opening, "", SETUP[language]]
     setup = _item(evidence, "universe_size")
     lines.append(_cited(setup) if setup is not None else f"- {SETUP_MISSING[language]}")
-    stocks = output.get("universe")
-    if isinstance(stocks, list) and stocks and all(isinstance(s, str) for s in stocks):
-        lines.append(f"- {STOCK_LIST[language].format(stocks=', '.join(stocks))}")
-    rows = _rows(output)
-    if _names_benchmark(output):
-        both = any(_has(row, "excess_vs_buy_and_hold_pct") for row in rows)
-        lines.append(f"- {BENCHMARK[language]}{BUY_AND_HOLD[language] if both else ''}.")
-    # signals are not trades: said once, with "not recorded" when no row holds a count
-    held_signals = any(_has(row, SIGNAL_COUNT) for row in rows)
-    lines.append(f"- {(SIGNALS_NOT_TRADES if held_signals else SIGNALS)[language]}")
-    # a signal count, CAGR or Sharpe ratio no row holds is said once here, not under every
-    # strategy (the signal count by the line above)
-    said_once = frozenset(
-        field
-        for field in (*BEFORE_TRADES, *AFTER_TRADES)
-        if rows and not any(_has(row, field) for row in rows)
-    )
-    lines += [
-        f"- {names[language]}: {NOT_RECORDED[language]}."
-        for field, names in METRICS
-        if field in said_once and field != SIGNAL_COUNT
-    ]
+    lines += [f"- {note}" for note in notes]
     lines += ["", RESULTS[language]]
     for row in rows:
-        lines += _strategy_block(row, evidence, language, said_once=said_once)
-    lines += ["", UNIVERSE_WIDE[language]]
-    if ticker:
-        lines.append(STOCK_LINE[language].format(ticker=ticker))
-    # the disclaimer closes the interpretation (the validator requires it there) or the
-    # no-interpretation line
-    lines += ["", research.INTERPRETATION[language]]
-    if interpretation is None:
-        lines.append(research.no_interpretation(language))
-    else:
-        lines.append(research.shown_interpretation(interpretation, evidence, language)[0])
+        cited, row_notes = _strategy_lines(row, evidence, language, said_once=said_once)
+        lines += [str(row["strategy"]), *cited, *(f"- {note}" for note in row_notes)]
+    lines += ["", *closing]
+    # the no-interpretation line ends with the disclaimer
+    lines += ["", research.INTERPRETATION[language], research.no_interpretation(language)]
     return "\n".join(lines)
+
+
+def _with_body(
+    opening: str,
+    interpretation: str,
+    evidence: Sequence[Evidence],
+    rows: list[dict],
+    notes: list[str],
+    said_once: frozenset[str],
+    closing: list[str],
+    language: str,
+) -> str:
+    """The answer whose body is the model's validated text (``answer``)."""
+    body = _body(interpretation, language)
+    lines = [opening, "", body]
+    uncovered = not_covered(interpretation, evidence)
+    if uncovered:
+        lines += ["", NOT_COVERED[language], *(_cited(e) for e in uncovered)]
+    for row in rows:
+        code = str(row["strategy"])
+        row_notes = _strategy_lines(row, evidence, language, said_once=said_once)[1]
+        notes = [*notes, *(f"{code}: {note}" for note in row_notes)]
+    lines += ["", NOTES[language], *(f"- {note}" for note in notes)]
+    lines += ["", *closing]
+    if DISCLAIMER[language] not in body.split("\n"):  # never twice
+        lines.append(DISCLAIMER[language])
+    return "\n".join(lines)
+
+
+def _body(interpretation: str, language: str) -> str:
+    """The model's text without its closing disclaimer line (and trailing blank lines)."""
+    lines = interpretation.rstrip().split("\n")
+    if lines and lines[-1].strip() == DISCLAIMER[language]:
+        lines = lines[:-1]
+    return "\n".join(lines).rstrip()
+
+
+def model_part(text: str, language: str) -> str:
+    """The model-written part of a pre-registered answer: its body with the disclaimer it
+    closed with ("" for the sections layout, where no model text is shown)."""
+    language = _language(language)
+    lines = text.split("\n")
+    if research.INTERPRETATION[language] in lines:
+        return ""
+    frame = {NOT_COVERED[language], NOTES[language], UNIVERSE_WIDE[language]}
+    end = next((i for i in range(2, len(lines)) if lines[i] in frame), len(lines))
+    body = "\n".join(lines[2:end]).strip("\n")
+    if DISCLAIMER[language] in body.split("\n"):
+        return body
+    return f"{body}\n{DISCLAIMER[language]}"

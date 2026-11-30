@@ -108,7 +108,13 @@ def answer_headings(text: str | None) -> list[int]:
     (of a research answer or of a pre-registered study answer)."""
     names = {h for _, headings, _ in research.SECTIONS for h in headings.values()}
     names |= set(research.INTERPRETATION.values())
-    names |= {*preregistered.SETUP.values(), *preregistered.RESULTS.values()}
+    for table in (
+        preregistered.SETUP,
+        preregistered.RESULTS,
+        preregistered.NOT_COVERED,
+        preregistered.NOTES,
+    ):
+        names |= set(table.values())
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
     return [i for i, line in enumerate(lines) if line in names]
 

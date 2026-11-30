@@ -660,9 +660,9 @@ def _explanation_record(
     explanation: Any, evidence: Any, language: str, *, interpreted: bool
 ) -> tuple[str | None, str | None, dict]:
     """``(action, text, trail detail)`` of an explain result. ``interpreted``: the text is
-    shown as an interpretation under the harness's sections (the research and the study
-    answer), so the lines that only restate a section bullet are not shown again (fix wave
-    I-1); ``answer_by`` reads ``interpretation_shown``."""
+    shown as an interpretation under the harness's sections (the research answer), so the
+    lines that only restate a section bullet are not shown again (fix wave I-1);
+    ``answer_by`` reads ``interpretation_shown``."""
     action = getattr(explanation, "action", None)
     text = getattr(explanation, "text", None)
     detail = {
@@ -688,10 +688,12 @@ def _preregistered_run(
     """The pre-registered results route (spec "Part 1 revision"), after the model's intent
     turn read the question as ``proposed`` (kept in the START record): one harness read of
     the committed study file in BUILD_EVIDENCE and its evidence items; the existing
-    explanation step over exactly those items in GENERATE_EXPLANATION; the answer is the
-    harness's sections, then the model's checked interpretation (``preregistered.answer``).
-    No backtest, no computed metric; an unreadable file ends ANALYSIS_UNSAFE with nothing in
-    its place; a failed or rejected explanation leaves the no-interpretation line."""
+    explanation step over exactly those items in GENERATE_EXPLANATION; the answer's body is
+    the model's checked text, framed by the harness (opening line, the items it did not cite,
+    the file notes, the universe-wide and stock lines; ``preregistered.answer``). No
+    backtest, no computed metric; an unreadable file ends ANALYSIS_UNSAFE with nothing in its
+    place; a failed or rejected explanation leaves the harness's sections and the
+    no-interpretation line."""
     analysis = run.analysis
     language = _guess_language(question)
     stocks = preregistered.named_study_stocks(question)
@@ -746,12 +748,16 @@ def _preregistered_run(
         if explanation is None:
             run.mark(state, "RAN", placeholder=True)
         else:
+            # the model's text is the body, shown as written: nothing is dropped as restated
+            # (spec item 6 amended); the items it did not cite follow it
             action, text, detail = _explanation_record(
-                explanation, evidence, language, interpreted=True
+                explanation, evidence, language, interpreted=False
             )
-            run.mark(state, "RAN", action=action, **detail)
-            if detail.get("fallback") is not True:
+            if detail.get("fallback") is not True and text is not None:
                 interpretation = text
+                uncovered = preregistered.not_covered(text, evidence)
+                detail["not_covered"] = [e.label for e in uncovered]
+            run.mark(state, "RAN", action=action, **detail)
     shown = preregistered.answer(
         output,
         evidence,

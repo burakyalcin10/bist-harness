@@ -48,10 +48,20 @@ def informational_note(analysis) -> str:
     )
 
 
-def _interpreter(analysis) -> str:
-    """Who wrote the part under the Interpretation heading of a pre-registered answer: the
-    model (its checked text is shown) or the harness (the no-interpretation line)."""
-    return "model" if machine.answer_by(analysis) == "harness+model" else "harness"
+def _study_answer_parts(analysis) -> dict[str, str]:
+    """Who wrote each part of a pre-registered answer: with the model's checked text shown,
+    the harness's opening line, the model's body, then the harness's frame (the items the
+    model did not cite, the file notes, the universe-wide and stock lines and the
+    disclaimer); otherwise the harness's sections and its no-interpretation line."""
+    if machine.answer_by(analysis) == "harness+model":
+        return {
+            "opening": "harness",
+            "body": "model",
+            "not_covered": "harness",
+            "notes": "harness",
+            "closing": "harness",
+        }
+    return {"opening": "harness", "sections": "harness", "interpretation": "harness"}
 
 
 def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
@@ -139,8 +149,9 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
             else {}
         ),
         **(
-            {"answer_parts": {"sections": "harness", "interpretation": _interpreter(analysis)}}
-            if machine.is_preregistered(analysis) and analysis.answer is not None
+            {"answer_parts": _study_answer_parts(analysis)}
+            if machine.is_preregistered(analysis)
+            and analysis.outcome == machine.PREREGISTERED_RESULTS
             else {}
         ),
         "outcome": analysis.outcome,

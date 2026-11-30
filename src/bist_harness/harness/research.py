@@ -223,18 +223,18 @@ def _is_opening(line: str, language: str) -> bool:
 
 
 def model_part(text: str, language: str) -> str | None:
-    """The model-written part of a research answer, or of a pre-registered answer (the same
-    layout: harness sections, then the model's interpretation): the text after the
-    ``Interpretation`` heading, which is exactly the shown model text ("" when the harness's
-    no-interpretation or restated note stands there, or when there is no heading). None when
-    ``text`` is neither of ``language``."""
+    """The model-written part of a research answer: the text after the ``Interpretation``
+    heading, which is exactly the shown model text ("" when the harness's no-interpretation
+    or restated note stands there, or when there is no heading). A pre-registered answer's
+    part is its body (``preregistered.model_part``). None when ``text`` is neither of
+    ``language``."""
     from bist_harness.harness import preregistered  # it imports this module
 
     language = _language(language)
     lines = text.split("\n")
-    if not lines or not (
-        _is_opening(lines[0], language) or preregistered.is_opening(lines[0], language)
-    ):
+    if lines and preregistered.is_opening(lines[0], language):
+        return preregistered.model_part(text, language)
+    if not lines or not _is_opening(lines[0], language):
         return None
     heading = INTERPRETATION[language]
     if heading not in lines:
