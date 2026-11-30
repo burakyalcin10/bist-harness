@@ -28,9 +28,12 @@ from bist_harness.bakeoff.score import (
 from bist_harness.config import Settings
 from bist_harness.errors import LLMUnavailableError
 from bist_harness.llm.client import OllamaClient
-from bist_harness.tools.schemas import to_ollama_tools
+from bist_harness.tools.schemas import TOOL_SCHEMAS, to_ollama_tools
 
 NUM_CTX = 8192
+# The bake-off is a recorded Sprint 1 experiment: it offers the tools it was run with, so a
+# rerun reproduces it. Tools added later (rank_sectors_vs_index, 30 Nov) are not offered.
+LATER_TOOLS = frozenset({"rank_sectors_vs_index"})
 
 
 def endpoint_label(base_url: str) -> str:
@@ -45,7 +48,7 @@ def endpoint_label(base_url: str) -> str:
 
 def run_model(client: OllamaClient, cases: list[dict], *, num_ctx: int = NUM_CTX) -> dict:
     """Run every case against one model and return its result row."""
-    tools = to_ollama_tools()
+    tools = to_ollama_tools(n for n in TOOL_SCHEMAS if n not in LATER_TOOLS)
     system = {"role": "system", "content": system_prompt()}
     scores: list[CaseScore] = []
     details: list[dict] = []
