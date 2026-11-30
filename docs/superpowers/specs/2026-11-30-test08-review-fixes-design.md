@@ -91,6 +91,17 @@ research route's pattern (harness data + the model's validated interpretation):
 7. **Model unavailable:** if the intent call fails, the run ends `MODEL_UNAVAILABLE` exactly
    as every other question does (no harness-only answer).
 
+**Item 6 amended after the first real-model run (Burak, 30 Nov):** the fine-tuned model
+restates the evidence sentences with their labels (as it was trained to), so dropping its
+restated lines left nothing visible ("only restated the evidence above") and `answer_by`
+fell back to `harness`. The de-duplication is inverted: the **body of the answer is the
+model's validated text**. The harness adds only the frame — before it the opening line
+(file, SHA-256, not re-run or optimised); after it a "Not covered by the model's text"
+block with the committed study items whose labels the model's text did not cite (so every
+item still appears once), then the universe-wide line, the stock line and the disclaimer.
+`answer_by` = `harness+model` whenever model text is shown. If the explanation is rejected
+or fails, the harness sections stand as now with the no-interpretation line (`harness`).
+
 ## Part 2 — display fixes (descriptive backtests and technicals)
 
 1. **Effective dates.** `run_backtest` output gains `effective_end` = the last data date
