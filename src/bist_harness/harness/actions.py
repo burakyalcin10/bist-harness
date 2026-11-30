@@ -8,7 +8,8 @@ Table (checked in this order):
 
 * gate HARD_BLOCK / ANALYSIS_UNSAFE: only ``ANALYSIS_UNSAFE``;
 * a calendar pattern flagged ``NOT_SIGNIFICANT``: only ``REJECT_SIGNAL``;
-* evidence missing or not committed: only ``INVESTIGATE``;
+* evidence missing or not committed: only ``INVESTIGATE`` (an index subject, which never
+  runs a backtest, is not asked for the backtest summary);
 * otherwise ``HOLD``, ``WATCH`` and ``INVESTIGATE``, plus the scenario's candidate label
   when a backtest ran, it carries neither ``UNDERPERFORMS_BUY_AND_HOLD`` nor
   ``FEW_TRADES``, and the committed evidence points the candidate's way
@@ -36,6 +37,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from bist_harness.data.snapshot import is_index
 from bist_harness.harness.evidence import committed_set, missing_requirements
 from bist_harness.tools.schemas import ACTIONS
 
@@ -64,9 +66,15 @@ def _calls(analysis, tool: str) -> list[dict]:
     ]
 
 
-def _complete(evidence: Sequence, scenario: str) -> bool:
-    """No requirement is missing and the whole committed set is flagged committed."""
-    if missing_requirements(evidence, scenario):
+def _complete(evidence: Sequence, scenario: str, *, index_subject: bool = False) -> bool:
+    """No requirement is missing and the whole committed set is flagged committed.
+
+    An index subject (30 Nov design, Part A) has no strategy backtest by design (its route
+    takes the context tail), so the backtest summary is not required of it."""
+    missing = missing_requirements(evidence, scenario)
+    if index_subject:
+        missing = [name for name in missing if name != "backtest_summary"]
+    if missing:
         return False
     committed = {item.label for item in evidence if item.committed}
     return all(item.label in committed for item in committed_set(evidence, scenario))
@@ -155,7 +163,8 @@ def eligible_actions(analysis, evidence: Sequence, gate) -> tuple[str, ...]:
         for out in _calls(analysis, "test_weekday_pattern")
     ):
         return ("REJECT_SIGNAL",)
-    if not _complete(evidence, scenario):
+    index_subject = is_index((analysis.intent or {}).get("ticker"))
+    if not _complete(evidence, scenario, index_subject=index_subject):
         return ("INVESTIGATE",)
     labels = set(BASE_LABELS)
     candidate = CANDIDATE_LABEL.get(scenario)

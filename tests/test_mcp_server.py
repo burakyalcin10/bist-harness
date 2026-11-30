@@ -200,7 +200,8 @@ def test_index_history_has_the_stock_history_fields_under_an_index_key():
 def test_index_outside_the_snapshot_list_is_unknown():
     out = srv.get_index_history("XELKT", "2021-01-01", "2021-12-31")
     assert out["error"]["code"] == "UNKNOWN_INDEX"
-    out = srv.get_stock_history("XU100", "2021-01-01", "2021-12-31")
+    # 30 Nov design, Part A: a stock tool takes a listed index code, never another one
+    out = srv.get_stock_history("XELKT", "2021-01-01", "2021-12-31")
     assert out["error"]["code"] == "UNKNOWN_TICKER"
 
 

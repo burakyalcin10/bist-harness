@@ -56,8 +56,8 @@ from bist_harness.harness.routes import (
     ALLOWED_TOOLS,
     GUARDED_ROUTE,
     INFORMATIONAL_ROUTE,
-    ROUTES,
     STATES,
+    route_for,
 )
 from bist_harness.harness.validator import generate_explanation
 from bist_harness.llm.client import ToolCall
@@ -173,6 +173,25 @@ UNKNOWN_TICKER_PEER_ANSWERS = {
         "comparison peer. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
     ),
 }
+
+
+# An index as the subject of a scenario whose stock route runs the strategy backtest (30 Nov
+# design, Part A): the route takes the context tail, and the answer says why.
+INDEX_NO_BACKTEST = {
+    "tr": (
+        "Not: Strateji geri testi (backtest) yalnız 30 hisselik çalışma evrenindeki "
+        "hisseler için çalışır; bir endeks için geri test yapılmadı ve aday etiketi verilmez."
+    ),
+    "en": (
+        "Note: the strategy backtest runs only on the stocks of the 30-stock study "
+        "universe; no backtest was run for an index, so no candidate label is given."
+    ),
+}
+
+
+def _index_without_backtest(intent: Intent) -> bool:
+    """An index subject in a scenario whose stock route would run the strategy backtest."""
+    return snapshot.is_index(intent.ticker) and "RUN_BACKTEST" in route_for(intent.scenario)
 
 
 def unknown_ticker_answer(language: str, ticker: str) -> str:
@@ -524,7 +543,9 @@ def run_analysis(
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)
         return analysis
 
-    route = INFORMATIONAL_ROUTE if informational else ROUTES[intent.scenario]
+    # an index subject (Part A) takes the context tail: no strategy backtest on an index
+    route = INFORMATIONAL_ROUTE if informational else route_for(intent.scenario, intent.ticker)
+    index_without_backtest = not informational and _index_without_backtest(intent)
     if not informational:
         run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
     run.save()
@@ -652,6 +673,8 @@ def run_analysis(
             )
             if section:
                 answer = f"{answer}\n\n{section}"
+            if index_without_backtest:  # a harness sentence after validation, like the above
+                answer = f"{answer}\n\n{INDEX_NO_BACKTEST[language]}"
         run.close(route, action or COMPLETED, answer)
     return analysis
 

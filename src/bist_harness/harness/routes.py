@@ -113,3 +113,28 @@ ROUTES: dict[str, tuple[str, ...]] = {
     "PREDICTION_REQUEST": GUARDED_ROUTE,
     "OUT_OF_SCOPE": GUARDED_ROUTE,
 }
+
+
+def _without_backtest(route: tuple[str, ...]) -> tuple[str, ...]:
+    if route[-len(_CANDIDATE_TAIL) :] != _CANDIDATE_TAIL:
+        return route
+    return (*route[: -len(_CANDIDATE_TAIL)], *_CONTEXT_TAIL)
+
+
+# An index as the subject (30 Nov design, Part A): ``run_backtest`` trades the study
+# universe's stocks only (an index code is UNKNOWN_TICKER there, and the strategies read the
+# stock's peer group), so an index run takes the context tail: no strategy preview, no
+# backtest, no candidate label. The quality check and the risk gate still run.
+INDEX_ROUTES: dict[str, tuple[str, ...]] = {
+    scenario: _without_backtest(ROUTES[scenario])
+    for scenario in ("CALENDAR_PATTERN", "PRICE_SUMMARY", "TECHNICAL_REVERSAL")
+}
+
+
+def route_for(scenario: str, ticker: str | None = None) -> tuple[str, ...]:
+    """The route of a scenario for its subject: an index code takes ``INDEX_ROUTES``."""
+    from bist_harness.data.snapshot import is_index
+
+    if is_index(ticker) and scenario in INDEX_ROUTES:
+        return INDEX_ROUTES[scenario]
+    return ROUTES[scenario]

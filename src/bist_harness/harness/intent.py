@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Protocol
 
-from bist_harness.data import peers
+from bist_harness.data import peers, snapshot
 from bist_harness.universe import is_in_universe, load_universe, normalize_ticker
 
 SCENARIOS = (
@@ -663,6 +663,66 @@ def _named_sector(folded: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+# --- an index as the subject (30 Nov design, Part A) --------------------------------------
+# Scenarios whose subject may be one price series of an index instead of a study stock: the
+# price-series tools take an index code. The rest need a stock (its peer group, its
+# statements, the strategy backtest on the study universe).
+INDEX_SUBJECT_SCENARIOS = ("CALENDAR_PATTERN", "PRICE_SUMMARY", "TECHNICAL_REVERSAL")
+# "BIST 100 universe", "BIST 100 hisseleri": the stocks of the index, not the index series.
+_NOT_THE_SERIES = (
+    r"(?! (?:universe|stocks?|shares?|companies|constituents|members|names|hisse[a-z]*"
+    r"|sirket[a-z]*|evren[a-z]*|bilesen[a-z]*))"
+)
+# Read on the folded question (``fold_text``); each pattern names one code of
+# ``snapshot.INDEX_SYMBOLS``.
+_INDEX_NAMES = (
+    ("XU100", re.compile(r" (?:bist ?100|xu ?100)(?= )" + _NOT_THE_SERIES)),
+    ("XU030", re.compile(r" (?:bist ?30|xu ?0?30)(?= )" + _NOT_THE_SERIES)),
+    (
+        "XBANK",
+        re.compile(
+            r" (?:xbank|bist bank[a-z]*|bank(?:a|ing|s)? (?:index|endeks[a-z]*)"
+            r"|bankacilik endeks[a-z]*)(?= )"
+        ),
+    ),
+    (
+        "XUSIN",
+        re.compile(
+            r" (?:xusin|bist sinai|(?:industrials?|industry|sanayi|sinai) "
+            r"(?:index|endeks[a-z]*))(?= )"
+        ),
+    ),
+)
+# A bare Turkish "endeks" is the main index, unless a word before it makes it another index
+# ("göreceli güç endeksi" is the RSI, "tüketici fiyat endeksi" the CPI).
+_BARE_INDEX = re.compile(r" ([a-z0-9]+) endeks[a-z]*(?= )|^ endeks[a-z]*(?= )")
+_OTHER_INDEX_WORDS = frozenset(
+    "guc fiyat fiyatlari guven msci ftse dolar kur kuru uretici tufe ufe pmi sentiment "
+    "satin alma yonetici refah mutluluk".split()
+)
+
+
+def named_index(question: str) -> str | None:
+    """The one index code (``snapshot.INDEX_SYMBOLS``) the question names as its subject,
+    else None: by code ("XU100"), by name ("BIST 100", "bank index", "sanayi endeksi") or a
+    bare Turkish "endeks" (XU100). Two named indices, or "BIST 100 stocks", name none."""
+    folded = fold_text(question)
+    found = {code for code, pattern in _INDEX_NAMES if pattern.search(folded)}
+    if found:
+        return found.pop() if len(found) == 1 else None
+    for match in _BARE_INDEX.finditer(folded):
+        if match[1] is None or match[1] not in _OTHER_INDEX_WORDS:
+            return "XU100"
+    return None
+
+
+def _index_subject(intent: Intent, question: str) -> str | None:
+    """The index the question names, for an intent that may have one as its subject."""
+    if intent.sector is None and intent.scenario in INDEX_SUBJECT_SCENARIOS:
+        return named_index(question)
+    return None
+
+
 def ground_intent(intent: Intent, question: str) -> Intent:
     """Keep only the ticker, sector and dates the question names.
 
@@ -684,11 +744,17 @@ def ground_intent(intent: Intent, question: str) -> Intent:
     values: dict[str, str | None] = {}
     noted: dict[str, list[str | None]] = {}
     if intent.ticker is not None and not _names_ticker(codes, folded, intent.ticker):
-        values["ticker"] = _named_ticker(codes, folded)
+        # A named study stock first; else, for a price, technical or calendar question,
+        # the one index the question names (Part A).
+        kept = _named_ticker(codes, folded) or _index_subject(intent, question)
+        if kept != intent.ticker:
+            values["ticker"] = kept
     elif intent.ticker is None and intent.scenario in _NEEDS_TICKER:
         # The model left the ticker out of a scenario that needs one: the one known stock
-        # the question names (code or name) fills it; none or several leave it empty.
-        named = _named_ticker(codes, folded)
+        # the question names (code or name) fills it; none or several leave it empty. With
+        # no stock named, a price, technical or calendar question that names one index
+        # ("BIST 100", "XU100", "banka endeksi") takes that index code (Part A).
+        named = _named_ticker(codes, folded) or _index_subject(intent, question)
         if named is not None:
             values["ticker"] = named
     if intent.sector is None and intent.scenario == "SECTOR_LAGGARD":
@@ -1162,7 +1228,9 @@ def check_intent(intent: Intent, *, today: str, question: str = "") -> str | Non
     """
     if intent.scenario in GUARDED_SCENARIOS:
         return None
-    if intent.ticker is not None and not is_in_universe(intent.ticker):
+    # An index code is a subject only where the tools work on one price series (Part A).
+    index_subject = snapshot.is_index(intent.ticker) and intent.scenario in INDEX_SUBJECT_SCENARIOS
+    if intent.ticker is not None and not is_in_universe(intent.ticker) and not index_subject:
         return "UNKNOWN_TICKER"
     if intent.ticker is None and intent.scenario in _NEEDS_TICKER and intent.sector is None:
         return "MISSING_TICKER"

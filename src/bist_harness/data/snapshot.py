@@ -34,6 +34,13 @@ INDEX_SYMBOLS = {
     "XBANK": "XBANK.IS",
     "XUSIN": "XUSIN.IS",
 }
+
+
+def is_index(symbol: object) -> bool:
+    """True for one of the index codes the snapshot holds (any case, with or without .IS)."""
+    return isinstance(symbol, str) and normalize_ticker(symbol) in INDEX_SYMBOLS
+
+
 BUILD_HINT = "Run `uv run python -m bist_harness.data.snapshot build` first."
 ADJUSTMENTS_PATH = REPO_ROOT / "data" / "reference" / "price_adjustments.csv"
 PRICE_COLUMNS = ["Open", "High", "Low", "Close"]

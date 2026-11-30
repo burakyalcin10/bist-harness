@@ -3,10 +3,10 @@
 The quality gate (design spec section 8): hard blocks and soft warnings, read from the
 analysis alone. The decision is code; the model cannot change it.
 
-Hard blocks: a symbol outside the study universe, a ``hard`` quality finding (or a quality
-check with no status), a trade whose information date is after its signal date, a statement
-known only after the ``as_of`` date, and empty data. Everything else that a tool warns
-about is a soft warning.
+Hard blocks: a symbol outside the study universe (an index code of the snapshot is not
+one), a ``hard`` quality finding (or a quality check with no status), a trade whose
+information date is after its signal date, a statement known only after the ``as_of``
+date, and empty data. Everything else that a tool warns about is a soft warning.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from bist_harness.data import snapshot
 from bist_harness.universe import is_in_universe, normalize_ticker
 
 PASS = "PASS"
@@ -168,7 +169,8 @@ def quality_gate(analysis, evidence: Sequence = ()) -> GateResult:
     calls = _usable(analysis)
     blocks: list[str] = []
     for name in _tickers_of(analysis, calls):
-        if not is_in_universe(name):
+        # an index code is a price series the snapshot holds (30 Nov design, Part A)
+        if not is_in_universe(name) and not snapshot.is_index(name):
             blocks.append(f"{name} is not in the study universe")
     blocks += _quality_blocks(analysis)
     blocks += _lookahead_blocks(calls)

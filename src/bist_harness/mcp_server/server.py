@@ -202,12 +202,14 @@ def _load_window(
     """Validate the request; return (symbol, history up to ``end``, metadata) or an error.
 
     The metadata (data coverage, snapshot id, data source) goes into every tool output.
+    A stock tool (``index=False``) also takes an index code: one price series either way
+    (30 Nov design, Part A); a universe stock's output is unchanged.
     """
     if index:
         if normalize_ticker(symbol) not in snapshot.INDEX_SYMBOLS:
             known = ", ".join(snapshot.INDEX_SYMBOLS)
             return _error("UNKNOWN_INDEX", f"{symbol!r} is not available; indices: {known}.")
-    elif not is_in_universe(symbol):
+    elif not is_in_universe(symbol) and not snapshot.is_index(symbol):
         return _error("UNKNOWN_TICKER", f"{symbol!r} is not one of the 30 study-universe stocks.")
     start_date, end_date = _parse_date(start), _parse_date(end)
     if start_date is None or end_date is None:
@@ -988,7 +990,8 @@ def _quality_findings(analysis: session.Analysis) -> tuple[list[dict], list[dict
         end = call.arguments.get("end") or call.arguments.get("as_of")
         if isinstance(end, str):
             for ticker in _tool_tickers(call.arguments):
-                if is_in_universe(ticker):
+                # an index used as the subject is checked like a stock (Part A)
+                if is_in_universe(ticker) or snapshot.is_index(ticker):
                     periods[(normalize_ticker(ticker), end)] = None
         output = call.output if isinstance(call.output, dict) else {}
         texts = [output.get("coverage_warning"), output.get("sample_warning")]
