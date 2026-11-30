@@ -195,15 +195,33 @@ kendisi üretmez.
 "Ön kayıtlı strateji sonuçlarını göster: test dönemi, evren, kıyas, işlem maliyeti, kümülatif
 getiri, en büyük düşüş, kazanma oranı; testi yeniden çalıştırma." gibi bir soru ("pre-registered",
 "preregistered", "ön kayıtlı", "registered strategy/experiment" geçen, tavsiye korumasına
-takılmayan ve geleceği sormayan) model çağırmadan cevaplanır. "ön kayıtlı" ö ile yazılmalıdır
-("son on kayıtlı KAP bildirimi" sıradan Türkçedir ve yolu tetiklemez). Gelecek sorusu (will, going
-to, next year, next month, forecast, predict, expected to; gelecek yıl, gelecek ay, olacak mı, olur
-mu, tahmin, beklenir) bu yolu atlar ve normal akışa (koruma, model) düşer. Harness
-`get_preregistered_strategy_results` aracıyla depodaki `runs/study-test-20261117-211858.json`
-dosyasını salt okunur bir kez okur, hiçbir şey çalıştırmaz ve cevabı kendisi yazar: dosya adı ve
-SHA-256, test dönemi (2025-01-01 – 2026-11-13), 30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı
-al-tut da), 10 günlük tutma, işlem başına %0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı
-sayıları. Her strateji için sinyal sayısı, işlem sayısı, kazanma oranı, işlem başına ortalama
+takılmayan ve geleceği sormayan) kayıtlı çalışma dosyasına yönlendirilir. "ön kayıtlı" ö ile
+yazılmalıdır ("son on kayıtlı KAP bildirimi" sıradan Türkçedir ve yolu tetiklemez). Gelecek sorusu
+(will, going to, next year, next month, forecast, predict, expected to; gelecek yıl, gelecek ay,
+olacak mı, olur mu, tahmin, beklenir) bu yolu atlar ve normal akışa (koruma, model) düşer.
+
+Model döngüde kalır (Burak, 30 Kasım; araştırma yolunun düzeni): **model sınıflandırır → harness
+yönlendirir → salt okunur okuma → kanıt → modelin yorumu → doğrulayıcı → harness+model raporu.**
+(1) Yerel model (`bist-r16-e2`) her soruda olduğu gibi niyeti okur; model sunucusu yoksa sonuç
+`MODEL_UNAVAILABLE` olur (yalnız harness'ın yazdığı bir cevap yoktur). (2) Algılayıcı tetiklenirse
+harness, model ne demiş olursa olsun (Test 08'de `BACKTEST · THYAO`) koşuyu çalışma dosyasına
+yönlendirir ve modelin okumasını START kaydına yazar (`model_scenario`, `routed: "preregistered"`);
+`run_backtest` hiç çağrılmaz. Web arayüzünün 1. adımı bunu "model read Strategy test; routed to the
+study file" diye gösterir. (3) Harness `get_preregistered_strategy_results` aracıyla depodaki
+`runs/study-test-20261117-211858.json` dosyasını salt okunur bir kez okur ve hiçbir şey çalıştırmaz.
+(4) Kanıt öğeleri bu çıktıdan kurulur. (5) Var olan açıklama adımı (`GENERATE_EXPLANATION`; prompt,
+şema ve yeniden deneme aynı) yalnız bu öğeler üzerinden yorumu yazar ve doğrulayıcı onu her
+açıklama gibi denetler (sayılar, etiketler, tarihler, şirket adları, yasal uyarı). (6) Cevap:
+harness'ın bölümleri, ardından "Interpretation" ("Yorum") başlığı ve modelin doğrulanmış metni
+(bölüm maddelerini aynen tekrarlayan satırları düşürülür); model hata verir ya da iki kez
+reddedilirse başlığın altında "No checked interpretation is available for this answer." satırı
+durur. `answer_by` yorum gösterildiyse `harness+model`, gösterilmediyse `harness`; iz dışa
+aktarımında `answer_parts` (`sections: harness`, `interpretation: model|harness`) ve modelin iki
+çağrısı (niyet, açıklama) görünür.
+
+Harness'ın bölümleri: dosya adı ve SHA-256 ile "not re-run or optimised" açılış satırı, test dönemi
+(2025-01-01 – 2026-11-13), 30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı al-tut da), 10 günlük
+tutma, işlem başına %0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı sayıları. Her strateji için sinyal sayısı, işlem sayısı, kazanma oranı, işlem başına ortalama
 getiri, kümülatif getiri, CAGR, Sharpe (günlük portföy getirilerinden yıllıklaştırılmış, risksiz
 oran 0), en büyük düşüş ve XU100 / al-tut farkları ayrı `[E#]` atıflarıyla yazılır; değerler
 dosyadan okunur (A 1031 sinyal, Sharpe -0,56; B 186, 0,30; C ve D 51, 0,45; E 49, 0,11). Kurulum
@@ -227,7 +245,7 @@ tarihleri kullanmaya devam eder. RSI durumu yalnız grafiklerde dönüş noktas�
 yakın destek ve direnci çizer ve adlandırır.
 
 Kıyaslama ve kayıtlı örnek koşular (E-01..E-06) harness 2026-11-29-research ile kaydedildi;
-`HARNESS_VERSION` artık 2026-11-30-preregistered. Yeni yol hiçbir kıyaslama sorusunu etkilemez;
+`HARNESS_VERSION` artık 2026-11-30-preregistered-model. Yeni yol hiçbir kıyaslama sorusunu etkilemez;
 kanıt şablonları değişmedi (geri alındı), bu yüzden kayıtlı örnekler tekrar oynatmada MATCH verir.
 RSI ifadesindeki değişiklik yalnız gösterimdedir (grafikler); tarih düzeltmesi bir harness notudur.
 
