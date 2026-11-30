@@ -139,6 +139,7 @@ from bist_harness.harness.routes import ALLOWED_TOOLS, CANDIDATE_SCENARIOS, STAT
 from bist_harness.harness.validator import (
     advice_language,
     period_notes,
+    strip_harness_notes,
     unsupported_values,
     validate_explanation,
 )
@@ -190,6 +191,9 @@ def _route_scenario(record: dict) -> str | None:
 
 # --- numbers ---------------------------------------------------------------------------
 def _strip_fixed(text: str) -> str:
+    # the templated note lines the harness appends (validator.harness_notes) go first; the
+    # fixed lines are exact strings
+    text = strip_harness_notes(text)
     for line in FIXED_LINES:
         text = text.replace(line, "\n")
     return text
@@ -354,6 +358,7 @@ def shown_problems(record: dict) -> list[str]:
     # then the KAP list appended before the memory section, as _model_text does
     outputs = disclosures.news_outputs(record.get("tool_calls") or [])
     text = disclosures.strip_section(text, outputs, language)
+    text = strip_harness_notes(text)  # and the harness's note lines, as run_eval does
     step = next(
         (
             (r.get("detail") or {})

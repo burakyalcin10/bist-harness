@@ -80,8 +80,8 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "The RSI of {ticker} on {as_of} was {rsi}.",
     ),
     ("calculate_indicators", "rsi_state"): _t(
-        "{ticker} için {as_of} tarihinde RSI dönüş noktası durumu: {rsi_state:rsi}.",
-        "The RSI turning-point state of {ticker} on {as_of}: {rsi_state:rsi}.",
+        "{ticker} için {as_of} tarihinde RSI durumu: {rsi_state}.",
+        "The RSI state of {ticker} on {as_of}: {rsi_state}.",
     ),
     ("calculate_indicators", "macd"): _t(
         "{ticker} için {as_of} tarihinde MACD değeri {macd}, sinyal çizgisi {macd_signal}.",
@@ -311,8 +311,8 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
     ),
     # --- backtest ---
     ("run_backtest", "trades"): _t(
-        "{strategy} stratejisi {effective_start} ile {effective_end} arasında {trades} işlem yaptı.",
-        "The {strategy} strategy made {trades} trades between {effective_start} and {effective_end}.",
+        "{strategy} stratejisi {start} ile {end} arasında {trades} işlem yaptı.",
+        "The {strategy} strategy made {trades} trades between {start} and {end}.",
     ),
     ("run_backtest", "win_rate_pct"): _t(
         "{strategy} stratejisinde kazanan işlem oranı %{win_rate_pct}.",
@@ -399,19 +399,6 @@ _EN_WORDS = {
     "neutral": "neutral",
 }
 WORDS = {"tr": _TR_WORDS, "en": _EN_WORDS}
-# The RSI state is a turning-point label (``tools.events``), so "Neutral" is not a zone.
-_RSI_WORDS = {
-    "tr": {
-        "Neutral": "dönüş noktası yok (Neutral)",
-        "Local Low": "onaylı yerel dipte (dönüş noktası)",
-        "Local High": "onaylı yerel tepede (dönüş noktası)",
-    },
-    "en": {
-        "Neutral": "no turning point (Neutral)",
-        "Local Low": "at a confirmed local low (turning point)",
-        "Local High": "at a confirmed local high (turning point)",
-    },
-}
 _YES_NO = {"tr": ("evet", "hayır"), "en": ("yes", "no")}
 
 
@@ -583,8 +570,6 @@ class _Formatter(string.Formatter):
             if float(text) == 0:
                 text = text.lstrip("-")  # never "-0.00"
             return text.replace(".", ",") if self.language == "tr" else text
-        if format_spec == "rsi":  # a turning-point label, not a zone (Neutral = no turning point)
-            return _RSI_WORDS[self.language].get(str(value), str(value))
         return WORDS[self.language].get(str(value), str(value))
 
 
@@ -641,9 +626,6 @@ def _items_of_call(call, language: str) -> list[tuple[str, object, str]]:
     """(field path, value, sentence) for each template of the call's tool, in template order."""
     output = call.output
     top = {k: v for k, v in output.items() if not isinstance(v, dict | list)}
-    if call.tool == "run_backtest":  # older recorded outputs have no effective dates
-        top["effective_start"] = top.get("effective_start") or top.get("start")
-        top["effective_end"] = top.get("effective_end") or top.get("end")
     found = []
     for key in TEMPLATES:
         if key[0] != call.tool:

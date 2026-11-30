@@ -1030,7 +1030,12 @@ def test_the_system_refusal_sentence_still_passes():
 
 # --- the out-of-sample note on a descriptive backtest -------------------------------------
 def backtest_analysis(
-    lang: str, by_period: dict, trades: int = 18, universe=("THYAO",)
+    lang: str,
+    by_period: dict,
+    trades: int = 18,
+    universe=("THYAO",),
+    effective_end: str | None = "2026-11-13",
+    **extra,
 ) -> session.Analysis:
     analysis = analysis_for(lang)
     session.record_call(
@@ -1044,8 +1049,9 @@ def backtest_analysis(
             "universe": list(universe),
             "start": "2024-11-28",
             "end": "2026-11-28",
-            "effective_end": "2026-11-13",
+            "effective_end": effective_end,
             "by_period": by_period,
+            **extra,
         },
     )
     return analysis
@@ -1081,7 +1087,9 @@ def test_the_note_is_also_in_the_fallback_answer(lang):
 
 @pytest.mark.parametrize("lang", LANGS)
 def test_no_note_when_other_periods_exist_or_there_is_no_backtest(lang):
-    both = backtest_analysis(lang, {"discovery": {"trades": 3}, "test": {"trades": 15}})
+    both = backtest_analysis(
+        lang, {"discovery": {"trades": 3}, "test": {"trades": 15}}, effective_end="2026-11-28"
+    )
     for analysis in (both, analysis_for(lang)):
         client = FakeClient(answer("WATCH", GOOD[lang]))
         result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
@@ -1100,3 +1108,59 @@ def test_the_note_names_the_number_of_stocks_of_a_multi_stock_backtest(lang):
     client = FakeClient(answer("WATCH", GOOD[lang]))
     result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
     assert result.text.endswith(f"{note(lang, True)}\n{DISCLAIMER[lang]}")
+
+
+# --- the data-end note: the price data stop before the requested end (K-160) ---------------
+DATA_END = {
+    "en": "Price data end on 2026-11-13; the requested period ran to 2026-11-28, so the "
+    "backtest covers {start}–2026-11-13.",
+    "tr": "Fiyat verisi 2026-11-13 tarihinde bitiyor; istenen dönem 2026-11-28 tarihine "
+    "kadardı, bu yüzden backtest {start}–2026-11-13 aralığını kapsıyor.",
+}
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_short_data_window_gets_the_data_end_note_before_the_out_of_sample_note(lang):
+    analysis = backtest_analysis(lang, {"test": {"trades": 18}}, effective_start="2025-01-02")
+    client = FakeClient(answer("WATCH", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    data_end = DATA_END[lang].format(start="2025-01-02")
+    assert result.text == f"{BODY[lang]}\n{data_end}\n{note(lang)}\n{DISCLAIMER[lang]}"
+    assert data_end not in prompt_of(client.requests[0])  # appended after validation only
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_the_data_end_note_uses_start_without_an_effective_start(lang):
+    both = {"discovery": {"trades": 3}, "test": {"trades": 15}}
+    analysis = backtest_analysis(lang, both)
+    client = FakeClient(answer("WATCH", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    data_end = DATA_END[lang].format(start="2024-11-28")
+    assert result.text == f"{BODY[lang]}\n{data_end}\n{DISCLAIMER[lang]}"
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_the_data_end_note_is_also_in_the_fallback_answer(lang):
+    analysis = backtest_analysis(lang, {"discovery": {"trades": 3}, "test": {"trades": 15}})
+    client = FakeClient(answer("BUY", GOOD[lang]), answer("BUY", GOOD[lang]))
+    result = generate_explanation(analysis, client, EVIDENCE[lang], GATE_PASS)
+    assert result.fallback
+    assert DATA_END[lang].format(start="2024-11-28") in result.text
+
+
+@pytest.mark.parametrize("effective_end", ["2026-11-28", None])
+def test_no_data_end_note_when_the_data_cover_the_window_or_it_is_unknown(effective_end):
+    from bist_harness.harness.validator import data_end_note
+
+    analysis = backtest_analysis("en", {"test": {"trades": 18}}, effective_end=effective_end)
+    assert data_end_note(analysis, "en") is None
+
+
+def test_the_harness_notes_are_recognised_as_note_lines():
+    from bist_harness.harness.validator import strip_harness_notes
+
+    for lang in LANGS:
+        data_end = DATA_END[lang].format(start="2024-11-28")
+        text = f"{BODY[lang]}\n{data_end}\n{note(lang)}\n{DISCLAIMER[lang]}"
+        assert strip_harness_notes(text) == f"{BODY[lang]}\n{DISCLAIMER[lang]}"
+    assert strip_harness_notes(BODY["en"]) == BODY["en"]

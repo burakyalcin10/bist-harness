@@ -123,35 +123,95 @@ def _scope_of(universe: object, language: str) -> str:
     return _SCOPE_MANY[language].format(n=len(tickers))
 
 
-def out_of_sample_note(analysis, language: str) -> str | None:
-    """The note line for the analysis's backtest, or ``None`` when it does not apply."""
+def _last_backtest(analysis) -> dict | None:
+    """The output of the analysis's last allowed ``run_backtest`` call, or ``None``."""
     for call in reversed(analysis.tool_calls):
         output = call.output
-        if call.tool != "run_backtest" or not call.allowed or not isinstance(output, dict):
-            continue
-        if "error" in output or set(output.get("by_period") or {}) != {"test"}:
-            return None
-        end = output.get("effective_end") or output.get("end")
-        if not end or output.get("trades") is None:
-            return None
-        return OUT_OF_SAMPLE_NOTE[language].format(
-            trades=output["trades"],
-            start=TEST_PERIOD[0],
-            end=end,
-            scope=_scope_of(output.get("universe"), language),
-        )
+        if call.tool == "run_backtest" and call.allowed and isinstance(output, dict):
+            return output
     return None
 
 
-def _with_note(text: str, note: str | None, language: str) -> str:
-    """The text with the note on its own line before the disclaimer line (or at the end)."""
-    if not note:
+def out_of_sample_note(analysis, language: str) -> str | None:
+    """The note line for the analysis's backtest, or ``None`` when it does not apply."""
+    output = _last_backtest(analysis)
+    if output is None:
+        return None
+    if "error" in output or set(output.get("by_period") or {}) != {"test"}:
+        return None
+    end = output.get("effective_end") or output.get("end")
+    if not end or output.get("trades") is None:
+        return None
+    return OUT_OF_SAMPLE_NOTE[language].format(
+        trades=output["trades"],
+        start=TEST_PERIOD[0],
+        end=end,
+        scope=_scope_of(output.get("universe"), language),
+    )
+
+
+# Appended to the shown answer (after validation, like the out-of-sample note; never in the
+# evidence bundle, whose sentences keep the requested dates) when the price data stop before
+# the backtest's requested end: ``effective_end`` (server.run_backtest) is earlier than ``end``.
+DATA_END_NOTE = {
+    "tr": "Fiyat verisi {effective_end} tarihinde bitiyor; istenen dönem {end} tarihine "
+    "kadardı, bu yüzden backtest {start}–{effective_end} aralığını kapsıyor.",
+    "en": "Price data end on {effective_end}; the requested period ran to {end}, so the "
+    "backtest covers {start}–{effective_end}.",
+}
+
+
+def data_end_note(analysis, language: str) -> str | None:
+    """The data-end note for the analysis's backtest, or ``None`` when it does not apply."""
+    output = _last_backtest(analysis)
+    if output is None or "error" in output:
+        return None
+    end, effective_end = output.get("end"), output.get("effective_end")
+    if not end or not effective_end or str(effective_end) >= str(end):
+        return None
+    return DATA_END_NOTE[language].format(
+        effective_end=effective_end,
+        end=end,
+        start=output.get("effective_start") or output.get("start"),
+    )
+
+
+def harness_notes(analysis, language: str) -> list[str]:
+    """The note lines the harness appends to the shown answer, in their order."""
+    notes = (data_end_note(analysis, language), out_of_sample_note(analysis, language))
+    return [n for n in notes if n]
+
+
+def _note_pattern(template: str) -> re.Pattern:
+    """A whole-line pattern for a note template: each ``{field}`` is any text."""
+    parts = re.split(r"\{\w+\}", template)
+    return re.compile(".+?".join(re.escape(p) for p in parts))
+
+
+# Every harness note line, either language: not model text when an answer is scored.
+HARNESS_NOTE_PATTERNS = tuple(
+    _note_pattern(template[language])
+    for template in (DATA_END_NOTE, OUT_OF_SAMPLE_NOTE)
+    for language in ("tr", "en")
+)
+
+
+def strip_harness_notes(text: str) -> str:
+    """The text without the lines that are a harness note (``harness_notes``)."""
+    lines = text.split("\n")
+    kept = [x for x in lines if not any(p.fullmatch(x.strip()) for p in HARNESS_NOTE_PATTERNS)]
+    return "\n".join(kept)
+
+
+def _with_note(text: str, notes: Sequence[str], language: str) -> str:
+    """The text with the notes on their own lines before the disclaimer line (or at the end)."""
+    if not notes:
         return text
     lines = text.split("\n")
     for index in range(len(lines) - 1, -1, -1):
         if lines[index].strip() == DISCLAIMER[language]:
-            return "\n".join([*lines[:index], note, *lines[index:]])
-    return f"{text}\n{note}"
+            return "\n".join([*lines[:index], *notes, *lines[index:]])
+    return "\n".join([text, *notes])
 
 
 FALLBACK_ACTION = "INVESTIGATE"
@@ -785,10 +845,10 @@ def generate_explanation(analysis, client, evidence, gate) -> Explanation:
     evidence = list(evidence or ())
     committed = [e for e in evidence if e.committed]
     eligible = list(eligible_actions(analysis, evidence, gate))
-    note = out_of_sample_note(analysis, language)
+    notes = harness_notes(analysis, language)  # data-end, then out-of-sample
     fallback = Explanation(
         action=FALLBACK_ACTION,
-        text=_with_note(fallback_answer(committed, language, defaulted, bound), note, language),
+        text=_with_note(fallback_answer(committed, language, defaulted, bound), notes, language),
         eligible=eligible,
         fallback=True,
     )
@@ -825,7 +885,7 @@ def generate_explanation(analysis, client, evidence, gate) -> Explanation:
             )
             if not found:
                 return Explanation(
-                    action, _with_note(text, note, language), eligible, attempt, False, problems
+                    action, _with_note(text, notes, language), eligible, attempt, False, problems
                 )
         problems.append(found)
         messages = [

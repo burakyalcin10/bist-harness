@@ -58,7 +58,11 @@ from bist_harness.harness.gate import PASS, GateResult, quality_gate
 from bist_harness.harness.intent import _guess_language, parse_intent
 from bist_harness.harness.replay import replay
 from bist_harness.harness.routes import ROUTES
-from bist_harness.harness.validator import explanation_schema, validate_explanation
+from bist_harness.harness.validator import (
+    explanation_schema,
+    strip_harness_notes,
+    validate_explanation,
+)
 from bist_harness.storage import db
 from bist_harness.tools.schemas import ACTIONS, to_ollama_tools, validate_tool_call
 
@@ -384,6 +388,8 @@ def make_record(
             text = harness_memory.strip_section(text, analysis.trail, language)
             outputs = disclosures.news_outputs(analysis.tool_calls)
             text = disclosures.strip_section(text, outputs, language)
+        # nor are the note lines the harness appended (data end, out-of-sample)
+        text = strip_harness_notes(text)
         validation = validate_explanation(
             text,
             action=action,

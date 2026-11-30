@@ -885,7 +885,10 @@ def _trades_sentence(language, output):
     )
 
 
-def test_the_trade_count_sentence_uses_the_effective_dates():
+# The evidence sentences are part of the bundle's result_id, so the recorded examples replay
+# only while these templates keep their recorded text (K-160): the date correction is a
+# harness note (validator.data_end_note) and the RSI wording is display-only (ui/charts.py).
+def test_the_trade_count_sentence_keeps_the_requested_dates():
     output = {
         **golden("run_backtest"),
         "start": "2024-11-28",
@@ -893,18 +896,10 @@ def test_the_trade_count_sentence_uses_the_effective_dates():
         "effective_start": "2025-01-01",
         "effective_end": "2026-11-13",
     }
-    assert "between 2025-01-01 and 2026-11-13" in _trades_sentence("en", output)
-    assert "2025-01-01 ile 2026-11-13 arasında" in _trades_sentence("tr", output)
+    assert "between 2024-11-28 and 2026-11-28" in _trades_sentence("en", output)
+    assert "2024-11-28 ile 2026-11-28 arasında" in _trades_sentence("tr", output)
 
 
-def test_the_trade_count_sentence_falls_back_to_start_and_end():
-    output = {k: v for k, v in golden("run_backtest").items() if k != "effective_start"}
-    output.pop("effective_end", None)
-    output |= {"start": "2024-01-02", "end": "2025-06-30"}
-    assert "between 2024-01-02 and 2025-06-30" in _trades_sentence("en", output)
-
-
-# --- RSI turning-point wording -----------------------------------------------------------
 def _rsi_state_sentence(language: str, state: str) -> str:
     output = dict(golden("calculate_indicators"), rsi=71.32, rsi_state=state)
     items, outputs = items_of(
@@ -914,11 +909,12 @@ def _rsi_state_sentence(language: str, state: str) -> str:
     return next(i for i in items if i.field == "rsi_state").sentence
 
 
-def test_rsi_neutral_reads_as_no_turning_point_not_a_zone():
-    assert "no turning point (Neutral)" in _rsi_state_sentence("en", "Neutral")
-    assert "dönüş noktası yok (Neutral)" in _rsi_state_sentence("tr", "Neutral")
-
-
-def test_rsi_local_states_read_as_turning_points():
-    assert "turning point" in _rsi_state_sentence("en", "Local High")
-    assert "dönüş noktası" in _rsi_state_sentence("tr", "Local Low")
+def test_the_rsi_state_sentence_keeps_its_recorded_wording():
+    en = _rsi_state_sentence("en", "Neutral")
+    tr = _rsi_state_sentence("tr", "Local Low")
+    assert en.startswith("The RSI state of ") and "turning point" not in en
+    assert "RSI durumu: " in tr and "dönüş noktası" not in tr
+    assert ev.TEMPLATES[("calculate_indicators", "rsi_state")] == {
+        "tr": "{ticker} için {as_of} tarihinde RSI durumu: {rsi_state}.",
+        "en": "The RSI state of {ticker} on {as_of}: {rsi_state}.",
+    }

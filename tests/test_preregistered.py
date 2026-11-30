@@ -88,6 +88,79 @@ def test_detects_pre_registered_questions():
         assert not preregistered.asks_preregistered(question), question
 
 
+def test_turkish_on_kayitli_needs_the_o_with_dots():
+    # folded, "on kayitli" is also "ten registered" / "on" + "kayıtlı" in ordinary Turkish
+    for question in (
+        "son on kayıtlı KAP bildirimini göster",
+        "On kayıtlı işlemi listele",
+        "son on kayitli bildirimi göster",
+    ):
+        assert not preregistered.asks_preregistered(question), question
+    for question in (
+        "Ön kayıtlı strateji sonuçlarını göster",
+        "ön-kayıtlı çalışmanın sonuçları",
+        "Önkayıtlı test sonuçları",
+        "ÖN KAYITLI STRATEJİ SONUÇLARI",
+        "Ön kayıtlının sonuçları nedir?",
+    ):
+        assert preregistered.asks_preregistered(question), question
+
+
+def test_a_prediction_about_the_study_does_not_take_the_route():
+    for question in (
+        "Is the pre-registered strategy going to beat XU100 next year?",
+        "Will the pre-registered strategy A beat the benchmark?",
+        "Forecast the registered strategy returns for next month",
+        "What is the pre-registered strategy expected to return?",
+        "Predict the preregistered study's Sharpe ratio",
+        "Ön kayıtlı strateji gelecek yıl XU100'ü geçecek mi?",
+        "Ön kayıtlı strateji gelecek ay kazandırır mı?",
+        "Ön kayıtlı strateji başarılı olacak mı?",
+        "Ön kayıtlı strateji iyi olur mu?",
+        "Ön kayıtlı stratejinin getirisini tahmin et",
+        "Ön kayıtlı stratejide ne kadar getiri beklenir?",
+    ):
+        assert not preregistered.asks_preregistered(question), question
+    assert preregistered.asks_preregistered(TEST08)
+    assert preregistered.asks_preregistered(TURKISH)
+
+
+class _ReachedModel(Exception):
+    pass
+
+
+class _ModelProbe:
+    """Records that the normal flow reached the model (the route never does)."""
+
+    model = "fake-model"
+
+    def __init__(self):
+        self.calls = 0
+
+    def chat(self, *args, **kwargs):
+        self.calls += 1
+        raise _ReachedModel
+
+
+def test_a_prediction_about_the_study_falls_through_to_the_normal_flow():
+    question = "Is the pre-registered strategy going to beat XU100 next year?"
+    called: list[str] = []
+
+    def tools(tool: str, arguments: dict) -> dict:
+        called.append(tool)
+        return {"error": {"code": "DATA_UNAVAILABLE", "message": "not in this test"}}
+
+    probe = _ModelProbe()
+    try:
+        analysis = machine.run_analysis(question, probe, call_tool=tools, today=TODAY)
+    except _ReachedModel:
+        analysis = None
+    assert "get_preregistered_strategy_results" not in called
+    assert analysis is None or analysis.outcome != machine.PREREGISTERED_RESULTS
+    # the guard refused it, or the normal flow asked the model
+    assert probe.calls or analysis.outcome in ("REFUSED_ADVICE", "OUT_OF_SCOPE")
+
+
 def _numbers_are_labelled(answer: str, output: dict, labels_: set[str]) -> None:
     """Every line with a number cites an existing evidence label; the file name and the
     SHA-256 (and the name "SHA-256") are identifiers, not numbers."""

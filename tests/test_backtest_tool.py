@@ -273,6 +273,16 @@ def test_effective_end_is_the_last_data_date_when_the_data_stop_early():
     assert out["end"] == "2026-01-02" and out["effective_end"] == last
 
 
+@pytest.mark.parametrize("end", [PERIOD[1], "2026-01-02"])
+def test_effective_end_is_not_part_of_the_result_id(end):
+    # Recorded runs were hashed without effective_end; adding it to the hash broke replay.
+    out = srv.run_backtest("A_TECHNICAL", ["ASELS"], PERIOD[0], end)
+    assert "effective_end" in out
+    args = {k: out[k] for k in ("strategy", "universe", "start", "end")}
+    hashed = {k: v for k, v in out.items() if k not in ("result_id", "effective_end")}
+    assert srv._with_result_id("run_backtest", args, hashed)["result_id"] == out["result_id"]
+
+
 def test_effective_end_survives_an_empty_benchmark_slice(monkeypatch):
     real = srv.load_history
 

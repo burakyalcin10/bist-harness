@@ -11,6 +11,8 @@ metric the file does not hold is written as "not recorded in the study file".
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Sequence
 
 from bist_harness.harness.evidence import DISCLAIMER, LANGUAGES, Evidence
@@ -24,27 +26,51 @@ from bist_harness.universe import is_in_universe
 
 TOOL = "get_preregistered_strategy_results"
 
-# Words that name the pre-registered study, compared on the folded question (``fold_text``:
-# lower case, no Turkish diacritics, punctuation as spaces) from a word start, so a Turkish
-# suffix ("ön kayıtlının") still matches.
+# English words that name the pre-registered study, compared on the folded question
+# (``fold_text``: lower case, no Turkish diacritics, punctuation as spaces) from a word start.
 PHRASES = (
     "pre-registered",
     "preregistered",
     "pre registered",
-    "on kayitli",
-    "on-kayitli",
-    "onkayitli",
     "registered strategy",
     "registered experiment",
 )
 _FOLDED = tuple(dict.fromkeys(fold_text(p).strip() for p in PHRASES))
+# The Turkish name, "ön kayıtlı" / "ön-kayıtlı" / "önkayıtlı", is matched on the lower-cased
+# question WITH its "ö" (only "ı" is read as "i", so "ÖN KAYITLI" matches): folded, it would
+# be "on kayitli", which is ordinary Turkish ("son on kayıtlı bildirim", "On kayıtlı işlem").
+# From a word start, so a suffix ("ön kayıtlının") still matches.
+_TURKISH_NAME = re.compile(r"(?<!\w)ön[\s-]?kayitli")
+
+# A question about the study's future is a prediction, not a request for the recorded
+# results: it never takes the route (the keyword guard or the model handles it).
+_FUTURE_CUES = re.compile(
+    r" (?:will|going to|next year|next month|forecast\w*|predict\w*|expected to"
+    r"|gelecek yil\w*|gelecek ay\w*|olacak mi|olur mu|tahmin\w*|beklenir\w*) "
+)
+
+
+def _lowered(question: str) -> str:
+    """Lower case with the "ö" kept; "ı" and "İ" read as "i"."""
+    # "İ" is replaced before lower(), which would leave a combining dot after the "i"
+    text = unicodedata.normalize("NFC", question).replace("İ", "i").replace("I", "i").lower()
+    return text.replace("ı", "i")
+
+
+def asks_future(question: str) -> bool:
+    """The question asks about the future (will, next year, tahmin, olacak mı, ...)."""
+    return bool(_FUTURE_CUES.search(fold_text(question)))
 
 
 def asks_preregistered(question: str) -> bool:
     """The question names the pre-registered study and is not an advice or prediction
-    question (a guarded question keeps the guarded route)."""
+    question (a guarded question keeps the guarded route; a future cue falls through to the
+    normal flow)."""
     folded = fold_text(question)
-    if not any(f" {phrase}" in folded for phrase in _FOLDED):
+    named = any(f" {phrase}" in folded for phrase in _FOLDED) or bool(
+        _TURKISH_NAME.search(_lowered(question))
+    )
+    if not named or asks_future(question):
         return False
     return keyword_guard(question) is None
 

@@ -47,7 +47,7 @@
   "layers_id": "lay00000",
   "max_drawdown_pct": -14.17,
   "median_trade_return_pct": 3.64,
-  "result_id": "dbf2f7eacd3a",
+  "result_id": "d3e3c006df1e",
   "rule": "Enter after a bullish reversal event: an RSI local trough or a lower-Bollinger reversal at the close of day t.",
   "sample_warning": "Limited sample size",
   "sharpe": 1.63,

@@ -240,3 +240,39 @@ def test_shown_problems_revalidates_without_the_kap_list_too():
     record = run_eval.make_record("E", NEWS_ROW, 1, analysis, latency_s=1.0)
     record = {**record, "validation": ["a problem of the appended sections"]}
     assert metrics.shown_problems(record) == []
+
+
+def _with_harness_notes(analysis):
+    """The run with the data-end and out-of-sample notes before its disclaimer, as
+    validator.generate_explanation appends them after validation."""
+    import dataclasses
+
+    from bist_harness.harness.evidence import DISCLAIMER
+    from bist_harness.harness.validator import DATA_END_NOTE, OUT_OF_SAMPLE_NOTE
+
+    notes = [
+        DATA_END_NOTE["en"].format(
+            effective_end="2019-03-11", end="2019-04-30", start="2019-01-07"
+        ),
+        OUT_OF_SAMPLE_NOTE["en"].format(
+            trades=9876, start="2019-01-07", end="2019-03-11", scope="ASELS"
+        ),
+    ]
+    disclaimer = DISCLAIMER["en"]
+    assert disclaimer in analysis.answer
+    answer = analysis.answer.replace(disclaimer, "\n".join([*notes, disclaimer]), 1)
+    return dataclasses.replace(analysis, answer=answer)
+
+
+def test_the_harness_notes_are_not_scored_as_model_text():
+    from bist_harness.eval import run_eval
+
+    plain = run_eval.make_record("E", NEWS_ROW, 1, _news_run_with_memory(), latency_s=1.0)
+    analysis = _with_harness_notes(_news_run_with_memory())
+    record = run_eval.make_record("E", NEWS_ROW, 1, analysis, latency_s=1.0)
+    assert "Price data end on 2019-03-11" in record["answer"]
+    assert record["validation"] == []  # validated without the note lines
+    text = metrics._model_text(record)
+    assert "9876" not in text and "2019-03-11" not in text
+    assert metrics.answer_numbers(record) == metrics.answer_numbers(plain)
+    assert metrics.shown_problems({**record, "validation": ["a note problem"]}) == []

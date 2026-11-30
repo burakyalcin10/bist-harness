@@ -800,15 +800,18 @@ def run_backtest(strategy: str, universe: list[str], start: str, end: str) -> di
     )
     result = run_variant(strategy, context, start=effective_start, end=end)
     result["effective_start"] = effective_start
-    # The window end when the data cover it, else the last data date inside the window.
-    if benchmark_all.index[-1] >= pd.Timestamp(end):
-        result["effective_end"] = end
-    else:
-        result["effective_end"] = str(benchmark.index[-1].date()) if len(benchmark) else None
     result["data_first_date"] = str(data_first.date())
     args = {"strategy": strategy, "universe": tickers, "start": start, "end": end}
     output = {**args, **result, "benchmark": BENCHMARK, "warnings": warnings, **versions}
-    return _with_result_id("run_backtest", args, output)
+    output = _with_result_id("run_backtest", args, output)
+    # effective_end is a derived field added AFTER the result id, so it is not hashed: the
+    # recorded runs were hashed without it and must still replay MATCH. It is the window end
+    # when the data cover it, else the last data date inside the window (None: no data).
+    if len(benchmark_all) and benchmark_all.index[-1] >= pd.Timestamp(end):
+        output["effective_end"] = end
+    else:
+        output["effective_end"] = str(benchmark.index[-1].date()) if len(benchmark) else None
+    return output
 
 
 APPROVED_VIDEOS = speech_sources.APPROVED_PATH
