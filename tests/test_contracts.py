@@ -1,4 +1,5 @@
-"""Contract tests and golden outputs of the 15 MCP tools (EC-041).
+"""Contract tests and golden outputs of the 16 MCP tools (EC-041; the 16th,
+``rank_sectors_vs_index``, is Part B of the 30 Nov design).
 
 Each tool has one successful and one failing call whose output is stored in
 ``tests/golden``. A changed output fails the test and shows a diff; when the change is
@@ -137,6 +138,11 @@ CASES = {
         {"sector": "Nonexistent", "horizon_days": 20, "as_of": "2025-06-30"},
         "UNKNOWN_SECTOR",
     ),
+    "rank_sectors_vs_index": (
+        {"horizon_days": 20, "as_of": "2025-06-30"},
+        {"horizon_days": 20, "as_of": "2999-01-01"},
+        "FUTURE_DATE",
+    ),
     "get_fundamental_metrics": (
         {"ticker": "TUPRS", "as_of": "2025-11-10"},
         {"ticker": "TUPRS", "as_of": "2024-01-01"},
@@ -228,9 +234,9 @@ def _lists(value, path="$"):
             yield from _lists(item, f"{path}.{key}")
 
 
-def test_the_fifteen_tools_are_the_registered_tools():
+def test_the_sixteen_tools_are_the_registered_tools():
     registered = {tool.name for tool in srv.server._tool_manager.list_tools()}
-    assert len(TOOLS) == 15
+    assert len(TOOLS) == 16
     assert registered == set(TOOLS) == set(CASES)
 
 

@@ -18,6 +18,7 @@ SPEC_TOOLS = {
     "run_backtest",
     "check_data_quality",
     "build_evidence_bundle",
+    "rank_sectors_vs_index",  # 30 Nov design, Part B (Burak approved the new entry)
 }
 
 

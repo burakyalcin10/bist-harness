@@ -1,0 +1,37 @@
+{
+  "adjustments_id": "adj00000",
+  "as_of": "2025-06-30",
+  "benchmark": "XU100",
+  "benchmark_return_pct": 7.49,
+  "data_source": "Yahoo Finance via yfinance, auto_adjust=True",
+  "effective_date": "2025-06-30",
+  "horizon_days": 20,
+  "layers_id": "lay00000",
+  "result_id": "16de25ef073e",
+  "sector_count": 1,
+  "sectors": [
+    {
+      "excess_return_pct": 2.29,
+      "mean_return_pct": 9.78,
+      "member_count": 3,
+      "outperforms_index": true,
+      "rank": 1,
+      "sector": "Banking",
+      "tickers": [
+        "AKBNK",
+        "GARAN",
+        "ISCTR"
+      ]
+    }
+  ],
+  "snapshot_id": "golden-snapshot",
+  "strong_sector_count": 1,
+  "strong_sectors": [
+    "Banking"
+  ],
+  "warnings": [
+    "NO_DATA: 78 member(s) were left out, no 20-day history on 2025-06-30: YKBNK, HALKB, VAKBN, OTKAR, KATMR, TTRAK, PETKM, AYGAZ, AKSA, KCHOL, SAHOL, DOHOL, ALARK, AGHOL, CCOLA, AEFES, ULKER, TATGD, BIMAS, MGROS, MAVI, SOKM, VAKKO, PGSUS, TAVHL, CLEBI, EREGL, KRDMD, ISDMR, BRSAN, TCELL, TTKOM, SASA, GUBRF, ALKIM, HEKTS, BAGFS, TRALT, TRMET, TRENJ, FROTO, TOASO, DOAS, ENKAI, TKFEN, ORGE, ANELE, MPARK, ECILC, LKMNH, DEVA, SELEC, EKGYO, ISGYO, TRGYO, SNGYO, HLGYO, TURSG, ANSGR, AKGRT, AGESA, RAYSG, ENJSA, AKSEN, ZOREN, ODAS, OYAKC, CIMSA, AKCNS, NUHCM, BTCIM, ISMEN, GEDIK, INFO, OSMEN, ARCLK, VESTL, VESBE.",
+    "SECTOR_TOO_SMALL: 19 sector(s) have fewer than 3 members with data and are not ranked: Defense / Vehicles (1), Energy / Petrochemicals (1), Holding (0), Food & Beverage (0), Retail (0), Airlines / Transport (1), Steel (0), Telecom (0), Chemicals / Fertilizer (0), Mining (0), Automotive (0), Construction (0), Healthcare / Pharma (0), Real Estate (0), Insurance (0), Electric Utilities (0), Cement (0), Brokerage (0), Durables (0)."
+  ],
+  "window_start_date": "2025-06-02"
+}

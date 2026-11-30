@@ -190,6 +190,40 @@ def _sector_bars(out: dict, subject: str | None) -> dict | None:
     )
 
 
+def _sector_overview_bars(out: dict, _subject: str | None) -> dict | None:
+    """Every ranked sector's mean return as one bar of the sector-bars chart (30 Nov design,
+    Part B): the index is the reference line; there is no single-sector median."""
+    sectors = out.get("sectors")
+    if not isinstance(sectors, list):
+        return None
+    rows = [
+        {
+            "ticker": s.get("sector"),
+            "return_pct": s.get("mean_return_pct"),
+            "lag_score_pct": None,
+            "subject": False,
+        }
+        for s in sectors
+        if isinstance(s, dict)
+    ]
+    horizon = out.get("horizon_days")
+    end = out.get("effective_date") or out.get("as_of") or NO_DATA
+    benchmark = out.get("benchmark") or "XU100"
+    return _base(
+        "sector_bars",
+        (f"Last {horizon} trading days, ending {end}" if horizon is not None else f"Ending {end}"),
+        f"Equal-weight mean return of each sector's members; {benchmark} reference line.",
+        members=rows,
+        median_pct=None,
+        benchmark_pct=out.get("benchmark_return_pct"),
+        benchmark=benchmark,
+        sector=None,
+        horizon_days=horizon,
+        as_of=out.get("as_of"),
+        warnings=_tool_warnings(out),
+    )
+
+
 def _weekday_bars(out: dict, subject: str | None) -> dict | None:
     weekdays = out.get("weekdays")
     if not isinstance(weekdays, list):
@@ -587,6 +621,7 @@ def _quality(out: dict, subject: str | None) -> dict | None:
 
 _BUILDERS: dict[str, Callable[[dict, str | None], dict | None]] = {
     "rank_sector_relative_strength": _sector_bars,
+    "rank_sectors_vs_index": _sector_overview_bars,
     "test_weekday_pattern": _weekday_bars,
     "detect_reversal_events": _reversal_split,
     "find_support_resistance": _levels,

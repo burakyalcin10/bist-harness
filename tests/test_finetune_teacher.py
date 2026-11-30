@@ -27,7 +27,7 @@ from bist_harness.finetune.teacher import (
 )
 from bist_harness.harness import machine, session
 from bist_harness.harness.intent import INTENT_SCHEMA, INTENT_SYSTEM_PROMPT
-from bist_harness.harness.routes import ALLOWED_TOOLS, ROUTES
+from bist_harness.harness.routes import ALLOWED_TOOLS, ROUTES, offered_tools
 from bist_harness.harness.validator import (
     DISCLAIMER,
     generate_explanation,
@@ -174,7 +174,10 @@ def test_teacher_reply_matches_turn_kind(scenario):
         assert record.messages[0]["content"].startswith(machine.TOOL_STATE_PROMPT)
         assert "content" not in record.target
         assert record.target["role"] == "assistant" and record.target["tool_calls"]
-        assert record.tools == to_ollama_tools(ALLOWED_TOOLS[record.state])
+        # the tools the trained model saw: ALLOWED_TOOLS without the sector overview tool,
+        # which only an overview run is offered (30 Nov design, Part B)
+        assert record.tools == to_ollama_tools(offered_tools(record.state))
+        assert "rank_sectors_vs_index" not in [t["function"]["name"] for t in record.tools]
         assert record.meta == {"state": record.state}
     # every teacher reply was accepted at the first attempt, with no fallback; no tool
     # failed (a backtest the tool rejects would be re-run) and nothing was topped up

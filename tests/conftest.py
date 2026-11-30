@@ -32,6 +32,7 @@ IMPLEMENTED_TOOLS = {
     "check_data_quality",
     "build_evidence_bundle",
     "get_speech_features",
+    "rank_sectors_vs_index",
 }
 
 

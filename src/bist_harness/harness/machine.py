@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -53,10 +53,11 @@ from bist_harness.harness.intent import (
 )
 from bist_harness.harness.roles import RoleClient, role_instruction
 from bist_harness.harness.routes import (
-    ALLOWED_TOOLS,
     GUARDED_ROUTE,
     INFORMATIONAL_ROUTE,
     STATES,
+    is_sector_overview,
+    offered_tools,
     route_for,
 )
 from bist_harness.harness.validator import generate_explanation
@@ -192,6 +193,26 @@ INDEX_NO_BACKTEST = {
 def _index_without_backtest(intent: Intent) -> bool:
     """An index subject in a scenario whose stock route would run the strategy backtest."""
     return snapshot.is_index(intent.ticker) and "RUN_BACKTEST" in route_for(intent.scenario)
+
+
+# A sector overview (30 Nov design, Part B): every sector against XU100, no stock, so no
+# strategy backtest and no candidate label; the answer says how to test a sector's laggards.
+SECTOR_OVERVIEW_NOTE = {
+    "tr": (
+        "Not: Bu bir sektör görünümüdür: hisse bazında strateji geri testi (backtest) "
+        "yapılmadı ve aday etiketi verilmez. Güçlü bir sektördeki geride kalan bir hissenin "
+        "sonradan toparlanıp toparlanmadığını sınamak için o hisseyi adıyla sorun."
+    ),
+    "en": (
+        "Note: this is a sector overview: no stock-level strategy backtest was run, so no "
+        "candidate label is given. To test whether a lagging stock of a strong sector later "
+        "caught up, ask about that stock by name."
+    ),
+}
+
+
+def _sector_overview(intent: Intent) -> bool:
+    return is_sector_overview(intent.scenario, intent.ticker, intent.sector)
 
 
 def unknown_ticker_answer(language: str, ticker: str) -> str:
@@ -543,8 +564,14 @@ def run_analysis(
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)
         return analysis
 
-    # an index subject (Part A) takes the context tail: no strategy backtest on an index
-    route = INFORMATIONAL_ROUTE if informational else route_for(intent.scenario, intent.ticker)
+    # an index subject (Part A) takes the context tail: no strategy backtest on an index; a
+    # sector overview (Part B) ranks every sector against XU100, also with the context tail
+    sector_overview = not informational and _sector_overview(intent)
+    route = (
+        INFORMATIONAL_ROUTE
+        if informational
+        else route_for(intent.scenario, intent.ticker, sector_overview=sector_overview)
+    )
     index_without_backtest = not informational and _index_without_backtest(intent)
     if not informational:
         run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
@@ -675,6 +702,8 @@ def run_analysis(
                 answer = f"{answer}\n\n{section}"
             if index_without_backtest:  # a harness sentence after validation, like the above
                 answer = f"{answer}\n\n{INDEX_NO_BACKTEST[language]}"
+            if sector_overview:
+                answer = f"{answer}\n\n{SECTOR_OVERVIEW_NOTE[language]}"
         run.close(route, action or COMPLETED, answer)
     return analysis
 
@@ -845,8 +874,23 @@ def _event_problem(arguments: dict, question: str) -> str | None:
     return None
 
 
+def _overview_sector_problem(sector: object, ranked_sectors: Sequence[str]) -> str | None:
+    """A sector overview may follow up only a sector its ``rank_sectors_vs_index`` call of
+    this run ranked (30 Nov design, Part B)."""
+    if not ranked_sectors:
+        return "sector must be one that rank_sectors_vs_index ranked; call it first"
+    wanted = _sector_group(sector) if isinstance(sector, str) else None
+    if wanted not in ranked_sectors:
+        return f"sector must be one of {', '.join(ranked_sectors)}"
+    return None
+
+
 def _intent_problem(
-    arguments: dict, intent: Intent, analysis_id: str, question: str = ""
+    arguments: dict,
+    intent: Intent,
+    analysis_id: str,
+    question: str = "",
+    ranked_sectors: Sequence[str] = (),
 ) -> str | None:
     """Do the stock, sector, dates and event of a call match the question's intent?"""
     if "analysis_id" in arguments and arguments["analysis_id"] != analysis_id:
@@ -867,6 +911,10 @@ def _intent_problem(
         group = _intent_group(intent)
         if group and _sector_group(arguments["sector"]) != group:
             return f"sector must be {group}"
+        if _sector_overview(intent):
+            problem = _overview_sector_problem(arguments["sector"], ranked_sectors)
+            if problem:
+                return problem
     problem = _speech_problem(arguments, question)
     if problem:
         return problem
@@ -891,19 +939,23 @@ def check_call(
     *,
     analysis_id: str,
     question: str = "",
+    ranked_sectors: Sequence[str] = (),
 ) -> tuple[str, str] | None:
     """Check one proposed call in order: schema, permission of the state, intent.
 
     Returns ``(code, message)`` for a rejected call, ``None`` for a valid one. The message
-    is short: it goes back to the model.
+    is short: it goes back to the model. The permitted tools are the ones the run is offered
+    (``routes.offered_tools``); ``ranked_sectors`` are the sectors this run's
+    ``rank_sectors_vs_index`` call ranked (a sector overview's follow-up sector).
     """
     problem = validate_tool_call(name, arguments)
     if problem is not None:
         return "INVALID_CALL", f"{name}: {problem}."
-    if name not in ALLOWED_TOOLS[state]:
-        allowed = ", ".join(ALLOWED_TOOLS[state])
+    permitted = offered_tools(state, sector_overview=_sector_overview(intent))
+    if name not in permitted:
+        allowed = ", ".join(permitted)
         return "TOOL_NOT_ALLOWED", f"{name} is not allowed in {state}; call one of: {allowed}."
-    problem = _intent_problem(arguments, intent, analysis_id, question)
+    problem = _intent_problem(arguments, intent, analysis_id, question, ranked_sectors)
     if problem is not None:
         return "INTENT_MISMATCH", f"{name}: {problem}, as the question asks."
     return None
@@ -999,6 +1051,9 @@ def canonical_calls(
             ("calculate_indicators", {"ticker": ticker, **period, "indicators": []}),
             ("find_support_resistance", {"ticker": ticker, **period}),
         ]
+    if state == "RUN_SECTOR_RELATIVE_ANALYSIS" and _sector_overview(intent):
+        horizon = sector_horizon(intent) if period_horizon else SECTOR_HORIZON_DAYS
+        return [("rank_sectors_vs_index", {"horizon_days": horizon, "as_of": as_of})]
     if state == "RUN_SECTOR_RELATIVE_ANALYSIS" and group:
         horizon = sector_horizon(intent) if period_horizon else SECTOR_HORIZON_DAYS
         arguments = {"sector": group, "horizon_days": horizon, "as_of": as_of}
@@ -1047,8 +1102,10 @@ def _state_prompt(
 ) -> str:
     """The system prompt of a tool state; ``constrained`` (EC-056) asks for the JSON reply
     of ``harness.constrain`` instead of native tool calls; ``roles`` (EC-046) appends the
-    instruction of the state's agent role as the last line."""
-    tools = ", ".join(ALLOWED_TOOLS[state])
+    instruction of the state's agent role as the last line. The tools listed are the ones
+    the run is offered (``routes.offered_tools``): a stock or sector run's prompt is
+    unchanged by the sector overview tool."""
+    tools = ", ".join(offered_tools(state, sector_overview=_sector_overview(intent)))
     lines = [
         TOOL_STATE_PROMPT,
         f"Current state: {state}. The tools of this state: {tools}."
@@ -1086,7 +1143,9 @@ def _model_state(
     tool list (Ollama gives no native call when a schema is set). A reply that does not
     fit the schema counts as a malformed call; a parsed call is checked like a native one.
     """
-    tools = to_ollama_tools(ALLOWED_TOOLS[state])
+    overview = _sector_overview(intent)
+    offered = offered_tools(state, sector_overview=overview)
+    tools = to_ollama_tools(offered)
     schema = tool_call_schema(state, intent, tools, question=question) if constrained else None
     messages = [
         {
@@ -1095,7 +1154,7 @@ def _model_state(
         },
         {"role": "user", "content": question},
     ]
-    allowed = ", ".join(ALLOWED_TOOLS[state])
+    allowed = ", ".join(offered)
     attempts = rejected = text_replies = 0
     executed = False
     horizon_adjusted: list[dict] = []
@@ -1133,6 +1192,8 @@ def _model_state(
         elif not proposals:
             text_replies += 1
             errors.append(f"A text answer is not accepted in {state}; call one of: {allowed}.")
+        if overview:  # the ranking first: a follow-up sector is checked against its output
+            proposals = sorted(proposals, key=lambda p: p.name != "rank_sectors_vs_index")
         for proposal in proposals:
             arguments = dict(proposal.arguments)
             problem = check_call(
@@ -1142,6 +1203,7 @@ def _model_state(
                 intent,
                 analysis_id=run.analysis.analysis_id,
                 question=question,
+                ranked_sectors=ranked_sectors(run.analysis) if overview else (),
             )
             if problem is not None:
                 code, message = problem
@@ -1198,6 +1260,20 @@ def _model_state(
         fallback=fallback,
         **extra,
     )
+
+
+def ranked_sectors(analysis: session.Analysis) -> tuple[str, ...]:
+    """The sectors the run's executed ``rank_sectors_vs_index`` calls ranked, in order."""
+    found: list[str] = []
+    for c in analysis.tool_calls:
+        output = c.output if isinstance(c.output, dict) else {}
+        if c.tool != "rank_sectors_vs_index" or not c.allowed or "error" in output:
+            continue
+        for row in output.get("sectors") or []:
+            name = row.get("sector") if isinstance(row, dict) else None
+            if isinstance(name, str) and name not in found:
+                found.append(name)
+    return tuple(found)
 
 
 def _same_call_key(arguments: dict) -> dict:

@@ -8,6 +8,10 @@ outside the universe. Leaders and laggards rank every member that has data; a me
 Nothing after ``as_of`` is used: every series is cut at ``as_of`` first, and the return
 runs from the close ``horizon_days`` trading days earlier to the last close on or
 before ``as_of``.
+
+``rank_sectors_vs_index`` (30 Nov design, Part B) ranks every peer group at once: the
+equal-weight mean return of its members against XU100 over the same window, by the same
+member rules.
 """
 
 from __future__ import annotations
@@ -155,3 +159,131 @@ def rank_sector_relative_strength(
         ],
         "warnings": warnings,
     }
+
+
+def _usable_returns(
+    closes: dict[str, pd.Series],
+    members: tuple[str, ...],
+    effective: pd.Timestamp,
+    horizon_days: int,
+    left_out: dict[str, list[str]],
+) -> dict[str, float]:
+    """Window returns of the members that count, ending on or before ``effective``.
+
+    The rules of ``rank_sector_relative_strength``: a full window, a last bar no more than
+    ``STALE_AFTER_CALENDAR_DAYS`` before ``effective`` and no daily move above
+    ``JUMP_LIMIT`` inside the window. A member left out is added to ``left_out`` by reason.
+    """
+    returns: dict[str, float] = {}
+    for ticker in members:
+        window = _window(closes.get(ticker), effective, horizon_days)
+        if window is None:
+            left_out["NO_DATA"].append(ticker)
+        elif (effective - window.index[-1]).days > STALE_AFTER_CALENDAR_DAYS:
+            left_out["STALE_DATA"].append(f"{ticker} ({window.index[-1].date()})")
+        elif (window.pct_change().abs() > JUMP_LIMIT).any():
+            left_out["PRICE_JUMP"].append(ticker)
+        else:
+            returns[ticker] = _return(window)
+    return returns
+
+
+def rank_sectors_vs_index(
+    closes: dict[str, pd.Series],
+    groups,
+    *,
+    horizon_days: int,
+    as_of: str,
+    benchmark: pd.Series | None,
+    benchmark_name: str = "XU100",
+) -> dict:
+    """Rank every peer group by the equal-weight mean return of its members against the index.
+
+    30 Nov design, Part B. The window is the last ``horizon_days`` trading days of the index
+    on or before ``as_of`` (its last bar is ``effective_date``); every member's return ends
+    on or before that bar, so nothing after ``as_of`` is read. A group needs ``MIN_PEERS``
+    members with a usable return to be ranked; ``sectors`` lists the ``MAX_ROWS`` strongest,
+    best excess return first.
+    """
+    day = pd.Timestamp(as_of)
+    warnings: list[str] = []
+    index_window = _window(benchmark, day, horizon_days)
+    result: dict = {
+        "horizon_days": horizon_days,
+        "as_of": as_of,
+        "effective_date": None,
+        "window_start_date": None,
+        "benchmark": benchmark_name,
+        "benchmark_return_pct": None,
+        "sector_count": 0,
+        "strong_sector_count": 0,
+        "sectors": [],
+        "strong_sectors": [],
+        "warnings": warnings,
+    }
+    if index_window is None:
+        warnings.append(f"NO_DATA: {benchmark_name} has no {horizon_days}-day history on {as_of}.")
+        return result
+    effective = index_window.index[-1]
+    index_return = _return(index_window)
+    left_out: dict[str, list[str]] = {"NO_DATA": [], "STALE_DATA": [], "PRICE_JUMP": []}
+    means: dict[str, tuple[float, list[str]]] = {}
+    too_small: list[str] = []
+    for group in groups:
+        returns = _usable_returns(closes, group.members, effective, horizon_days, left_out)
+        if len(returns) < MIN_PEERS:
+            too_small.append(f"{group.name} ({len(returns)})")
+            continue
+        means[group.name] = (sum(returns.values()) / len(returns), list(returns))
+
+    reasons = {
+        "NO_DATA": f"no {horizon_days}-day history on {effective.date()}",
+        "STALE_DATA": "their last bar is too old",
+        "PRICE_JUMP": (
+            f"a daily move above {JUMP_LIMIT:.0%} in the window points to an unadjusted "
+            "corporate action"
+        ),
+    }
+    for code, tickers in left_out.items():
+        if tickers:
+            warnings.append(
+                f"{code}: {len(tickers)} member(s) were left out, {reasons[code]}: "
+                f"{', '.join(tickers)}."
+            )
+    if too_small:
+        warnings.append(
+            f"SECTOR_TOO_SMALL: {len(too_small)} sector(s) have fewer than {MIN_PEERS} members "
+            f"with data and are not ranked: {', '.join(too_small)}."
+        )
+    if (day - effective).days > STALE_AFTER_CALENDAR_DAYS:
+        warnings.append(
+            f"DATA_ENDS_BEFORE_AS_OF: the latest {benchmark_name} bar is {effective.date()}; "
+            f"the ranking describes that day, not {as_of}."
+        )
+
+    ordered = sorted(means, key=lambda name: (-(means[name][0] - index_return), name))
+    rows = []
+    for rank, name in enumerate(ordered, start=1):
+        mean, tickers = means[name]
+        rows.append(
+            {
+                "sector": name,
+                "rank": rank,
+                "mean_return_pct": round(mean * 100, 2),
+                "excess_return_pct": round((mean - index_return) * 100, 2),
+                "outperforms_index": bool(mean > index_return),
+                "member_count": len(tickers),
+                "tickers": tickers,
+            }
+        )
+    shown = rows[:MAX_ROWS]
+    result.update(
+        effective_date=str(effective.date()),
+        window_start_date=str(index_window.index[0].date()),
+        benchmark_return_pct=round(index_return * 100, 2),
+        sector_count=len(rows),
+        strong_sector_count=sum(row["outperforms_index"] for row in rows),
+        sectors=shown,
+        strong_sectors=[row["sector"] for row in shown if row["outperforms_index"]],
+    )
+    return result

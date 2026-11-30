@@ -173,6 +173,30 @@ Produced by `tools.sector`. Peer groups are in `data/reference/peer_groups.csv`.
 | `sector_strong` | True when the sector median is above the benchmark return; null when it cannot be judged | bool |
 | `leaders`, `laggards` | Universe stocks with a positive / negative lag score; empty when the group has fewer than 3 members with data | — |
 
+### Every sector against the index — `rank_sectors_vs_index`
+
+Produced by `tools.sector.rank_sectors_vs_index` (30 Nov design, Part B) from the same peer
+groups and the same member rules (full window, no stale last bar, no daily move above the
+jump limit). The window is the last `horizon_days` trading days of XU100 on or before
+`as_of`; every member's return ends on or before `effective_date`, so nothing after `as_of`
+is read. A sector needs at least 3 members with data to be ranked.
+
+| Name | Definition | Unit |
+| --- | --- | --- |
+| `horizon_days` | Look-back window: 5, 10, 20 or 60 | trading days |
+| `effective_date` | Last XU100 trading day on or before `as_of`; the returns end on it | date |
+| `window_start_date` | First XU100 trading day of the window (`horizon_days` trading days before `effective_date`) | date |
+| `benchmark`, `benchmark_return_pct` | The index (XU100) and its return over the window | — / % |
+| `sectors` | Up to 12 rows, the strongest sectors first (largest `excess_return_pct`) | — |
+| `sector`, `rank` | Peer group name; 1 is the largest excess return | — |
+| `mean_return_pct` | Equal-weight mean of the members' returns over the window | % |
+| `excess_return_pct` | `mean_return_pct` minus `benchmark_return_pct` (from unrounded values) | % points |
+| `outperforms_index` | True when the sector mean is above the index return | bool |
+| `member_count`, `tickers` | Members whose return counted (universe and reference stocks) and their tickers | count / — |
+| `sector_count` | Sectors ranked (all of them, also those beyond the 12 rows) | count |
+| `strong_sector_count`, `strong_sectors` | Ranked sectors above the index: their number (all) and the names among the listed rows | count / — |
+| `warnings` | `NO_DATA`, `STALE_DATA`, `PRICE_JUMP` (members left out, named), `SECTOR_TOO_SMALL` (sectors not ranked), `DATA_ENDS_BEFORE_AS_OF` | — |
+
 ## 9. Calendar layer — `test_weekday_pattern`
 
 Produced by `tools.calendar_patterns`. A condition reads only days before the outcome it

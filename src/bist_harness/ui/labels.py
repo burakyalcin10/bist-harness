@@ -87,6 +87,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 TOOL_TR: dict[str, str] = {
     "rank_sector_relative_strength": "Relative strength in sector",
+    "rank_sectors_vs_index": "Sectors against the index",
     "test_weekday_pattern": "Weekday effect",
     "detect_reversal_events": "Technical reversal events",
     "find_support_resistance": "Support and resistance",

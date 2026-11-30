@@ -1234,9 +1234,8 @@ def check_intent(intent: Intent, *, today: str, question: str = "") -> str | Non
         return "UNKNOWN_TICKER"
     if intent.ticker is None and intent.scenario in _NEEDS_TICKER and intent.sector is None:
         return "MISSING_TICKER"
-    # A sector question needs a group: its stock's or a sector the question names.
-    if intent.scenario == "SECTOR_LAGGARD" and intent.ticker is None and intent.sector is None:
-        return "UNKNOWN_SECTOR"
+    # A sector question with neither a stock nor a sector is a sector overview (30 Nov
+    # design, Part B: every sector ranked against XU100); a named sector must be known.
     if intent.sector is not None and not _sector_known(intent.sector):
         return "UNKNOWN_SECTOR"
     given = [d for d in (intent.start, intent.end, intent.as_of) if d is not None]

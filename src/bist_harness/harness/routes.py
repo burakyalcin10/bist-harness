@@ -29,7 +29,8 @@ ALLOWED_TOOLS: dict[str, tuple[str, ...]] = {
     "LOAD_MARKET_DATA": ("get_stock_history", "get_index_history"),
     "CHECK_DATA_QUALITY": ("check_data_quality",),
     "CALCULATE_TECHNICALS": ("calculate_indicators", "find_support_resistance"),
-    "RUN_SECTOR_RELATIVE_ANALYSIS": ("rank_sector_relative_strength",),
+    # rank_sectors_vs_index: 30 Nov design, Part B; offered only to a sector overview run
+    "RUN_SECTOR_RELATIVE_ANALYSIS": ("rank_sector_relative_strength", "rank_sectors_vs_index"),
     "RUN_PATTERN_AND_REVERSAL_ANALYSIS": ("detect_reversal_events", "test_weekday_pattern"),
     "LOAD_FUNDAMENTALS": ("get_fundamental_metrics", "calculate_fundamental_change"),
     "LOAD_MACRO_CONTEXT": ("get_macro_context",),
@@ -131,10 +132,41 @@ INDEX_ROUTES: dict[str, tuple[str, ...]] = {
 }
 
 
-def route_for(scenario: str, ticker: str | None = None) -> tuple[str, ...]:
-    """The route of a scenario for its subject: an index code takes ``INDEX_ROUTES``."""
+def route_for(
+    scenario: str, ticker: str | None = None, *, sector_overview: bool = False
+) -> tuple[str, ...]:
+    """The route of a scenario for its subject: an index code takes ``INDEX_ROUTES``, a
+    sector overview (``is_sector_overview``) takes ``SECTOR_OVERVIEW_ROUTE``."""
     from bist_harness.data.snapshot import is_index
 
+    if sector_overview:
+        return SECTOR_OVERVIEW_ROUTE
     if is_index(ticker) and scenario in INDEX_ROUTES:
         return INDEX_ROUTES[scenario]
     return ROUTES[scenario]
+
+
+# A sector overview (30 Nov design, Part B): a SECTOR_LAGGARD question that names no stock and
+# no sector ("Identify strong BIST 100 sectors…"). The sector state ranks every sector against
+# XU100 (``rank_sectors_vs_index``) and may follow up one sector that ranking names
+# (``rank_sector_relative_strength``); the model makes both calls. No technicals (there is no
+# stock) and no strategy backtest on a whole sector, so no candidate label: the context tail.
+SECTOR_OVERVIEW_ROUTE = _route("RUN_SECTOR_RELATIVE_ANALYSIS", tail=_CONTEXT_TAIL)
+SECTOR_OVERVIEW_TOOLS: tuple[str, ...] = ("rank_sectors_vs_index", "rank_sector_relative_strength")
+# Tools of ALLOWED_TOOLS that only an overview run is offered: a stock or sector run keeps the
+# exact tool list (and state prompt) the fine-tuned model was trained on.
+_OVERVIEW_ONLY = frozenset(SECTOR_OVERVIEW_TOOLS) - {"rank_sector_relative_strength"}
+
+
+def is_sector_overview(scenario: str | None, ticker: str | None, sector: str | None) -> bool:
+    """A SECTOR_LAGGARD intent with neither a stock nor a sector."""
+    return scenario == "SECTOR_LAGGARD" and ticker is None and sector is None
+
+
+def offered_tools(state: str, *, sector_overview: bool = False) -> tuple[str, ...]:
+    """The tools a run is offered (and may call) in ``state``: ``SECTOR_OVERVIEW_TOOLS`` in
+    the sector state of an overview, else ``ALLOWED_TOOLS[state]`` without the overview-only
+    tools."""
+    if sector_overview and state == "RUN_SECTOR_RELATIVE_ANALYSIS":
+        return SECTOR_OVERVIEW_TOOLS
+    return tuple(t for t in ALLOWED_TOOLS[state] if t not in _OVERVIEW_ONLY)

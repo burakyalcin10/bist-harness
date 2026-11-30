@@ -29,7 +29,7 @@ import json
 
 from bist_harness.data import peers
 from bist_harness.harness.intent import Intent, reversal_grounding
-from bist_harness.harness.routes import ALLOWED_TOOLS
+from bist_harness.harness.routes import ALLOWED_TOOLS, is_sector_overview, offered_tools
 from bist_harness.tools.events import SINGLE_DIRECTION
 from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES
 
@@ -112,9 +112,14 @@ def _pinned_arguments(parameters: dict, pins: dict[str, dict]) -> dict:
 
 def tool_call_schema(state: str, intent: Intent, tools: list[dict], *, question: str = "") -> dict:
     """The JSON schema of one reply in ``state``: one to ``MAX_CALLS`` calls of the tools
-    of ``ALLOWED_TOOLS[state]`` that are also among the offered ``tools`` (Ollama tool
-    definitions), with intent-bound arguments. The offered definitions are not changed."""
+    of ``ALLOWED_TOOLS[state]`` that the run may call (``routes.offered_tools``: the sector
+    overview tool only in an overview) and that are also among the offered ``tools``
+    (Ollama tool definitions), with intent-bound arguments. The offered definitions are
+    not changed."""
     offered = {t["function"]["name"]: t["function"]["parameters"] for t in tools}
+    permitted = offered_tools(
+        state, sector_overview=is_sector_overview(intent.scenario, intent.ticker, intent.sector)
+    )
     pins = _pins(intent, question)
     branches = [
         {
@@ -127,7 +132,7 @@ def tool_call_schema(state: str, intent: Intent, tools: list[dict], *, question:
             "additionalProperties": False,
         }
         for name in ALLOWED_TOOLS[state]
-        if name in offered
+        if name in offered and name in permitted
     ]
     return {
         "type": "object",

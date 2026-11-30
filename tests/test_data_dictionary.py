@@ -93,6 +93,7 @@ def test_every_tool_output_field_is_in_the_dictionary(histories, monkeypatch, tm
         srv.detect_reversal_events("ASELS", *period, "BOLLINGER_MIDDLE_TEST"),
         srv.detect_reversal_events("ASELS", *period, "ICHIMOKU_BREAKOUT"),
         srv.rank_sector_relative_strength("Banking", 20, "2023-12-29"),
+        srv.rank_sectors_vs_index(20, "2023-12-29"),
         srv.test_weekday_pattern("ASELS", "WEEKDAY_MEANS", *period),
         srv.test_weekday_pattern("ASELS", "THREE_DOWN_TWO_UP", *period),
         srv.run_backtest("B_TECH_SECTOR", ["AKBNK", "THYAO"], *period),

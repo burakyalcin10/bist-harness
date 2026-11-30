@@ -132,6 +132,11 @@ TEMPLATES: dict[tuple[str, str], dict[str, str]] = {
         "{ticker} için {sector} sektörüne göre {as_of} tarihine kadarki {horizon_days} işlem günlük gecikme skoru {lag_score_pct} puan (getiri eksi sektör medyanı; negatif geride kalmayı gösterir).",
         "The lag score of {ticker} against the {sector} sector over the {horizon_days} trading days to {as_of} was {lag_score_pct} points (return minus sector median; negative means lagging).",
     ),
+    # every sector against the index (30 Nov design, Part B): one sentence per ranked sector
+    ("rank_sectors_vs_index", "sectors.excess_return_pct"): _t(
+        "{sector} sektörünün {window_start_date} ile {effective_date} arasındaki {horizon_days} işlem günlük eşit ağırlıklı ortalama getirisi %{mean_return_pct}, {benchmark} endeksinin getirisi %{benchmark_return_pct}; fark {excess_return_pct} puan ({member_count} hisse: {tickers_text}).",
+        "Over the {horizon_days} trading days from {window_start_date} to {effective_date}, the equal-weight mean return of the {sector} sector ({member_count} stocks: {tickers_text}) was {mean_return_pct}% against {benchmark_return_pct}% for {benchmark}, an excess of {excess_return_pct} points.",
+    ),
     # --- technical reversal and calendar pattern ---
     ("detect_reversal_events", "successful_events"): _t(
         "{ticker} için {event_count} {event_type} olayının {successful_events} tanesi başarılıydı.",
@@ -424,6 +429,14 @@ def _rank_rows(output: dict) -> list[tuple[str, dict]]:
     return [(m["ticker"], m) for m in output.get("members") or []]
 
 
+def _sector_rows(output: dict) -> list[tuple[str, dict]]:
+    """Every ranked sector, with its members written out for the sentence."""
+    return [
+        (row["sector"], {**row, "tickers_text": ", ".join(row.get("tickers") or [])})
+        for row in output.get("sectors") or []
+    ]
+
+
 def _latest_quarter(output: dict) -> list[tuple[str, dict]]:
     quarters = output.get("quarters") or []
     return [(quarters[0]["period"], quarters[0])] if quarters else []
@@ -563,6 +576,7 @@ ROWS = {
     ("get_speech_features", "verified_claims"): _verified_claims,
     ("get_speech_features", "other_claims"): _other_claims,
     ("rank_sector_relative_strength", "members"): _rank_rows,
+    ("rank_sectors_vs_index", "sectors"): _sector_rows,
     ("calculate_fundamental_change", "quarters"): _latest_quarter,
     ("run_backtest", "by_period"): _test_period,
 }
@@ -835,6 +849,9 @@ MINIMUM: dict[str, tuple[tuple[str, tuple[_Key, ...]], ...]] = {
 # analysis does not need them (missing_requirements ignores them), but a verified speech
 # claim may be cited. Only a verified claim has a template of the first kind.
 OPTIONAL_COMMITTED: dict[str, tuple[_Key, ...]] = {
+    # a sector overview's ranking of every sector against XU100 (30 Nov design, Part B); a
+    # stock or sector run is never offered the tool, so its committed set is unchanged
+    "SECTOR_LAGGARD": (("rank_sectors_vs_index", "sectors.excess_return_pct"),),
     # the disclosure count of a refused advice question's past record (informational run);
     # a plain price summary never calls the news tool
     "PRICE_SUMMARY": (("get_news_events", "total"),),
@@ -892,7 +909,12 @@ def committed_set(evidence: Sequence[Evidence], scenario: str) -> list[Evidence]
 _PRICE = ("get_stock_history", "get_index_history")
 _TECHNICAL = ("calculate_indicators", "find_support_resistance")
 SCENARIO_ORDER: dict[str, tuple[str, ...]] = {
-    "SECTOR_LAGGARD": ("rank_sector_relative_strength", *_PRICE, *_TECHNICAL),
+    "SECTOR_LAGGARD": (
+        "rank_sectors_vs_index",
+        "rank_sector_relative_strength",
+        *_PRICE,
+        *_TECHNICAL,
+    ),
     "CALENDAR_PATTERN": ("test_weekday_pattern", *_PRICE),
     "TECHNICAL_REVERSAL": ("detect_reversal_events", *_TECHNICAL),
     "FUNDAMENTAL_REACTION": ("calculate_fundamental_change", *_PRICE),

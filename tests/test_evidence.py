@@ -38,6 +38,9 @@ EVIDENCE_TOOLS = (
 
 
 HARNESS_ONLY_TOOL = "get_preregistered_strategy_results"
+# 30 Nov design, Part B: only a sector overview calls it, so the stock-run fixtures above
+# leave it out; the template tests below add it.
+SECTOR_OVERVIEW_TOOL = "rank_sectors_vs_index"
 
 
 def golden(tool: str) -> dict:
@@ -86,6 +89,8 @@ def scope_of(output: dict, field: str) -> dict:
         scope.update(row)
         if row.get("topic_rows"):  # the topic list is written as text in the item's language
             scope["topics_text"] = ev._topics_text(row["topic_rows"], "en")
+        if row.get("tickers"):  # a ranked sector's members, written out (Part B)
+            scope["tickers_text"] = ", ".join(row["tickers"])
     return scope
 
 
@@ -120,11 +125,11 @@ def test_every_template_has_a_turkish_and_an_english_sentence():
     for key, texts in TEMPLATES.items():
         assert set(texts) == {"tr", "en"}, key
         assert all(texts[lang].strip() for lang in texts), key
-        assert key[0] in (*EVIDENCE_TOOLS, HARNESS_ONLY_TOOL)
+        assert key[0] in (*EVIDENCE_TOOLS, HARNESS_ONLY_TOOL, SECTOR_OVERVIEW_TOOL)
 
 
 def test_every_template_is_used_on_the_golden_outputs():
-    items, _ = items_of("en")
+    items, _ = items_of("en", tools=(*EVIDENCE_TOOLS, SECTOR_OVERVIEW_TOOL))
     # the harness-only reader has no golden output; tests/test_research_evidence.py covers it
     assert {template_key(i) for i in items} == {k for k in TEMPLATES if k[0] != HARNESS_ONLY_TOOL}
 
@@ -141,6 +146,20 @@ def test_a_sentence_holds_only_the_numbers_of_its_own_field(language):
             assert any(numbers_match(number, a) for a in allowed), (item.field, item.sentence)
         for number in allowed:
             assert any(numbers_match(f, number) for f in found), (item.field, item.sentence)
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_a_sector_overview_sentence_holds_only_its_own_numbers_and_dates(language):
+    items, outputs = items_of(language, tools=(SECTOR_OVERVIEW_TOOL,))
+    assert items
+    for item in items:
+        allowed = allowed_numbers(item, outputs[item.tool], language)
+        found = extract_numbers(item.sentence)
+        assert len(found) == len(allowed), (item.field, item.sentence)
+        for number in found:
+            assert any(numbers_match(number, a) for a in allowed), (item.field, item.sentence)
+        known = set(dates_in(json.dumps(outputs[item.tool])))
+        assert set(dates_in(item.sentence)) <= known, item.sentence
 
 
 @pytest.mark.parametrize("language", ["tr", "en"])

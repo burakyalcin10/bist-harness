@@ -311,6 +311,25 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "description": "Observed context and the committed evidence set of the running analysis.",
         "parameters": _obj({"analysis_id": _ANALYSIS_ID}, ["analysis_id"]),
     },
+    # 30 Nov design, Part B (Burak approved the new entry); the entries above are unchanged.
+    "rank_sectors_vs_index": {
+        "description": (
+            "Rank every sector of the study universe by the equal-weight mean return of its "
+            "stocks over a horizon against the XU100 index: excess return, member count and "
+            "the sectors that beat the index."
+        ),
+        "parameters": _obj(
+            {
+                "horizon_days": {
+                    "type": "integer",
+                    "enum": [5, 10, 20, 60],
+                    "description": "Look-back window in trading days.",
+                },
+                "as_of": _AS_OF,
+            },
+            ["horizon_days", "as_of"],
+        ),
+    },
 }
 
 # The value a tool uses for an optional argument the call leaves out (the MCP server's

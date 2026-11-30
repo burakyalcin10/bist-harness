@@ -558,7 +558,9 @@ def test_a_sector_question_without_a_ticker_keeps_a_named_resolvable_sector():
 
 
 @pytest.mark.parametrize("sector", ["Steel", "Bankacılık"])
-def test_a_sector_question_without_ticker_or_named_sector_is_unknown_sector(sector):
+def test_a_sector_question_without_ticker_or_named_sector_is_a_sector_overview(sector):
+    """The model's unworded sector is still dropped; since the 30 Nov design (Part B) the
+    question then runs as a sector overview instead of ending UNKNOWN_SECTOR."""
     intent, problem = ask(
         "Hangi hisse sektörünün gerisinde kaldı?",
         scenario="SECTOR_LAGGARD",
@@ -566,7 +568,7 @@ def test_a_sector_question_without_ticker_or_named_sector_is_unknown_sector(sect
         sector=sector,
     )
     assert intent.sector is None
-    assert problem == "UNKNOWN_SECTOR"
+    assert problem is None
 
 
 @pytest.mark.parametrize(("sector", "kept"), [("Telecom", "Telecom"), ("Banking", None)])
@@ -636,9 +638,10 @@ def test_experiment_a_without_the_harness_keeps_the_raw_intent():
     assert intent.grounded == {}
 
 
-def test_a_sector_laggard_intent_with_neither_ticker_nor_sector_is_unknown_sector():
+def test_a_sector_laggard_intent_with_neither_ticker_nor_sector_is_a_sector_overview():
+    # 30 Nov design, Part B: no longer UNKNOWN_SECTOR; the route ranks every sector
     intent = make(scenario="SECTOR_LAGGARD", ticker=None, sector=None)
-    assert check_intent(intent, today=TODAY) == "UNKNOWN_SECTOR"
+    assert check_intent(intent, today=TODAY) is None
 
 
 # --- M2: which bound of the period was defaulted -------------------------------------------

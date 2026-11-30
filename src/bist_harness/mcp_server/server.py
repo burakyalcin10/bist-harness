@@ -61,6 +61,7 @@ from bist_harness.tools.schemas import (
     validate_tool_call,
 )
 from bist_harness.tools.sector import rank_sector_relative_strength as rank_sector
+from bist_harness.tools.sector import rank_sectors_vs_index as rank_sectors
 from bist_harness.universe import REPO_ROOT, is_in_universe, load_universe, normalize_ticker
 
 FORWARD_DAYS = (1, 3, 5, 10)
@@ -410,6 +411,46 @@ def rank_sector_relative_strength(sector: str, horizon_days: int, as_of: str) ->
     args = {"sector": group.name, "horizon_days": horizon_days, "as_of": as_of}
     output = {**result, "benchmark": BENCHMARK, **versions}
     return _with_result_id("rank_sector_relative_strength", args, output)
+
+
+@_tool
+def rank_sectors_vs_index(horizon_days: int, as_of: str) -> dict:
+    """Every sector against XU100 (30 Nov design, Part B); only data up to ``as_of``."""
+    problem = _check_as_of(as_of)
+    if problem:
+        return problem
+    if horizon_days not in SECTOR_HORIZONS:
+        return _error("INVALID_ARGUMENT", f"horizon_days must be one of {list(SECTOR_HORIZONS)}.")
+    try:
+        groups = peers.load_peer_groups()
+        versions = _versions()
+    except DataUnavailableError as exc:
+        return _error("DATA_UNAVAILABLE", str(exc))
+
+    closes: dict[str, pd.Series] = {}
+    symbols = dict.fromkeys(m for group in groups.values() for m in group.members)
+    for symbol in (*symbols, BENCHMARK):
+        try:
+            closes[symbol] = load_history(symbol)["Close"]
+        except DataUnavailableError:
+            continue
+        except ValueError as exc:  # a broken corrections file must not pass silently
+            return _error("DATA_UNAVAILABLE", str(exc))
+    result = rank_sectors(
+        closes,
+        groups.values(),
+        horizon_days=horizon_days,
+        as_of=as_of,
+        benchmark=closes.get(BENCHMARK),
+        benchmark_name=BENCHMARK,
+    )
+    if result["benchmark_return_pct"] is None or not result["sectors"]:
+        return _error(
+            "DATA_UNAVAILABLE",
+            f"No {horizon_days}-day ranking of the sectors against {BENCHMARK} on {as_of}.",
+        )
+    args = {"horizon_days": horizon_days, "as_of": as_of}
+    return _with_result_id("rank_sectors_vs_index", args, {**result, **versions})
 
 
 def load_statements() -> pd.DataFrame:

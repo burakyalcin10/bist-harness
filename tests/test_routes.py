@@ -87,7 +87,9 @@ SPEC_SECTION_6_TOOLS = {
     "LOAD_MARKET_DATA": ("get_stock_history", "get_index_history"),
     "CHECK_DATA_QUALITY": ("check_data_quality",),
     "CALCULATE_TECHNICALS": ("calculate_indicators", "find_support_resistance"),
-    "RUN_SECTOR_RELATIVE_ANALYSIS": ("rank_sector_relative_strength",),
+    # the sector overview tool joined the sector state (30 Nov design, Part B); a stock or
+    # sector run is still offered only rank_sector_relative_strength (routes.offered_tools)
+    "RUN_SECTOR_RELATIVE_ANALYSIS": ("rank_sector_relative_strength", "rank_sectors_vs_index"),
     "RUN_PATTERN_AND_REVERSAL_ANALYSIS": ("detect_reversal_events", "test_weekday_pattern"),
     "LOAD_FUNDAMENTALS": ("get_fundamental_metrics", "calculate_fundamental_change"),
     "LOAD_MACRO_CONTEXT": ("get_macro_context",),

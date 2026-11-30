@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from bist_harness.errors import LLMUnavailableError
-from bist_harness.harness import constrain, machine, session
+from bist_harness.harness import constrain, machine, routes, session
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.llm.client import ChatResult, ToolCall
 from bist_harness.storage import db
@@ -819,7 +819,11 @@ def test_state_order_is_the_route(scenario, over):
     ]
     for turn in client.tool_turns():
         offered = [t["function"]["name"] for t in turn["tools"]]
-        assert offered == list(ALLOWED_TOOLS[state_of_turn(turn)])
+        # a stock or sector run is offered ALLOWED_TOOLS without the sector overview tool
+        # (30 Nov design, Part B): the same list as before that tool existed
+        state = state_of_turn(turn)
+        assert offered == list(routes.offered_tools(state))
+        assert offered == [t for t in ALLOWED_TOOLS[state] if t != "rank_sectors_vs_index"]
     # The mandatory quality checks always ran, by the harness.
     harness = [(c.state, c.tool, c.source) for c in analysis.tool_calls]
     assert ("CHECK_DATA_QUALITY", "check_data_quality", "harness") in harness

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "FUTURE_DATE",
+    "message": "as_of is in the future; tools only report history."
+  }
+}
