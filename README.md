@@ -99,6 +99,35 @@ grounded on that source; a speech that is not on the list is refused (K-109). Re
 `docs/results/2026-11-26-speech-probe.md`, `docs/reports/` (backtest comparison, macro context,
 ML study), `docs/demo.md`.
 
+## Sprint 8 commands
+
+```powershell
+# terminal CLI (docs/demo.md, "Terminal (bist)"); inside it: /help, /trace (tokens per model call
+# and per tool), /evidence, /chart, /open (the answer's offline page with clickable [E#] badges),
+# /review, /replay, /model, /benchmark, /examples, /export, /history
+uv run bist --model bist-r16-e2 --today 2026-11-28
+uv run bist --ask "Test weekday effects in BIST 100 daily returns."   # one question, then exit
+
+# local web UI: / (ask), /trace (every traced question from the CLI and the UI), /benchmark
+uv run python -m bist_harness.ui --model bist-r16-e2 --today 2026-11-28
+
+# model benchmark (K-154/K-155): 36 questions, experiment D, one repeat per model
+uv run python scripts/run_benchmark.py --group 9b            # or --group 0p8b; --dry-run to list
+
+# traces of stored analyses as JSON
+uv run python -m bist_harness.trace_export --analysis AN-123 --out trace.json
+
+# the submission package (manifest, code, fine-tuning data, adapter, RAG, traces; address scan)
+uv run python scripts/build_submission.py
+```
+
+Added in Sprint 8: a question naming the pre-registered study is answered from the committed
+study file (`runs/study-test-20261117-211858.json`, read-only; the model classifies the question
+and writes the answer's body, K-160); an index (XU100, XU030, XBANK, XUSIN) can be the subject of
+a price, technical or weekday question; the tool `rank_sectors_vs_index` ranks the universe's
+sectors against XU100; a question that says "no investment advice" is not refused for saying so
+(K-161). Known limits are listed in `submission/README.md`.
+
 ## Layout
 
 ```
