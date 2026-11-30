@@ -194,21 +194,38 @@ kendisi üretmez.
 
 "Ön kayıtlı strateji sonuçlarını göster: test dönemi, evren, kıyas, işlem maliyeti, kümülatif
 getiri, en büyük düşüş, kazanma oranı; testi yeniden çalıştırma." gibi bir soru ("pre-registered",
-"preregistered", "ön kayıtlı", "registered strategy/experiment" geçen ve tavsiye korumasına
-takılmayan) model çağırmadan cevaplanır. Harness `get_preregistered_strategy_results` aracıyla
-depodaki `runs/study-test-20261117-211858.json` dosyasını salt okunur bir kez okur, hiçbir şey
-çalıştırmaz ve cevabı kendisi yazar: dosya adı ve SHA-256, test dönemi (2025-01-01 – 2026-11-13),
-30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı al-tut da), 10 günlük tutma, işlem başına
-%0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı sayıları. Çalışma sinyal sayısını değil
-işlemleri kaydeder ("Number of signals: not recorded in the study file (it records trades)");
-Sharpe da kayıtlı değildir ve bir kez öyle yazılır. Evren geneli sonuçlar ile hisseye özel satır
-ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç etiketi `PREREGISTERED_RESULTS` ("Pre-registered
-study results"); bu cevapta "Descriptive demonstration" etiketi yoktur. Çalışma dosyası
-okunamazsa `ANALYSIS_UNSAFE` çıkar. Aynı soruyu hisse adıyla (ör. THYAO) betimleyici backtest
-olarak sormak ayrı bir sorudur: bu yolu tetiklemez; yeni backtest'in işlem sayısı cümlesi etkin
-tarihleri kullanır ve işlemlerin hepsi test döneminin tarihlerine düşüyorsa cevaba "kayıtlı çalışma
-sonucu değil" notu eklenir. RSI durumu dönüş noktası etiketiyle gösterilir ("no turning point
-(Neutral)"); destek/direnç grafiği cümlelerde geçen en yakın destek ve direnci çizer ve adlandırır.
+"preregistered", "ön kayıtlı", "registered strategy/experiment" geçen, tavsiye korumasına
+takılmayan ve geleceği sormayan) model çağırmadan cevaplanır. "ön kayıtlı" ö ile yazılmalıdır
+("son on kayıtlı KAP bildirimi" sıradan Türkçedir ve yolu tetiklemez). Gelecek sorusu (will, going
+to, next year, next month, forecast, predict, expected to; gelecek yıl, gelecek ay, olacak mı, olur
+mu, tahmin, beklenir) bu yolu atlar ve normal akışa (koruma, model) düşer. Harness
+`get_preregistered_strategy_results` aracıyla depodaki `runs/study-test-20261117-211858.json`
+dosyasını salt okunur bir kez okur, hiçbir şey çalıştırmaz ve cevabı kendisi yazar: dosya adı ve
+SHA-256, test dönemi (2025-01-01 – 2026-11-13), 30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı
+al-tut da), 10 günlük tutma, işlem başına %0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı
+sayıları. Çalışma sinyal sayısını değil işlemleri kaydeder ("Number of signals: not recorded in the
+study file; it records trades (a signal during an open trade, or without a full holding window,
+opens none)."); Sharpe da kayıtlı değildir ve bir kez öyle yazılır. Evren geneli sonuçlar ile
+hisseye özel satır ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç etiketi
+`PREREGISTERED_RESULTS` ("Pre-registered study results"); bu cevapta "Descriptive demonstration"
+etiketi yoktur. Çalışma dosyası okunamazsa `ANALYSIS_UNSAFE` çıkar.
+
+Yol, soruda bu sözcüklerden biri geçtiği sürece tetiklenir: "Backtest the pre-registered strategy A
+on THYAO" da kayıtlı çalışma sonuçlarını getirir. Betimleyici (yeni) bir backtest bu sözcükler
+olmadan sorulmalıdır (ör. "Backtest strategy A on THYAO from 2024-11-28 to 2026-11-28"). Böyle bir
+backtest'te fiyat verisi istenen bitişten önce bitiyorsa cevaba bir harness notu eklenir ("Price
+data end on 2026-11-13; the requested period ran to 2026-11-28, so the backtest covers
+2024-11-28–2026-11-13."); işlemlerin hepsi test döneminin tarihlerine düşüyorsa ardından "kayıtlı
+çalışma sonucu değil" notu gelir. İki not da doğrulamadan sonra, yasal uyarıdan önce eklenir; kanıt
+paketine girmez ve değerlendirmede model metni sayılmaz. İşlem sayısı kanıt cümlesi istenen
+tarihleri kullanmaya devam eder. RSI durumu yalnız grafiklerde dönüş noktası etiketiyle gösterilir
+(no turning point (Neutral)); kanıt cümlesi değişmedi. Destek/direnç grafiği cümlelerde geçen en
+yakın destek ve direnci çizer ve adlandırır.
+
+Kıyaslama ve kayıtlı örnek koşular (E-01..E-06) harness 2026-11-29-research ile kaydedildi;
+`HARNESS_VERSION` artık 2026-11-30-preregistered. Yeni yol hiçbir kıyaslama sorusunu etkilemez;
+kanıt şablonları değişmedi (geri alındı), bu yüzden kayıtlı örnekler tekrar oynatmada MATCH verir.
+RSI ifadesindeki değişiklik yalnız gösterimdedir (grafikler); tarih düzeltmesi bir harness notudur.
 
 ## CLI cevap sayfası, `/open` ve tıklanabilir rozetler (K-159)
 
