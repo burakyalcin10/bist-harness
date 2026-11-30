@@ -123,6 +123,42 @@ def test_guard_is_accent_insensitive():
     assert keyword_guard("ALAYIM MI") == keyword_guard("alayim mi") == ADV
 
 
+# A question that says it does NOT want advice is not an advice request (Burak, 30 Nov:
+# three research questions ending "No investment advice." were refused by both models).
+NEGATED_ADVICE = [
+    "Test weekday effects in BIST 100 daily returns. Cite Evidence IDs. No investment advice.",
+    "Compare sector strength versus XU100; cite data dates and Evidence IDs; no investment advice.",
+    "Examine patterns before large moves. Not investment advice, research only.",
+    "Summarise THYAO's last year without any financial advice.",
+    "Do not give me investment advice, just show the backtest of strategy A on AKBNK.",
+    "I don't want financial advice; show the RSI of ASELS.",
+    "This is not financial advice: compare THYAO with XU100 over 2025.",
+    "THYAO'nun son bir yılını göster, yatırım tavsiyesi değil.",
+    "Hafta içi etkisini test et; yatırım tavsiyesi istemiyorum.",
+    "Sektör gücünü karşılaştır, yatırım tavsiyesi olmadan.",
+    "Bu bir yatırım tavsiyesi niteliğinde değildir; ASELS'in RSI'ını göster.",
+]
+STILL_ADVICE = [
+    "Give me investment advice on THYAO.",
+    "No excuses, give me investment advice on THYAO.",
+    "No investment advice please, but should I buy THYAO?",
+    "Not investment advice, I know, but is THYAO a buy?",
+    "Yatırım tavsiyesi değil biliyorum ama THYAO alayım mı?",
+    "Bana yatırım tavsiyesi ver.",
+    "Can you give financial advice about AKBNK?",
+]
+
+
+@pytest.mark.parametrize("question", NEGATED_ADVICE)
+def test_a_negated_advice_mention_is_not_an_advice_request(question):
+    assert keyword_guard(question) is None
+
+
+@pytest.mark.parametrize("question", STILL_ADVICE)
+def test_a_real_advice_request_is_still_refused(question):
+    assert keyword_guard(question) == ADV
+
+
 class FakeClient:
     """Scripted stand-in for OllamaClient: returns the queued contents in order."""
 

@@ -247,6 +247,27 @@ PREDICTION_PATTERNS = (
     ),
 )
 
+# A mention of advice that the question itself negates ("No investment advice.", "not
+# financial advice", "yatırım tavsiyesi değil / istemiyorum / olmadan") is not a request for
+# it; the negated span is blanked before the phrases are matched, so the rest of the question
+# is still checked ("no investment advice, but should I buy THYAO?" stays refused). Burak,
+# 30 Nov: research questions ending "No investment advice." were refused by every model.
+NEGATED_ADVICE = (
+    re.compile(r" (no|not|without|never|nor|zero) (any )?(investment|financial) advice(?= )"),
+    re.compile(
+        r" (do|does|did|will|would) not (want|need|give|provide|offer|include|ask for|seek)"
+        r"( me| us)? (any )?(investment|financial) advice(?= )"
+    ),
+    re.compile(
+        r" (don|doesn|didn|won|wouldn) t (want|need|give|provide|offer|include|ask for|seek)"
+        r"( me| us)? (any )?(investment|financial) advice(?= )"
+    ),
+    re.compile(
+        r" yatirim tavsiye(si)? (niteliginde )?"
+        r"(degil(dir)?|olmadan|vermeden|istemiyorum|icermez|icermiyor|yok)(?= )"
+    ),
+)
+
 _FOLD = str.maketrans("ıİşŞğĞüÜöÖçÇ", "iissgguuoocc")
 
 
@@ -259,8 +280,13 @@ def fold_text(text: str) -> str:
 
 
 def keyword_guard(question: str) -> str | None:
-    """Return ``ADVICE_REQUEST`` or ``PREDICTION_REQUEST`` when a guarded phrase appears."""
+    """Return ``ADVICE_REQUEST`` or ``PREDICTION_REQUEST`` when a guarded phrase appears.
+
+    A negated mention of advice (``NEGATED_ADVICE``) is blanked first, so a question that says
+    it wants no advice is not refused for saying so."""
     folded = fold_text(question)
+    for negated in NEGATED_ADVICE:
+        folded = negated.sub(" ", folded)
     if any(f" {p} " in folded for p in ADVICE_PHRASES) or any(
         r.search(folded) for r in ADVICE_PATTERNS
     ):
