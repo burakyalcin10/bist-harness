@@ -11,7 +11,7 @@ is produced by `uv run python scripts/build_submission.py` (built files are not 
 | `rag/` | Speech transcripts and reference texts, approved video list, KAP disclosure metadata, data-source notes |
 | `traces/` | Full Q&A traces of the scenario examples (descriptive demonstration, not the pre-registered test result) |
 | `reference/` | The recorded pre-registered test-period results (never re-run) and the model benchmark |
-| `data/` | The active market-data snapshot (prices, fundamentals, KAP, macro layers) and the tracked reference and speech data |
+| `code/data/`, `code/runs/` | Inside `code/` (a runnable checkout): the active market-data snapshot (prices, fundamentals, KAP, macro layers), the reference and speech data, and the study file |
 | `wsp/` | Weight-space-programming edits: side experiment, not the delivered model |
 
 Base model: Qwen/Qwen3.5-9B at the revision named in `submission.json`, downloaded from the
@@ -25,18 +25,17 @@ name or a 100.64.0.0/10 address.
 2. Build the model: download Qwen/Qwen3.5-9B at the revision in `submission.json`, apply the
    adapter in `adapter/`, export to GGUF and `ollama create bist-r16-e2 -f Modelfile`
    (steps in `code/docs/finetune.md`, section "Dışa aktarma").
-3. Point the harness at the shipped data (PowerShell, from `code/`; use absolute paths):
+3. Run from `code/` (PowerShell). The data, the snapshot and the study file are already in
+   `code/data/` and `code/runs/`, so only the model endpoint is set:
 
    ```powershell
-   $env:BIST_DATA_DIR = "<package>\data"
-   $env:BIST_STUDY_RESULTS = "<package>\reference\study-test-20261117-211858.json"
    $env:BIST_LLM_BASE_URL = "http://127.0.0.1:11434"
    $env:BIST_LLM_MODEL = "bist-r16-e2"
    uv run bist --today 2026-11-28 --ask "How did THYAO do from 2025-01-02 to 2025-06-30?"
    ```
 
    `--today 2026-11-28` matches the snapshot (prices to 13 November 2026). No network is used
-   at question time; the analysis store is created as `data/harness.sqlite`.
+   at question time; the analysis store is created as `code/data/harness.sqlite`.
 
 ## The delivered system (30 November 2026)
 

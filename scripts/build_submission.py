@@ -468,18 +468,21 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     for path in sorted(inp.traces_dir.glob("*")):
         if path.suffix == ".json" or path.name in ("summary.md", "README.md"):
             copy(path, stage, f"traces/{path.name}")
-    # data: the active snapshot and the tracked data files
+    # data: code/ becomes a runnable checkout, because the code reads its reference files and
+    # the study file from the repository root (data/reference, data/speech, runs/): the
+    # active snapshot and the tracked data files go to code/data/, the study file to code/runs/
     snapshot_id = None
     if inp.data_dir is not None:
         snapshots = Path(inp.data_dir) / "snapshots"
         snapshot_id = (snapshots / "ACTIVE").read_text(encoding="utf-8").strip()
-        copy(snapshots / "ACTIVE", stage, "data/snapshots/ACTIVE")
+        copy(snapshots / "ACTIVE", stage, f"{DATA_PREFIX}snapshots/ACTIVE")
         for path in sorted((snapshots / snapshot_id).rglob("*")):
             if path.is_file():
                 rel = path.relative_to(snapshots).as_posix()
-                copy(path, stage, f"data/snapshots/{rel}")
+                copy(path, stage, f"{DATA_PREFIX}snapshots/{rel}")
         for rel in inp.data_files:
-            copy(inp.repo / rel, stage, rel)
+            copy(inp.repo / rel, stage, f"code/{rel}")
+        _copy(Path(inp.study_file), stage, f"code/runs/{Path(inp.study_file).name}")
     if inp.check_only:
         return {}
     # wsp: listed with hashes only; the edit files are not part of the package
@@ -493,7 +496,11 @@ def _stage(stage: Path, inp: Inputs) -> dict:
         for arm in sorted(p for p in inp.wsp_dir.iterdir() if p.is_dir())
         if (arm / "edits.safetensors").is_file()
     ]
-    files = {s: _entries(stage, _section_files(stage, s)) for s in _SECTIONS}
+    sections = {s: _section_files(stage, s) for s in _SECTIONS if s != "data"}
+    shipped_data = [p for p in sections["code"] if p.startswith((DATA_PREFIX, "code/runs/"))]
+    sections["code"] = [p for p in sections["code"] if p not in set(shipped_data)]
+    sections["data"] = shipped_data
+    files = {s: _entries(stage, rels) for s, rels in sections.items()}
     adapter_sha = next(
         f["sha256"] for f in files["adapter"] if f["path"].endswith("adapter_model.safetensors")
     )
@@ -568,9 +575,10 @@ def _stage(stage: Path, inp: Inputs) -> dict:
         },
         "data": {
             "description": (
-                "The active market-data snapshot (prices, fundamentals, KAP, macro layers) and "
-                "its ACTIVE pointer, plus the tracked reference and speech data: set "
-                "BIST_DATA_DIR to this folder to answer questions offline (README.md)."
+                "Inside code/, so code/ is a runnable checkout: the active market-data snapshot "
+                "(prices, fundamentals, KAP, macro layers) and its ACTIVE pointer under "
+                "code/data/snapshots/, the tracked reference and speech data under code/data/, "
+                "and the study file under code/runs/ (README.md, 'Running from this package')."
             ),
             "snapshot_id": snapshot_id,
             "files": files["data"],
@@ -588,6 +596,7 @@ def _stage(stage: Path, inp: Inputs) -> dict:
 
 
 _SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "reference", "data")
+DATA_PREFIX = "code/data/"  # the data section lives inside the runnable code/ checkout
 
 
 def build(out: Path, inp: Inputs) -> dict:

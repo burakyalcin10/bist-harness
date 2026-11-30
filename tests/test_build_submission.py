@@ -579,27 +579,31 @@ def _data_inputs(inputs, tmp_path):
 
 
 def test_the_active_snapshot_and_tracked_data_are_shipped(inputs, tmp_path):
-    """A clean computer can answer questions from the package: the active market-data snapshot
-    (every layer), its ACTIVE pointer and the tracked data files go to data/."""
+    """A clean computer can answer questions from the package: code/ is a runnable checkout
+    holding the active snapshot (every layer), its ACTIVE pointer and the tracked data files
+    under code/data/, and the study file under code/runs/ (the code reads them from its root)."""
     _data_inputs(inputs, tmp_path)
     out = tmp_path / "submission"
     m = bs.build(out, inputs)
-    assert (out / "data/snapshots/ACTIVE").read_text(encoding="utf-8").strip() == "20261117-0722"
-    assert (out / "data/snapshots/20261117-0722/THYAO.parquet").read_bytes() == b"\x00prices"
-    assert (out / "data/snapshots/20261117-0722/macro/policy.parquet").is_file()
-    assert (out / "data/reference/universe.csv").is_file()
-    assert not (out / "data/snapshots/old-snapshot").exists()
-    assert not (out / "data/cache").exists()
+    code = out / "code"
+    assert (code / "data/snapshots/ACTIVE").read_text(encoding="utf-8").strip() == "20261117-0722"
+    assert (code / "data/snapshots/20261117-0722/THYAO.parquet").read_bytes() == b"\x00prices"
+    assert (code / "data/snapshots/20261117-0722/macro/policy.parquet").is_file()
+    assert (code / "data/reference/universe.csv").is_file()
+    assert (code / "runs" / inputs.study_file.name).read_text(encoding="utf-8") == STUDY_TEXT
+    assert not (code / "data/snapshots/old-snapshot").exists()
+    assert not (code / "data/cache").exists()
     assert m["data"]["snapshot_id"] == "20261117-0722"
     paths = [f["path"] for f in m["data"]["files"]]
-    assert "data/snapshots/20261117-0722/THYAO.parquet" in paths
-    assert "data/snapshots/ACTIVE" in paths
+    assert "code/data/snapshots/20261117-0722/THYAO.parquet" in paths
+    assert "code/data/snapshots/ACTIVE" in paths
+    assert not any(f["path"].startswith("code/data/") for f in m["code"]["files"])
 
 
 def test_without_a_data_dir_the_package_has_no_data_section(inputs, tmp_path):
     m = bs.build(tmp_path / "submission", inputs)
     assert m["data"]["files"] == [] and m["data"]["snapshot_id"] is None
-    assert not (tmp_path / "submission" / "data").exists()
+    assert not (tmp_path / "submission" / "code" / "data").exists()
 
 
 def test_no_shipped_code_file_holds_the_tailnet_suffix():
