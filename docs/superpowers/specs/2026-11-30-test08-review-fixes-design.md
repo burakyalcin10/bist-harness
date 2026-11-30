@@ -98,7 +98,9 @@ fell back to `harness`. The de-duplication is inverted: the **body of the answer
 model's validated text**. The harness adds only the frame — before it the opening line
 (file, SHA-256, not re-run or optimised); after it a "Not covered by the model's text"
 block with the committed study items whose labels the model's text did not cite (so every
-item still appears once), then the universe-wide line, the stock line and the disclaimer.
+item still appears once), then a "Study file notes" block (benchmark, signals versus
+trades, any "not recorded in the study file" lines — harness text, no new numbers), then the
+universe-wide line, the stock line and the disclaimer.
 `answer_by` = `harness+model` whenever model text is shown. If the explanation is rejected
 or fails, the harness sections stand as now with the no-interpretation line (`harness`).
 
