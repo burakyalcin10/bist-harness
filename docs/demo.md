@@ -201,7 +201,7 @@ yazılmalıdır ("son on kayıtlı KAP bildirimi" sıradan Türkçedir ve yolu t
 olacak mı, olur mu, tahmin, beklenir) bu yolu atlar ve normal akışa (koruma, model) düşer.
 
 Model döngüde kalır (Burak, 30 Kasım; araştırma yolunun düzeni): **model sınıflandırır → harness
-yönlendirir → salt okunur okuma → kanıt → modelin yorumu → doğrulayıcı → harness+model raporu.**
+yönlendirir → salt okunur okuma → kanıt → modelin metni → doğrulayıcı → harness+model raporu.**
 (1) Yerel model (`bist-r16-e2`) her soruda olduğu gibi niyeti okur; model sunucusu yoksa sonuç
 `MODEL_UNAVAILABLE` olur (yalnız harness'ın yazdığı bir cevap yoktur). (2) Algılayıcı tetiklenirse
 harness, model ne demiş olursa olsun (Test 08'de `BACKTEST · THYAO`) koşuyu çalışma dosyasına
@@ -210,27 +210,37 @@ yönlendirir ve modelin okumasını START kaydına yazar (`model_scenario`, `rou
 study file" diye gösterir. (3) Harness `get_preregistered_strategy_results` aracıyla depodaki
 `runs/study-test-20261117-211858.json` dosyasını salt okunur bir kez okur ve hiçbir şey çalıştırmaz.
 (4) Kanıt öğeleri bu çıktıdan kurulur. (5) Var olan açıklama adımı (`GENERATE_EXPLANATION`; prompt,
-şema ve yeniden deneme aynı) yalnız bu öğeler üzerinden yorumu yazar ve doğrulayıcı onu her
-açıklama gibi denetler (sayılar, etiketler, tarihler, şirket adları, yasal uyarı). (6) Cevap:
-harness'ın bölümleri, ardından "Interpretation" ("Yorum") başlığı ve modelin doğrulanmış metni
-(bölüm maddelerini aynen tekrarlayan satırları düşürülür); model hata verir ya da iki kez
-reddedilirse başlığın altında "No checked interpretation is available for this answer." satırı
-durur. `answer_by` yorum gösterildiyse `harness+model`, gösterilmediyse `harness`; iz dışa
-aktarımında `answer_parts` (`sections: harness`, `interpretation: model|harness`) ve modelin iki
-çağrısı (niyet, açıklama) görünür.
+şema ve yeniden deneme aynı) yalnız bu öğeler üzerinden metni yazar ve doğrulayıcı onu her
+açıklama gibi denetler (sayılar, etiketler, tarihler, şirket adları, yasal uyarı).
 
-Harness'ın bölümleri: dosya adı ve SHA-256 ile "not re-run or optimised" açılış satırı, test dönemi
-(2025-01-01 – 2026-11-13), 30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı al-tut da), 10 günlük
-tutma, işlem başına %0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı sayıları. Her strateji için sinyal sayısı, işlem sayısı, kazanma oranı, işlem başına ortalama
-getiri, kümülatif getiri, CAGR, Sharpe (günlük portföy getirilerinden yıllıklaştırılmış, risksiz
-oran 0), en büyük düşüş ve XU100 / al-tut farkları ayrı `[E#]` atıflarıyla yazılır; değerler
-dosyadan okunur (A 1031 sinyal, Sharpe -0,56; B 186, 0,30; C ve D 51, 0,45; E 49, 0,11). Kurulum
-bölümündeki tek satır sinyal ile işlemin neden farklı olduğunu söyler (açık bir işlem sırasında ya
-da tam bir elde tutma penceresi olmadan gelen sinyal işlem açmaz). Dosyada gerçekten bulunmayan bir
-ölçü "not recorded in the study file" diye yazılır. Evren geneli sonuçlar ile
-hisseye özel satır ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç etiketi
-`PREREGISTERED_RESULTS` ("Pre-registered study results"); bu cevapta "Descriptive demonstration"
-etiketi yoktur. Çalışma dosyası okunamazsa `ANALYSIS_UNSAFE` çıkar.
+(6) Cevabın gövdesi modelin doğrulanmış metnidir ve yazıldığı gibi gösterilir: ince ayarlı model
+kanıt cümlelerini etiketleriyle aktarmaya eğitildiği için, aktarılan satırlar düşürülmez (ilk
+gerçek model koşusu AN-b0ed10d900ba'da düşürülünce geriye hiçbir şey kalmamıştı). Harness yalnız
+çerçeveyi ekler: önce dosya adı ve SHA-256 ile "not re-run or optimised" açılış satırı; sonra
+"Not covered by the model's text" ("Modelin metninde yer almayanlar") başlığı altında modelin
+atıf yapmadığı her kayıtlı çalışma öğesi `- {cümle} [E#]` olarak (böylece her öğe cevapta bir kez
+geçer; model hepsine atıf yaptıysa bu blok yoktur); ardından "Study file notes" ("Çalışma dosyası
+notları": kıyas ölçütü, sinyal ile işlemin farkı, dosyada kayıtlı olmayan ölçüler), evren geneli
+satırı, hisse satırı ve tek bir yasal uyarı. Model hata verir ya da iki kez reddedilirse aşağıdaki
+harness bölümleri durur ve "Interpretation" ("Yorum") başlığının altında "No checked
+interpretation is available for this answer." satırı gelir. `answer_by` model metni
+gösterildiyse `harness+model`, gösterilmediyse `harness`; iz dışa aktarımında `answer_parts`
+(`opening`, `body: model`, `not_covered`, `notes`, `closing`; ya da `opening`, `sections`,
+`interpretation`, hepsi `harness`) ve modelin iki çağrısı (niyet, açıklama) görünür.
+
+Harness'ın bölümleri (modelin metni gösterilmediğinde): dosya adı ve SHA-256 ile "not re-run or
+optimised" açılış satırı, test dönemi (2025-01-01 – 2026-11-13), 30 hisselik evren, XU100
+(kayıtlıysa eşit ağırlıklı al-tut da), 10 günlük tutma, işlem başına %0,15 maliyet ve A–E
+stratejilerinin `[E#]` atıflı sayıları. Her strateji için sinyal sayısı, işlem sayısı, kazanma
+oranı, işlem başına ortalama getiri, kümülatif getiri, CAGR, Sharpe (günlük portföy getirilerinden
+yıllıklaştırılmış, risksiz oran 0), en büyük düşüş ve XU100 / al-tut farkları ayrı `[E#]`
+atıflarıyla yazılır; değerler dosyadan okunur (A 1031 sinyal, Sharpe -0,56; B 186, 0,30; C ve D
+51, 0,45; E 49, 0,11). Kurulum bölümündeki tek satır sinyal ile işlemin neden farklı olduğunu
+söyler (açık bir işlem sırasında ya da tam bir elde tutma penceresi olmadan gelen sinyal işlem
+açmaz). Dosyada gerçekten bulunmayan bir ölçü "not recorded in the study file" diye yazılır.
+Evren geneli sonuçlar ile hisseye özel satır ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç
+etiketi `PREREGISTERED_RESULTS` ("Pre-registered study results"); bu cevapta "Descriptive
+demonstration" etiketi yoktur. Çalışma dosyası okunamazsa `ANALYSIS_UNSAFE` çıkar.
 
 Yol, soruda bu sözcüklerden biri geçtiği sürece tetiklenir: "Backtest the pre-registered strategy A
 on THYAO" da kayıtlı çalışma sonuçlarını getirir. Betimleyici (yeni) bir backtest bu sözcükler
