@@ -40,7 +40,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 LARGE_BYTES = 10 * 1024 * 1024
-CODE_PATHS = ["src", "scripts", "configs", "pyproject.toml", "uv.lock", "README.md", "docs/demo.md"]
+CODE_PATHS = [
+    "src",
+    "scripts",
+    "configs",
+    "pyproject.toml",
+    "uv.lock",
+    "README.md",
+    "docs/demo.md",
+    "docs/finetune.md",  # how the adapter becomes an Ollama model (export steps)
+]
 BINARY_SUFFIXES = {".safetensors", ".parquet", ".sqlite", ".npy", ".bin", ".gguf"}
 IPV4 = re.compile(r"(?<!\d)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)")
 _AFTER_LONGER = re.compile(r"\.\d")  # a fifth dotted part: a version, not an address
@@ -101,6 +110,11 @@ class Inputs:
     check_only: bool = False
     dirty_files: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    # data/: the active market-data snapshot (every layer) and its ACTIVE pointer from
+    # ``data_dir``, plus the tracked data files (repo-relative ``data/...``), so the package
+    # answers questions on a clean computer; the raw caches are never shipped
+    data_dir: Path | None = None
+    data_files: list[str] = field(default_factory=list)
 
 
 def _sha256(path: Path) -> str:
@@ -136,6 +150,19 @@ def _entries(stage: Path, rels: list[str]) -> list[dict]:
 def _section_files(stage: Path, prefix: str) -> list[str]:
     base = stage / prefix
     return [p.relative_to(stage).as_posix() for p in base.rglob("*") if p.is_file()]
+
+
+def _git_data_files(repo: Path) -> list[str]:
+    """The tracked files under data/ (reference, speech, demo, examples), repo-relative."""
+    done = subprocess.run(
+        ["git", "ls-files", "--", "data"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return [line for line in done.stdout.splitlines() if line.strip()]
 
 
 def _git_code_files(repo: Path) -> list[str]:
@@ -441,6 +468,18 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     for path in sorted(inp.traces_dir.glob("*")):
         if path.suffix == ".json" or path.name in ("summary.md", "README.md"):
             copy(path, stage, f"traces/{path.name}")
+    # data: the active snapshot and the tracked data files
+    snapshot_id = None
+    if inp.data_dir is not None:
+        snapshots = Path(inp.data_dir) / "snapshots"
+        snapshot_id = (snapshots / "ACTIVE").read_text(encoding="utf-8").strip()
+        copy(snapshots / "ACTIVE", stage, "data/snapshots/ACTIVE")
+        for path in sorted((snapshots / snapshot_id).rglob("*")):
+            if path.is_file():
+                rel = path.relative_to(snapshots).as_posix()
+                copy(path, stage, f"data/snapshots/{rel}")
+        for rel in inp.data_files:
+            copy(inp.repo / rel, stage, rel)
     if inp.check_only:
         return {}
     # wsp: listed with hashes only; the edit files are not part of the package
@@ -527,6 +566,15 @@ def _stage(stage: Path, inp: Inputs) -> dict:
             ),
             "files": files["reference"],
         },
+        "data": {
+            "description": (
+                "The active market-data snapshot (prices, fundamentals, KAP, macro layers) and "
+                "its ACTIVE pointer, plus the tracked reference and speech data: set "
+                "BIST_DATA_DIR to this folder to answer questions offline (README.md)."
+            ),
+            "snapshot_id": snapshot_id,
+            "files": files["data"],
+        },
         "wsp": {
             "label": WSP_LABEL,
             "description": "Weight-space-programming arms of the side experiment.",
@@ -539,7 +587,7 @@ def _stage(stage: Path, inp: Inputs) -> dict:
     }
 
 
-_SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "reference")
+_SECTIONS = ("code", "finetune", "adapter", "rag", "traces", "reference", "data")
 
 
 def build(out: Path, inp: Inputs) -> dict:
@@ -673,6 +721,8 @@ def main(argv: list[str] | None = None) -> int:
         allow_dirty=args.allow_dirty,
         dirty_files=dirty_code_files(ROOT),
         check_only=args.check_only,
+        data_dir=Path(settings.data_dir),
+        data_files=_git_data_files(ROOT),
     )
     try:
         manifest = build(args.out, inp)

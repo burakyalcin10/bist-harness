@@ -564,6 +564,44 @@ def test_benchmark_docs_optional(inputs, tmp_path):
     assert not any(p.endswith((".md", ".html")) for p in paths)
 
 
+def _data_inputs(inputs, tmp_path):
+    data = tmp_path / "data"
+    _w(data / "snapshots/ACTIVE", "20261117-0722\n")
+    _w(data / "snapshots/20261117-0722/THYAO.parquet", b"\x00prices")
+    _w(data / "snapshots/20261117-0722/macro/policy.parquet", b"\x00macro")
+    _w(data / "snapshots/20261117-0722/manifest.json", "{}")
+    _w(data / "snapshots/old-snapshot/X.parquet", b"\x00old")  # not the active one
+    _w(data / "cache/kap_reports/r.pdf", b"%PDF raw")  # the raw cache is never shipped
+    _w(inputs.repo / "data/reference/universe.csv", "ticker\nTHYAO\n")  # tracked: in the repo
+    inputs.data_dir = data
+    inputs.data_files = ["data/reference/universe.csv"]
+    return data
+
+
+def test_the_active_snapshot_and_tracked_data_are_shipped(inputs, tmp_path):
+    """A clean computer can answer questions from the package: the active market-data snapshot
+    (every layer), its ACTIVE pointer and the tracked data files go to data/."""
+    _data_inputs(inputs, tmp_path)
+    out = tmp_path / "submission"
+    m = bs.build(out, inputs)
+    assert (out / "data/snapshots/ACTIVE").read_text(encoding="utf-8").strip() == "20261117-0722"
+    assert (out / "data/snapshots/20261117-0722/THYAO.parquet").read_bytes() == b"\x00prices"
+    assert (out / "data/snapshots/20261117-0722/macro/policy.parquet").is_file()
+    assert (out / "data/reference/universe.csv").is_file()
+    assert not (out / "data/snapshots/old-snapshot").exists()
+    assert not (out / "data/cache").exists()
+    assert m["data"]["snapshot_id"] == "20261117-0722"
+    paths = [f["path"] for f in m["data"]["files"]]
+    assert "data/snapshots/20261117-0722/THYAO.parquet" in paths
+    assert "data/snapshots/ACTIVE" in paths
+
+
+def test_without_a_data_dir_the_package_has_no_data_section(inputs, tmp_path):
+    m = bs.build(tmp_path / "submission", inputs)
+    assert m["data"]["files"] == [] and m["data"]["snapshot_id"] is None
+    assert not (tmp_path / "submission" / "data").exists()
+
+
 def test_no_shipped_code_file_holds_the_tailnet_suffix():
     """Every file the submission copies as code (``CODE_PATHS``: src/, scripts/, ...) is free
     of the tailnet suffix, which the address scan refuses; code that checks for it builds the

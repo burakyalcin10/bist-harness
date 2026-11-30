@@ -11,12 +11,32 @@ is produced by `uv run python scripts/build_submission.py` (built files are not 
 | `rag/` | Speech transcripts and reference texts, approved video list, KAP disclosure metadata, data-source notes |
 | `traces/` | Full Q&A traces of the scenario examples (descriptive demonstration, not the pre-registered test result) |
 | `reference/` | The recorded pre-registered test-period results (never re-run) and the model benchmark |
+| `data/` | The active market-data snapshot (prices, fundamentals, KAP, macro layers) and the tracked reference and speech data |
 | `wsp/` | Weight-space-programming edits: side experiment, not the delivered model |
 
 Base model: Qwen/Qwen3.5-9B at the revision named in `submission.json`, downloaded from the
 source listed there. The adapter's SHA-256 is in `submission.json` under `adapter`.
 The build refuses to finish if any text file holds the model endpoint address, a tailnet
 name or a 100.64.0.0/10 address.
+
+## Running from this package (offline after setup)
+
+1. Install [uv](https://docs.astral.sh/uv/) and Ollama. In `code/`: `uv sync`.
+2. Build the model: download Qwen/Qwen3.5-9B at the revision in `submission.json`, apply the
+   adapter in `adapter/`, export to GGUF and `ollama create bist-r16-e2 -f Modelfile`
+   (steps in `code/docs/finetune.md`, section "Dışa aktarma").
+3. Point the harness at the shipped data (PowerShell, from `code/`; use absolute paths):
+
+   ```powershell
+   $env:BIST_DATA_DIR = "<package>\data"
+   $env:BIST_STUDY_RESULTS = "<package>\reference\study-test-20261117-211858.json"
+   $env:BIST_LLM_BASE_URL = "http://127.0.0.1:11434"
+   $env:BIST_LLM_MODEL = "bist-r16-e2"
+   uv run bist --today 2026-11-28 --ask "How did THYAO do from 2025-01-02 to 2025-06-30?"
+   ```
+
+   `--today 2026-11-28` matches the snapshot (prices to 13 November 2026). No network is used
+   at question time; the analysis store is created as `data/harness.sqlite`.
 
 ## The delivered system (30 November 2026)
 
