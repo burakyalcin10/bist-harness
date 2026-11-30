@@ -203,9 +203,13 @@ mu, tahmin, beklenir) bu yolu atlar ve normal akışa (koruma, model) düşer. H
 dosyasını salt okunur bir kez okur, hiçbir şey çalıştırmaz ve cevabı kendisi yazar: dosya adı ve
 SHA-256, test dönemi (2025-01-01 – 2026-11-13), 30 hisselik evren, XU100 (kayıtlıysa eşit ağırlıklı
 al-tut da), 10 günlük tutma, işlem başına %0,15 maliyet ve A–E stratejilerinin `[E#]` atıflı
-sayıları. Çalışma sinyal sayısını değil işlemleri kaydeder ("Number of signals: not recorded in the
-study file; it records trades (a signal during an open trade, or without a full holding window,
-opens none)."); Sharpe da kayıtlı değildir ve bir kez öyle yazılır. Evren geneli sonuçlar ile
+sayıları. Her strateji için sinyal sayısı, işlem sayısı, kazanma oranı, işlem başına ortalama
+getiri, kümülatif getiri, CAGR, Sharpe (günlük portföy getirilerinden yıllıklaştırılmış, risksiz
+oran 0), en büyük düşüş ve XU100 / al-tut farkları ayrı `[E#]` atıflarıyla yazılır; değerler
+dosyadan okunur (A 1031 sinyal, Sharpe -0,56; B 186, 0,30; C ve D 51, 0,45; E 49, 0,11). Kurulum
+bölümündeki tek satır sinyal ile işlemin neden farklı olduğunu söyler (açık bir işlem sırasında ya
+da tam bir elde tutma penceresi olmadan gelen sinyal işlem açmaz). Dosyada gerçekten bulunmayan bir
+ölçü "not recorded in the study file" diye yazılır. Evren geneli sonuçlar ile
 hisseye özel satır ayrıdır: hisse için kayıtlı bir sonuç yoktur. Sonuç etiketi
 `PREREGISTERED_RESULTS` ("Pre-registered study results"); bu cevapta "Descriptive demonstration"
 etiketi yoktur. Çalışma dosyası okunamazsa `ANALYSIS_UNSAFE` çıkar.

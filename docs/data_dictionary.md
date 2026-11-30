@@ -234,6 +234,22 @@ produced the signal.
 | `flags` | `FEW_TRADES` (fewer than 5), `NEGATIVE_AFTER_COST` (mean trade return at or below 0), `UNDERPERFORMS_<BENCHMARK>` | — |
 | `trade_sample` | The 12 latest trades: `signal_date`, `entry_date`, `exit_date`, `info_date` (date of the latest information the signal used; never after `signal_date`), `entry_price`, `exit_price`, `return_pct` | — |
 
+### Recorded study results — `get_preregistered_strategy_results` (harness only)
+
+A read-only view of the committed test-period file (`runs/study-test-*.json`, or
+`BIST_STUDY_RESULTS`); not an MCP tool and not in `TOOL_SCHEMAS`. Nothing is run or computed:
+every value is copied from the file, and a value the file does not hold is left out.
+
+| Name | Definition | Unit |
+| --- | --- | --- |
+| `source_file`, `sha256` | Name of the study file and the SHA-256 of its bytes | — |
+| `start`, `end` | Test period of the recorded run | date |
+| `universe_size` | Number of stocks each strategy was run on (universe-wide, `universe_wide` true) | count |
+| `holding_days`, `cost_per_side_pct` | As in `run_backtest` | days / % |
+| `strategies` | One row per strategy: `strategy`, `rule` and the recorded `trades`, `win_rate_pct`, `average_trade_return_pct`, `cumulative_return_pct`, `max_drawdown_pct`, `benchmark_xu100_return_pct`, `excess_vs_xu100_pct`, `benchmark_buy_and_hold_return_pct`, `excess_vs_buy_and_hold_pct` (definitions above) | — |
+| `signals`, `cagr_pct`, `sharpe` (in each `strategies` row) | The file's signal count, CAGR and Sharpe ratio (definitions above; Sharpe annualised from daily portfolio returns). Added after the result id (not part of it), so earlier recorded runs keep their id; only the pre-registered answer cites them | count / % a year / ratio |
+| `warnings` | Each recorded caveat, prefixed with its strategy code | — |
+
 ## 11. Macro layer — `get_macro_context`
 
 Produced by `data/macro.py` and `tools/macro.py`. Sources and publication rules are in
