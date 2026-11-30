@@ -78,7 +78,7 @@ Requirements: answer-page spec Goals 2–5 and Settled 3, 4, 8. Tests: colour TT
 - [ ] Write the docs (Turkish, style of K-157/K-158; K-160 quotes the review question and lists what changed and what did not — the study file and test period untouched).
 - [ ] Full suite `uv run pytest -q` → 0 failures; `uv run ruff check . && uv run ruff format --check .`; tailnet-suffix scan clean.
 - [ ] Commit `docs: Test 08 fixes and the CLI answer page (K-159, K-160)`; `uv run python scripts/build_submission.py` → "address scan: passed", clean tree.
-- [ ] Controller: ask the exact Test 08 question once through `bist --ask` (the route itself makes no model call, so it reads only the committed file) and open its answer page in the browser; ask Burak to Ctrl+click one `[E#]` badge in Windows Terminal to confirm the redirect keeps the card.
+- [ ] Controller: ask the exact Test 08 question once through `bist --ask` against the real model (the model classifies and writes the body; the harness routes and reads only the committed file) and open its answer page in the browser; ask Burak to Ctrl+click one `[E#]` badge in Windows Terminal to confirm the redirect keeps the card.
 
 ### Task 7: The model stays in the loop on the pre-registered route (spec "Part 1 revision")
 
