@@ -18,6 +18,7 @@ from bist_harness.harness.machine import (
     OUT_OF_SCOPE,
     PREREGISTERED_RESULTS,
     REFUSED_ADVICE,
+    SYSTEM_ROUTED,
     is_informational,
     is_preregistered,
     question_scenario,
@@ -431,6 +432,14 @@ def _notices(
                 "text": "This is a request for advice or a prediction; the system ran no analysis. "
                 "It reports past data only and does not say what to buy or where a price is "
                 "going.",
+            }
+        )
+    elif outcome == OUT_OF_SCOPE and _detail(analysis, "START").get("routed") == SYSTEM_ROUTED:
+        notices.append(
+            {
+                "kind": "guarded",
+                "text": "This is a question about the system itself; no analysis was run. The "
+                "answer says where earlier analyses are replayed and traced.",
             }
         )
     elif outcome == OUT_OF_SCOPE:

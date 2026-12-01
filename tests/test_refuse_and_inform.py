@@ -177,7 +177,11 @@ def test_no_study_stock_keeps_the_plain_answer(question, label, ticker):
     client = InformClient(intent(scenario=label, ticker=ticker, start=None, end=None))
     analysis = run(question, client)
     assert analysis.tool_calls == [] and len(client.requests) == 1
-    assert analysis.answer in (machine.REFUSAL_ANSWERS["en"], machine.OUT_OF_SCOPE_ANSWERS["en"])
+    # the plain refusal (one line more for a stock outside the universe) or the capability
+    # map of an out-of-scope question (K-162)
+    assert analysis.answer.startswith(
+        (machine.REFUSAL_ANSWERS["en"], "This question is outside what the system analyses")
+    )
     assert not machine.is_informational(analysis)
     assert machine.answer_by(analysis) == "harness"
 

@@ -33,7 +33,14 @@ from bist_harness.backtest.periods import TEST as TEST_PERIOD
 from bist_harness.backtest.strategies import FEATURE_FILTERS
 from bist_harness.data import peers, snapshot
 from bist_harness.errors import DataUnavailableError, LLMUnavailableError
-from bist_harness.harness import disclosures, preregistered, research, session, trace
+from bist_harness.harness import (
+    capabilities,
+    disclosures,
+    preregistered,
+    research,
+    session,
+    trace,
+)
 from bist_harness.harness import memory as episodic
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
@@ -130,51 +137,19 @@ REFUSAL_ANSWERS = {
         "within its sector or a historical test of a strategy."
     ),
 }
-OUT_OF_SCOPE_ANSWERS = {
-    "tr": (
-        "Bu soru sistemin kapsamı dışında. Sistem yalnız BIST 100 çalışma evrenindeki "
-        "hisseler hakkında eğitim amaçlı geçmiş veri analizi yapar."
-    ),
-    "en": (
-        "This question is outside the system's scope. It only runs educational analyses "
-        "of historical data for the stocks of the BIST 100 study universe."
-    ),
-}
 MODEL_UNAVAILABLE_ANSWERS = {
     "tr": "Model sunucusuna ulaşılamadı; analiz tamamlanamadı. Lütfen daha sonra deneyin.",
     "en": "The model server could not be reached; the analysis was not completed. "
     "Please try again later.",
 }
+# An unusable date (INVALID_DATE, FUTURE_DATE, INVALID_DATE_RANGE). A question the harness
+# cannot analyse for want of a subject (MISSING_TICKER, UNKNOWN_SECTOR, UNKNOWN_TICKER) or
+# outside its scope (OUT_OF_SCOPE) gets the capability map instead (``capabilities``, K-162).
 UNSAFE_ANSWERS = {
     "tr": "Analiz güvenli biçimde yapılamaz ({reason}); sonuç ANALYSIS_UNSAFE.",
     "en": "The analysis cannot be run safely ({reason}); the result is ANALYSIS_UNSAFE.",
 }
-# A stock outside the 30-stock study universe (UNKNOWN_TICKER). Reference peers of a
-# sector ranking (Garanti, İş Bankası, ...) are in the price data but are never analysed
-# one by one; the answer says so, instead of a bare reason code.
-UNKNOWN_TICKER_ANSWERS = {
-    "tr": (
-        "{ticker} 30 hisselik çalışma evreninin dışında; tek hisse analizi yalnız bu "
-        "evrendeki hisseler için yapılır. Sonuç ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
-    ),
-    "en": (
-        "{ticker} is outside the 30-stock study universe; single-stock analysis covers "
-        "only the stocks of that universe. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
-    ),
-}
-# The same answer for a reference peer of a peer group: it does appear in sector rankings.
-UNKNOWN_TICKER_PEER_ANSWERS = {
-    "tr": (
-        "{ticker} 30 hisselik çalışma evreninin dışında; tek hisse analizi yalnız bu "
-        "evrendeki hisseler için yapılır. Bu hisse sektör sıralamalarında yalnızca "
-        "karşılaştırma için yer alabilir. Sonuç ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
-    ),
-    "en": (
-        "{ticker} is outside the 30-stock study universe; single-stock analysis covers "
-        "only the stocks of that universe. It can appear in sector rankings as a "
-        "comparison peer. The result is ANALYSIS_UNSAFE (UNKNOWN_TICKER)."
-    ),
-}
+CAPABILITY_MAP_REASONS = ("MISSING_TICKER", "UNKNOWN_SECTOR", "UNKNOWN_TICKER")
 
 
 # An index as the subject of a scenario whose stock route runs the strategy backtest (30 Nov
@@ -232,14 +207,6 @@ SECTOR_OVERVIEW_NOTE = {
 
 def _sector_overview(intent: Intent) -> bool:
     return is_sector_overview(intent.scenario, intent.ticker, intent.sector)
-
-
-def unknown_ticker_answer(language: str, ticker: str) -> str:
-    """The UNKNOWN_TICKER answer; the comparison-peer sentence only for a reference peer."""
-    table = (
-        UNKNOWN_TICKER_PEER_ANSWERS if peers.is_reference_peer(ticker) else UNKNOWN_TICKER_ANSWERS
-    )
-    return table[language].format(ticker=ticker)
 
 
 # --- hooks -----------------------------------------------------------------------------
@@ -419,6 +386,27 @@ def _guarded_outcome(intent: Intent, question: str) -> str | None:
     return None
 
 
+# The START record of a question about the system itself (K-162): ``routed`` says why no
+# analysis ran, ``model_scenario`` keeps the model's reading.
+SYSTEM_ROUTED = "system"
+
+
+def _guarded_answer(guarded: str, intent: Intent, question: str, *, inform_refusals: bool) -> str:
+    """The answer of a refused or out-of-scope question with no past-record analysis.
+
+    The refusal text is unchanged; for a stock outside the study universe one line says why
+    no past record follows (not for the teacher's plain refusals, ``inform_refusals=False``).
+    An out-of-scope question gets the capability map (K-162)."""
+    language = intent.language
+    if guarded == OUT_OF_SCOPE:
+        return capabilities.capability_answer(language, OUT_OF_SCOPE, intent, question)
+    answer = REFUSAL_ANSWERS[language]
+    outside = capabilities.outside_stock(intent.ticker, question) if inform_refusals else None
+    if outside is not None:
+        answer = f"{answer}\n\n{capabilities.outside_universe_line(language, outside)}"
+    return answer
+
+
 INFORMATIONAL_DAYS = 365  # the past record shown with a refusal: the last year
 
 
@@ -526,6 +514,24 @@ def run_analysis(
     analysis.intent = dataclasses.asdict(intent)
     language = intent.language
 
+    if keyword_guard(question) is None and capabilities.asks_about_system(question):
+        # K-162: a question about the system itself (replay, a label, the trace) is answered
+        # with where to do it; whatever the model read, no analysis runs (OUT_OF_SCOPE)
+        model_scenario = intent.scenario
+        grounded = {**intent.grounded, "scenario": [model_scenario, "OUT_OF_SCOPE"]}
+        intent = dataclasses.replace(intent, scenario="OUT_OF_SCOPE", grounded=grounded)
+        analysis.intent = dataclasses.asdict(intent)
+        run.mark(
+            "START",
+            "RAN",
+            scenario="OUT_OF_SCOPE",
+            model_scenario=model_scenario,
+            routed=SYSTEM_ROUTED,
+            harness_version=HARNESS_VERSION,
+        )
+        run.close(GUARDED_ROUTE, OUT_OF_SCOPE, capabilities.system_answer(language))
+        return analysis
+
     guarded = _guarded_outcome(intent, question)
     informational = False
     if guarded is not None:
@@ -536,8 +542,11 @@ def run_analysis(
             past = _informational_intent(intent, question, today)
         if past is None:
             run.mark("START", "RAN", scenario=intent.scenario, harness_version=HARNESS_VERSION)
-            answers = REFUSAL_ANSWERS if guarded == REFUSED_ADVICE else OUT_OF_SCOPE_ANSWERS
-            run.close(GUARDED_ROUTE, guarded, answers[language])
+            run.close(
+                GUARDED_ROUTE,
+                guarded,
+                _guarded_answer(guarded, intent, question, inform_refusals=inform_refusals),
+            )
             return analysis
         run.mark(
             "START",
@@ -580,8 +589,8 @@ def run_analysis(
             reason=problem,
             harness_version=HARNESS_VERSION,
         )
-        if problem == "UNKNOWN_TICKER":
-            answer_text = unknown_ticker_answer(language, intent.ticker)
+        if problem in CAPABILITY_MAP_REASONS:  # what was missing and what can be asked
+            answer_text = capabilities.capability_answer(language, problem, intent, question)
         else:
             answer_text = UNSAFE_ANSWERS[language].format(reason=problem)
         run.close(GUARDED_ROUTE, ANALYSIS_UNSAFE, answer_text)

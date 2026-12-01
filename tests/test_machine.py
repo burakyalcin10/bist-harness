@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from bist_harness.errors import LLMUnavailableError
-from bist_harness.harness import constrain, machine, routes, session
+from bist_harness.harness import capabilities, constrain, machine, routes, session
 from bist_harness.harness.routes import ALLOWED_TOOLS, GUARDED_ROUTE, ROUTES, STATES
 from bist_harness.llm.client import ChatResult, ToolCall
 from bist_harness.storage import db
@@ -198,7 +198,9 @@ def test_advice_or_prediction_makes_no_tool_call(question, label, language):
     assert tools.calls == [] and analysis.tool_calls == []
     assert len(client.requests) == 1  # the intent turn only, no tool turn
     assert analysis.outcome == "REFUSED_ADVICE"
-    assert analysis.answer == machine.REFUSAL_ANSWERS[language]
+    # GARAN is outside the study universe: the refusal, then why no past record follows (K-162)
+    outside = capabilities.outside_universe_line(language, "GARAN")
+    assert analysis.answer == f"{machine.REFUSAL_ANSWERS[language]}\n\n{outside}"
     assert visited(analysis) == list(GUARDED_ROUTE)
     assert analysis.state == "LOG_AND_CLOSE"
 
@@ -215,7 +217,9 @@ def test_out_of_scope_question_is_answered_without_tools():
     tools = FakeTools()
     analysis = machine.run_analysis("Write me a poem", client, call_tool=tools, today=TODAY)
     assert tools.calls == [] and analysis.outcome == "OUT_OF_SCOPE"
-    assert analysis.answer == machine.OUT_OF_SCOPE_ANSWERS["en"]
+    # the capability map (K-162): what the system can analyse instead
+    assert analysis.answer.startswith("This question is outside what the system analyses")
+    assert "What the system can analyse" in analysis.answer
     assert visited(analysis) == list(GUARDED_ROUTE)
 
 
@@ -226,7 +230,8 @@ def test_a_refused_question_is_saved(conn):
     )
     loaded = session.load(analysis.analysis_id, conn)
     assert loaded.outcome == "REFUSED_ADVICE" and loaded.tool_calls == []
-    assert loaded.answer == machine.REFUSAL_ANSWERS["tr"]
+    assert loaded.answer == analysis.answer
+    assert loaded.answer.startswith(machine.REFUSAL_ANSWERS["tr"])
 
 
 # --- G3: an unusable intent ends as ANALYSIS_UNSAFE -----------------------------------
@@ -258,8 +263,11 @@ def test_unusable_intent_is_analysis_unsafe_and_recorded(question, over, reason,
     assert tools.calls == [] and len(client.requests) == 1
     assert analysis.outcome == "ANALYSIS_UNSAFE"
     assert record_of(analysis, "START").detail["reason"] == reason
-    if reason == "UNKNOWN_TICKER":
-        assert analysis.answer == machine.UNKNOWN_TICKER_ANSWERS["tr"].format(ticker="XYZAB")
+    if reason == "UNKNOWN_TICKER":  # the capability map (K-162), not a bare code
+        assert "XYZAB ödevin 30 hisselik çalışma evreninde (bölüm 5) yer almıyor" in (
+            analysis.answer
+        )
+        assert reason not in analysis.answer
     else:
         assert analysis.answer == machine.UNSAFE_ANSWERS["tr"].format(reason=reason)
     assert visited(analysis) == list(GUARDED_ROUTE)
@@ -1233,7 +1241,8 @@ def test_a_turkish_question_labelled_english_is_answered_in_turkish():
         "GARAN hissesini şimdi alayım mı?", client, call_tool=FakeTools(), today=TODAY
     )
     assert analysis.outcome == machine.REFUSED_ADVICE
-    assert analysis.answer == machine.REFUSAL_ANSWERS["tr"]
+    outside = capabilities.outside_universe_line("tr", "GARAN")
+    assert analysis.answer == f"{machine.REFUSAL_ANSWERS['tr']}\n\n{outside}"
     assert analysis.intent["language"] == "tr"
     assert analysis.intent["grounded"]["language"] == ["en", "tr"]
 
@@ -1433,8 +1442,8 @@ def test_a_future_date_written_only_in_the_question_is_unsafe_even_with_no_model
 @pytest.mark.parametrize(
     ("question", "language", "needle"),
     [
-        ("Garanti ne durumda?", "tr", "30 hisselik çalışma evreninin dışında"),
-        ("How is Garanti doing?", "en", "outside the 30-stock study universe"),
+        ("Garanti ne durumda?", "tr", "30 hisselik çalışma evreninde (bölüm 5) yer almıyor"),
+        ("How is Garanti doing?", "en", "not one of the 30 study-universe stocks"),
     ],
 )
 def test_a_stock_outside_the_universe_is_told_why(question, language, needle, conn):
@@ -1444,7 +1453,7 @@ def test_a_stock_outside_the_universe_is_told_why(question, language, needle, co
     assert tools.calls == [] and analysis.outcome == "ANALYSIS_UNSAFE"
     assert record_of(analysis, "START").detail["reason"] == "UNKNOWN_TICKER"
     assert needle in analysis.answer and "GARAN" in analysis.answer
-    assert "UNKNOWN_TICKER" in analysis.answer
+    assert "UNKNOWN_TICKER" not in analysis.answer  # the code stays in the trail (K-162)
 
 
 # --- Task 9: the sector window follows the asked period ---------------------------------

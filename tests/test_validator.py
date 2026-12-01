@@ -874,18 +874,30 @@ def _fixed_answers():
         "FUTURE_DATE",
         "INVALID_DATE_RANGE",
     )
+    from bist_harness.harness import capabilities
+    from bist_harness.harness.intent import Intent
+
     found = []
     for table in (
         machine.REFUSAL_ANSWERS,
-        machine.OUT_OF_SCOPE_ANSWERS,
         machine.MODEL_UNAVAILABLE_ANSWERS,
+        capabilities.SYSTEM_ANSWERS,
     ):
         found += [(lang, text) for lang, text in table.items()]
     for lang, text in machine.UNSAFE_ANSWERS.items():
         found += [(lang, text.format(reason=reason)) for reason in reasons]
-    for table in (machine.UNKNOWN_TICKER_ANSWERS, machine.UNKNOWN_TICKER_PEER_ANSWERS):
-        for lang, text in table.items():
-            found.append((lang, text.format(ticker="GARAN")))
+    # the capability map (K-162) of every reason it answers, a stock outside the universe
+    for lang in ("en", "tr"):
+        for reason, ticker in (
+            ("UNKNOWN_TICKER", "GARAN"),
+            ("UNKNOWN_TICKER", "SISE"),
+            ("MISSING_TICKER", None),
+            ("UNKNOWN_SECTOR", None),
+            ("OUT_OF_SCOPE", None),
+        ):
+            model = Intent("PRICE_SUMMARY", ticker, None, None, None, None, lang)
+            found.append((lang, capabilities.capability_answer(lang, reason, model, "")))
+        found.append((lang, capabilities.outside_universe_line(lang, "GARAN")))
     return found
 
 
