@@ -754,9 +754,10 @@ _INDEX_NAMES = (
 )
 # A BIST index outside the four the snapshot holds ("BIST 50", "BIST Teknoloji", "XU050",
 # "XUTEK"): the question is about that index, so none of the four is its subject. A suffix
-# after "BIST'" ("BIST'te") is not a name: a named index is a number or a word of 4+ letters.
+# after "BIST'" ("BIST'te", "BIST'teki") is not a name: a named index is a number or a word of
+# 4+ letters; nor is the word for an index itself ("BIST endeksi", "the BIST index", K-162).
 _OTHER_INDEX = re.compile(
-    r" (?:bist (?:(?!100 |30 )[0-9]+|(?!bank|sinai )[a-z]{4,}[a-z0-9]*)"
+    r" (?:bist (?:(?!100 |30 )[0-9]+|(?!bank|sinai |endeks|index|[dt][ae]ki )[a-z]{4,}[a-z0-9]*)"
     r"|xu(?!100 |030 |30 |sin )[a-z0-9]{2,4})(?= )"
 )
 # A word for stocks anywhere ("BIST 100'deki hisseler", "bank stocks in BIST 100"): the
@@ -769,24 +770,55 @@ _STOCK_WORDS = re.compile(
 # after an allow-listed qualifier ("piyasa endeksi", "ana endeks"). Any other word before it
 # makes it another index ("güç endeksi" is the RSI, "sektör endeksi", "volatilite endeksi"),
 # and "endeksli" is "indexed" ("enflasyona endeksli tahvil"), not an index.
+#
+# K-162 (madde 2): the natural wordings of the main index count too: "BIST endeksi", "borsa
+# endeksi", "genel endeks", "Borsa İstanbul endeksi", "BIST'te endeks" (a suffix after "BIST'"
+# is dropped first), and in English "the index", "the market index", "the BIST index", "the
+# main index". A word after the index word that makes it a product or another series ("index
+# fund", "index-linked", "index futures", "the index of industrial production", "endeks
+# fonu", "endeks vadeli") is not the index.
 _ENDEKS = re.compile(r"(?:^| ([a-z0-9]+)) (endeks[a-z]*)(?= )")
-_MAIN_INDEX_QUALIFIERS = frozenset({"piyasa", "ana"})
+_MAIN_INDEX_QUALIFIERS = frozenset({"piyasa", "ana", "borsa", "genel", "bist", "istanbul"})
+_INDEX_EN = re.compile(r"(?:^| ([a-z0-9]+)) (index)(?= )")
+_MAIN_INDEX_QUALIFIERS_EN = frozenset({"the", "market", "main", "bist", "benchmark", "istanbul"})
+_NOT_THE_INDEX_AFTER = re.compile(
+    r" (?:fon[a-z]*|vadeli[a-z]*|opsiyon[a-z]*|kontrat[a-z]*|sertifika[a-z]*"
+    r"|funds?|linked|etfs?|futures?|options?|trackers?|tracking|products?|bonds?|investing"
+    r"|investors?|providers?|of|cards?|numbers?|universe|members?|membership|inclusion"
+    r"|weights?|weighting|rebalanc[a-z]*|methodology)(?= )"
+)
+_BIST_SUFFIX = re.compile(r" bist (?:[dt][ae](?:ki|n)?|n?[iu]n|[ea])(?= )")
 
 
-def _bare_main_index(folded: str) -> bool:
-    for match in _ENDEKS.finditer(folded):
+def _main_index_word(
+    folded: str, pattern: re.Pattern, qualifiers: frozenset[str], *, bare: bool
+) -> bool:
+    """``pattern`` (the index word) with an allowed word before it, or first in the question
+    when ``bare``; never "endeksli" nor an index word followed by a product word."""
+    for match in pattern.finditer(folded):
         word, before = match[2], match[1]
         if word.startswith("endeksli"):
             continue
-        if before is None or before in _MAIN_INDEX_QUALIFIERS:
+        if _NOT_THE_INDEX_AFTER.match(folded, match.end()):
+            continue
+        if (before is None and bare) or before in qualifiers:
             return True
     return False
+
+
+def _bare_main_index(folded: str) -> bool:
+    folded = _BIST_SUFFIX.sub(" bist", folded)
+    return _main_index_word(folded, _ENDEKS, _MAIN_INDEX_QUALIFIERS, bare=True) or _main_index_word(
+        folded, _INDEX_EN, _MAIN_INDEX_QUALIFIERS_EN, bare=False
+    )
 
 
 def named_index(question: str) -> str | None:
     """The one index code (``snapshot.INDEX_SYMBOLS``) the question names as its subject,
     else None: by code ("XU100"), by name ("BIST 100", "bank index", "sanayi endeksi") or a
-    bare Turkish "endeks" / "piyasa endeksi" / "ana endeks" (XU100).
+    bare Turkish "endeks" / "piyasa endeksi" / "ana endeks" / "BIST endeksi" / "borsa
+    endeksi" / "genel endeks" or English "the index" / "the market index" / "the BIST index"
+    (XU100, K-162).
 
     None when the question names two indices, an index outside the four, or a word for
     stocks anywhere ("BIST 100 hisseleri", "bank stocks in BIST 100")."""

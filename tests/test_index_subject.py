@@ -229,3 +229,71 @@ def test_a_stock_run_keeps_its_route():
         assert routes.route_for(scenario, "ASELS") == route
         assert routes.route_for(scenario, None) == route
     assert routes.route_for("PRICE_SUMMARY", "XU100") == routes.ROUTES["PRICE_SUMMARY"]
+
+
+# --- K-162 madde 2: natural wording of the main index grounds XU100 --------------------------
+NATURAL_INDEX_QUESTIONS = [
+    ("BIST'te endeks hafta içi etkisi gösteriyor mu?", "CALENDAR_PATTERN", "tr"),
+    ("BIST'te endeks haftanın hangi günü yükselir", "CALENDAR_PATTERN", "tr"),
+    ("BIST endeksi geçen yıl nasıl gitti?", "PRICE_SUMMARY", "tr"),
+    ("Borsa endeksi cuma günleri yükseliyor mu?", "CALENDAR_PATTERN", "tr"),
+    ("Genel endeks nasıl", "PRICE_SUMMARY", "tr"),
+    ("BIST'teki endeks son üç ayda nasıl gitti?", "PRICE_SUMMARY", "tr"),
+    ("Borsa İstanbul endeksinin destek ve direnç seviyeleri neler?", "TECHNICAL_REVERSAL", "tr"),
+    ("Is there a weekday effect in the index?", "CALENDAR_PATTERN", "en"),
+    ("How did the index do last year?", "PRICE_SUMMARY", "en"),
+    ("How did the market index move in the last six months?", "PRICE_SUMMARY", "en"),
+    ("Weekday returns of the BIST index", "CALENDAR_PATTERN", "en"),
+    ("Where are the support and resistance levels of the main index?", "TECHNICAL_REVERSAL", "en"),
+]
+
+
+@pytest.mark.parametrize(("question", "scenario", "language"), NATURAL_INDEX_QUESTIONS)
+def test_natural_wording_of_the_main_index_names_xu100(question, scenario, language):
+    assert named_index(question) == "XU100"
+    grounded = ground_intent(model_intent(scenario, language=language), question)
+    assert grounded.ticker == "XU100"
+    assert grounded.grounded["ticker"] == [None, "XU100"]
+    assert check_intent(grounded, today=TODAY, question=question) is None
+
+
+@pytest.mark.parametrize("phrase", ["the market index", "the BIST index"])
+def test_the_bare_phrases_name_xu100(phrase):
+    assert named_index(phrase) == "XU100"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How did the index fund do last year?",
+        "Do index-linked bonds pay more in inflation?",
+        "What does the RSI index of THYAO show?",
+        "THYAO güç endeksi ne gösteriyor?",
+        "Fiyat endeksi geçen ay ne oldu?",
+        "Did the volatility index rise last month?",
+        "How did the consumer price index change in 2025?",
+        "The relative strength index of the market",
+        "Endeks fonu geçen yıl ne getirdi?",
+        "Borsa endeksli fonlar nasıl getiri verdi?",
+        "BIST'te sektör endeksi nasıl gitti?",
+        "BIST endeksindeki hisseler nasıl gitti?",
+        "Which stocks of the index rose most?",
+        "Is there a weekday effect in the index of industrial production?",
+        "THYAO ve ASELS'in endekse göre haftanın günü etkisi",
+        "How did the index futures trade last month?",
+        "BIST 50 endeksi geçen yıl nasıl gitti?",
+    ],
+)
+def test_other_index_wording_names_none(question):
+    assert named_index(question) is None
+
+
+def test_natural_index_wording_never_replaces_a_named_stock():
+    grounded = ground_intent(model_intent(), "Is there a weekday effect in THYAO and the index?")
+    assert grounded.ticker == "THYAO"
+
+
+@pytest.mark.parametrize("scenario", ["SECTOR_LAGGARD", "FUNDAMENTAL_REACTION", "BACKTEST"])
+def test_natural_index_wording_is_not_grounded_where_a_stock_is_needed(scenario):
+    grounded = ground_intent(model_intent(scenario), "How did the index do last year?")
+    assert grounded.ticker is None
