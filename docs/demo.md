@@ -291,7 +291,9 @@ Doğal endeks ifadesi: fiyat, teknik ya da haftanın günü sorusunda hisse adı
 yoksa "BIST endeksi", "borsa endeksi", "genel endeks", "BIST'te endeks", "the index", "the market
 index", "the BIST index" XU100 olarak okunur ("BIST'te endeks hafta içi etkisi gösteriyor mu?",
 "How did the index do last year?"). "index fund", "index-linked", "RSI index", "güç endeksi",
-"fiyat endeksi", "volatility index" ve "BIST 50" gibi başka bir endeks XU100 sayılmaz.
+"fiyat endeksi", "volatility index" ve "BIST 50" gibi başka bir endeks XU100 sayılmaz. Bir
+sektör adı veren soru ("Çelik sektörünü endeksle karşılaştır", "How did banks do against the
+index?") endeks sorusu olmaz; cevap sektör sorusunu ve sektör görünümünü önerir.
 
 ## CLI cevap sayfası, `/open` ve tıklanabilir rozetler (K-159)
 

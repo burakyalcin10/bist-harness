@@ -111,8 +111,9 @@ _ADDRESS = re.compile(
 # States the harness runs itself: no model turn (design spec section 6).
 HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
 # Recorded in every START record: which harness behaviour produced the run.
-# pre-registered questions: the model's intent, the study file, the model's interpretation
-HARNESS_VERSION = "2026-11-30-preregistered-model"
+# pre-registered questions: the model's intent, the study file, the model's interpretation;
+# 2026-12-01: the capability map, system questions and natural index wording (K-162)
+HARNESS_VERSION = "2026-12-01-capabilities"
 # The data states a research (informational) run executes itself, without a model tool turn.
 RESEARCH_DATA_STATES = (
     "LOAD_MARKET_DATA",

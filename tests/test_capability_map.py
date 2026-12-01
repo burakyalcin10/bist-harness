@@ -112,9 +112,10 @@ def test_every_index_reformulation_runs_today(scenario, language):
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_the_sector_reformulation_names_a_universe_sector(language):
     question = capabilities.SECTOR_REFORMULATION[language]
-    model = Intent("SECTOR_LAGGARD", None, "Banking", None, None, None, language)
+    sector = {"en": "Real Estate", "tr": "Banking"}[language]
+    model = Intent("SECTOR_LAGGARD", None, sector, None, None, None, language)
     grounded = ground_intent(model, question)
-    assert grounded.sector == "Banking" and grounded.ticker is None
+    assert grounded.sector == sector and grounded.ticker is None
     assert check_intent(grounded, today="2026-12-01", question=question) is None
 
 
@@ -174,6 +175,51 @@ def test_a_fundamentals_question_with_no_stock_is_reformulated_with_a_stock_only
     assert len(reformulation) == 1
     assert "BIST 100" not in reformulation[0]
     assert capabilities.example("fundamental_reaction").question["en"] in reformulation[0]
+
+
+@pytest.mark.parametrize(
+    ("question", "language", "needle"),
+    [
+        ("Did the steel sector beat the index last year?", "en", "The question is about a sector"),
+        ("Çelik sektörünü endeksle karşılaştır", "tr", "Soru bir sektörle ilgili"),
+    ],
+)
+def test_a_price_question_about_a_sector_points_to_the_sector_questions(question, language, needle):
+    # a sector question read as a price question with the sector left out (fix round 1)
+    analysis = run(
+        question, ticker=None, start=None, end=None, language=language, scenario="PRICE_SUMMARY"
+    )
+    assert record_of(analysis, "START").detail["reason"] == "MISSING_TICKER"
+    answer = analysis.answer
+    no_bare_code(answer)
+    assert needle in answer
+    assert "names no stock and no index" not in answer
+    reformulation = [line for line in answer.splitlines() if line.startswith(("Reform", "Yeni"))]
+    assert len(reformulation) == 1
+    assert capabilities.SECTOR_REFORMULATION[language] in reformulation[0]
+    assert capabilities.example("sector_overview").question[language] in reformulation[0]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_sector_reformulation_is_not_also_a_map_example(language):
+    sector = capabilities.SECTOR_REFORMULATION[language]
+    assert all(e.question[language] != sector for e in capabilities.EXAMPLES)
+    model = Intent("SECTOR_LAGGARD", None, "Crypto", None, None, None, language)
+    answer = capabilities.capability_answer(language, "UNKNOWN_SECTOR", model, "")
+    assert answer.count(sector) == 1
+    lines = answer.splitlines()
+    assert len(lines) == len(set(lines))
+
+
+@pytest.mark.parametrize(
+    ("question", "language"),
+    [
+        ("Show the trace of the analysis you just ran.", "en"),
+        ("Replay my last question.", "en"),
+    ],
+)
+def test_a_trace_or_replay_tied_to_an_analysis_is_a_system_question(question, language):
+    assert capabilities.asks_about_system(question)
 
 
 def test_two_named_stocks_are_named_as_the_missing_part():
@@ -392,6 +438,9 @@ def test_a_question_about_the_system_is_detected(question, language):
         "Which stocks are classified as banks?",
         "THYAO'nun sektör sınıflandırması nedir?",
         "Should I hold or watch THYAO?",
+        "Show the trace of THYAO",
+        "How does the replay of the price compare with the original move?",
+        "Replay THYAO's 2025 price path.",
         "Is there a weekday effect in BIST 100 daily returns?",
         "Show the pre-registered strategy evaluation results. Do not rerun or optimize the "
         "pre-registered test.",

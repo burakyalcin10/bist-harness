@@ -26,6 +26,7 @@ from bist_harness.harness.intent import (
     _known_named,
     _written_codes,
     fold_text,
+    words_a_sector,
 )
 from bist_harness.tools.schemas import ACTIONS
 from bist_harness.universe import is_in_universe, load_universe, normalize_ticker
@@ -196,7 +197,7 @@ assert set(INDEX_REFORMULATIONS) == set(INDEX_SUBJECT_SCENARIOS)
 
 # An unknown sector: the same kind of question with a sector of the universe.
 SECTOR_REFORMULATION = {
-    "en": "Which banks lagged the banking sector between 2025-03-03 and 2025-09-30?",
+    "en": "Which real estate stocks lagged their sector between 2025-07-01 and 2025-12-31?",
     "tr": "Bankacılık sektöründe 2025-03-03 ile 2025-09-30 arasında geride kalan hisseler "
     "hangileri?",
 }
@@ -289,6 +290,10 @@ _TEXT = {
         "reform_one": "Reformulated: ask about one stock at a time, e.g. only {code}.",
         "reform_sector": "Reformulated: name one of the sectors above, e.g. “{sector}”, or ask "
         "for the sector overview: “{overview}”",
+        "sector_named": "The question is about a sector, but this kind of analysis covers one "
+        "stock or one index; a sector is analysed by the sector questions.",
+        "reform_sector_q": "Reformulated: ask it as a sector question, e.g. “{sector}”, or ask "
+        "for the sector overview: “{overview}”",
         "reform_peer": "Reformulated: ask the same question about {codes}, the study stock of "
         "the {group} group.",
         "reform_peers": "Reformulated: ask the same question about one of {codes}, the study "
@@ -320,6 +325,10 @@ _TEXT = {
         "reform_one": "Yeniden yazılmış hâli: hisseleri tek tek sorun, örneğin yalnız {code}.",
         "reform_sector": "Yeniden yazılmış hâli: yukarıdaki sektörlerden birini yazın, "
         "örneğin “{sector}”, ya da sektör görünümünü sorun: “{overview}”",
+        "sector_named": "Soru bir sektörle ilgili; bu tür bir analiz ise tek bir hisseyi ya da "
+        "tek bir endeksi inceler; bir sektör, sektör sorularıyla incelenir.",
+        "reform_sector_q": "Yeniden yazılmış hâli: sektör sorusu olarak sorun, örneğin "
+        "“{sector}”, ya da sektör görünümünü sorun: “{overview}”",
         "reform_peer": "Yeniden yazılmış hâli: aynı soruyu {group} grubunun çalışma hissesi "
         "{codes} için sorun.",
         "reform_peers": "Yeniden yazılmış hâli: aynı soruyu {group} grubunun çalışma "
@@ -412,6 +421,12 @@ def capability_answer(language: str, problem: str, intent: Intent, question: str
             study = [t for t in named if is_in_universe(t)]
             if study:
                 reform = text["reform_one"].format(code=study[0])
+        elif words_a_sector(question):  # a sector is never an index subject (K-162)
+            head.append(text["sector_named"])
+            reform = text["reform_sector_q"].format(
+                sector=SECTOR_REFORMULATION[language],
+                overview=example("sector_overview").question[language],
+            )
         else:
             head.append(text["no_subject"])
             if scenario not in INDEX_SUBJECT_SCENARIOS:
@@ -463,14 +478,21 @@ _LABELS = "|".join(
         reverse=True,
     )
 )
-_SYSTEM_ALONE = re.compile(
-    # replay
+# Replay or a trace counts only tied to an analysis, an answer or a question ("the replay of
+# the price", "the trace of THYAO" are not about the system; fix round 1).
+_REPLAY_OR_TRACE = re.compile(
     r" replay[a-z]*(?= )| (?:tekrar|yeniden) oynat[a-z]*(?= )"
-    # the trace of an analysis
-    r"| (?:the|its|this|that|full|execution|audit|state) traces?(?= )| audit trail(?= )"
-    r"| state trail(?= )| trace (?:page|id|viewer|file)(?= )"
+    r"| (?:the|its|this|that|full|execution) traces?(?= )"
     r"| (?:iz|izleme|durum) kayd[a-z]*(?= )| denetim iz[a-z]*(?= )"
     r"| trace (?:[a-z]{1,3} )?(?:goster|ac|getir)[a-z]*(?= )"
+)
+_ANALYSIS_WORD = re.compile(
+    r" (?:analysis|analyses|analiz[a-z]*|answers?|questions?|cevab[a-z]*|cevap|yanit[a-z]*"
+    r"|kosu[a-z]*|soru|sorunun|soruyu)(?= )"
+)
+_SYSTEM_ALONE = re.compile(
+    # the trace tooling itself
+    r" audit trail(?= )| state trail(?= )| trace (?:page|id|viewer|file)(?= )"
     # the list of earlier analyses
     r"| (?:analysis|analiz) (?:history|gecmis[a-z]*)(?= )"
     r"| (?:my|previous|past|earlier) (?:analyses|questions)(?= )"
@@ -496,6 +518,8 @@ def asks_about_system(question: str) -> bool:
     if _LABEL_WORD.search(folded) and _LABEL_NAME.search(folded):
         return True
     previous = bool(_PREVIOUS_RE.search(folded))
+    if _REPLAY_OR_TRACE.search(folded) and (previous or _ANALYSIS_WORD.search(folded)):
+        return True
     return previous and bool(_AGAIN.search(folded) or _EVIDENCE.search(folded))
 
 
