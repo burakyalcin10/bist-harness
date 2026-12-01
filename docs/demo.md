@@ -259,6 +259,40 @@ Kıyaslama ve kayıtlı örnek koşular (E-01..E-06) harness 2026-11-29-research
 kanıt şablonları değişmedi (geri alındı), bu yüzden kayıtlı örnekler tekrar oynatmada MATCH verir.
 RSI ifadesindeki değişiklik yalnız gösterimdedir (grafikler); tarih düzeltmesi bir harness notudur.
 
+## Yetenek haritası ve doğal endeks ifadesi (K-162)
+
+Sistemin inceleyemediği bir soru artık çıplak bir kodla ("cannot be run safely (MISSING_TICKER)")
+bitmez. `MISSING_TICKER`, `UNKNOWN_SECTOR`, `UNKNOWN_TICKER` ve `OUT_OF_SCOPE` cevabı harness'ın
+yazdığı, sorunun dilinde bir yetenek haritasıdır: önce eksik olan (hisse ya da endeks adı yok;
+birden çok hisse; evrende olmayan sektör ve evrenin sektörleri; 30 hisselik evren dışındaki hisse
+adıyla, ör. "SISE ödevin 30 hisselik çalışma evreninde (bölüm 5) yer almıyor; bu hisse için veri
+yok"), sonra ödevin 30 hissesi ve senaryo başına bir örnek soru (sektör geride kalanı, haftanın
+günü, teknik dönüş, çeyreklik temel veriler, backtest, fiyat özeti, makro, haber/KAP/konuşma,
+sektör görünümü, endeks, ön kayıtlı çalışma), en sonda belli olduğunda yeniden yazılmış soru
+("Reformulated: …" / "Yeniden yazılmış hâli: …"). Sonuç etiketi, iz kaydındaki neden ve kod
+satırı aynıdır; cevapta veri sayısı, model metni ve tavsiye yoktur. Haritadaki örnek sorular
+canlı demoda doğrudan sorulabilir.
+
+Sunumda gösterilebilecek sorular:
+
+- "Which weekday has the highest average return?" → hisse ya da endeks yok; harita ve "Weekday
+  effects in BIST 100 daily returns" önerisi.
+- "Teknoloji sektöründe geride kalan hisseler hangileri?" → evrenin 20 sektörü ve sektör
+  görünümü önerisi.
+- "should i buy hekts" → aynı tavsiye reddi ve altında tek satır: HEKTS 30 hisselik evrende
+  olmadığı için geçmiş kayıt analizi gösterilemez ("should i buy thy" ise ret + geçmiş kayıt
+  analizi yolunu koşar).
+- "Replay the previous THYAO analysis" / "Explain why THYAO was classified as INVESTIGATE" →
+  analiz koşmaz (`OUT_OF_SCOPE`); cevap nerede yapılacağını söyler: CLI'da `/replay`, `/trace`,
+  `/evidence`, `/history`, web arayüzünde Replay düğmesi ve Trace sayfası (`/trace`).
+  "Explain why THYAO rose" gibi sıradan bir soru bu yola girmez.
+
+Doğal endeks ifadesi: fiyat, teknik ya da haftanın günü sorusunda hisse adı ve hisse sözcüğü
+yoksa "BIST endeksi", "borsa endeksi", "genel endeks", "BIST'te endeks", "the index", "the market
+index", "the BIST index" XU100 olarak okunur ("BIST'te endeks hafta içi etkisi gösteriyor mu?",
+"How did the index do last year?"). "index fund", "index-linked", "RSI index", "güç endeksi",
+"fiyat endeksi", "volatility index" ve "BIST 50" gibi başka bir endeks XU100 sayılmaz.
+
 ## CLI cevap sayfası, `/open` ve tıklanabilir rozetler (K-159)
 
 Her cevaptan sonra CLI `runs/cli-pages/<analysis_id>.html` dosyasını yazar: web arayüzü sonuç
