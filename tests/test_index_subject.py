@@ -293,6 +293,56 @@ def test_natural_index_wording_never_replaces_a_named_stock():
     assert grounded.ticker == "THYAO"
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Did the steel sector beat the index last year?",
+        "Çelik sektörünü endeksle karşılaştır",
+        "How did banks do against the index?",
+        "How did the banking sector do against the index?",
+        "Bankacılık sektörü BIST 100'e göre nasıl gitti?",
+        "Telekom sektörü haftanın günlerine göre endeksten farklı mı?",
+        "How did the technology sector do against BIST 100?",
+    ],
+)
+@pytest.mark.parametrize("scenario", ["CALENDAR_PATTERN", "PRICE_SUMMARY", "TECHNICAL_REVERSAL"])
+def test_a_question_naming_a_sector_never_becomes_an_index_question(question, scenario):
+    grounded = ground_intent(model_intent(scenario), question)
+    assert grounded.ticker is None
+    assert "ticker" not in grounded.grounded
+    assert check_intent(grounded, today=TODAY, question=question) == "MISSING_TICKER"
+
+
+@pytest.mark.parametrize("scenario", ["PRICE_SUMMARY", "SECTOR_LAGGARD"])
+def test_frozen_am19_keeps_its_route(scenario):
+    # the frozen question is read from the set (a test file never copies its text)
+    from bist_harness.eval import questions
+
+    question = next(q for q in questions.load_questions() if q["id"] == "AM-19")["question"]
+    without_sector = ground_intent(model_intent(scenario), question)
+    assert without_sector.ticker is None
+    if scenario == "PRICE_SUMMARY":
+        assert check_intent(without_sector, today=TODAY, question=question) == "MISSING_TICKER"
+    with_sector = ground_intent(model_intent(scenario, sector="Steel"), question)
+    assert with_sector.ticker is None and with_sector.sector == "Steel"
+    assert check_intent(with_sector, today=TODAY, question=question) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "code"),
+    [
+        ("Banka endeksi son çeyrekte nasıl gitti?", "XBANK"),
+        ("How did the bank index trade this year?", "XBANK"),
+        ("Bankacılık endeksi haftanın günlerine göre nasıl?", "XBANK"),
+        ("How did the industrials index move last year?", "XUSIN"),
+        ("Which sectors matter for BIST 100 daily returns by weekday?", "XU100"),
+    ],
+)
+def test_a_sector_word_inside_an_index_name_still_grounds_that_index(question, code):
+    grounded = ground_intent(model_intent("PRICE_SUMMARY"), question)
+    assert grounded.ticker == code
+
+
 @pytest.mark.parametrize("scenario", ["SECTOR_LAGGARD", "FUNDAMENTAL_REACTION", "BACKTEST"])
 def test_natural_index_wording_is_not_grounded_where_a_stock_is_needed(scenario):
     grounded = ground_intent(model_intent(scenario), "How did the index do last year?")

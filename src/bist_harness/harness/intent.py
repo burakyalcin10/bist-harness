@@ -838,9 +838,27 @@ def _index_subject(intent: Intent, question: str, codes: set[str], folded: str) 
         intent.sector is None
         and intent.scenario in INDEX_SUBJECT_SCENARIOS
         and not _known_named(codes, folded)
+        and not _words_a_sector(folded)
     ):
         return named_index(question)
     return None
+
+
+def _words_a_sector(folded: str) -> bool:
+    """The question words a particular sector (K-162 fix round 1): a peer group's words
+    ("steel", "banks", "çelik") or a particular word before "sector"/"sektör" ("the
+    technology sector"). The question is then about that sector, never about an index; the
+    words of an index name ("banka endeksi", "the industrials index") do not count, nor does
+    a generic word ("which sectors", "all sectors")."""
+    for _, pattern in _INDEX_NAMES:
+        folded = pattern.sub(" ", folded)
+    named = any(f" {word}" in folded for words in SECTOR_WORDS.values() for word in words)
+    return named or _sector_word_of_question(folded) is not None
+
+
+def words_a_sector(question: str) -> bool:
+    """``_words_a_sector`` on the raw question (the capability map reads it)."""
+    return _words_a_sector(fold_text(question))
 
 
 def ground_intent(intent: Intent, question: str) -> Intent:
