@@ -112,8 +112,9 @@ _ADDRESS = re.compile(
 HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
 # Recorded in every START record: which harness behaviour produced the run.
 # pre-registered questions: the model's intent, the study file, the model's interpretation;
-# 2026-12-01: the capability map, system questions and natural index wording (K-162)
-HARNESS_VERSION = "2026-12-01-capabilities"
+# 2026-12-01: the capability map, system questions and natural index wording (K-162);
+# model first: the system-wording detector never cancels a runnable model reading (K-163)
+HARNESS_VERSION = "2026-12-01-model-first"
 # The data states a research (informational) run executes itself, without a model tool turn.
 RESEARCH_DATA_STATES = (
     "LOAD_MARKET_DATA",
@@ -392,6 +393,26 @@ def _guarded_outcome(intent: Intent, question: str) -> str | None:
 SYSTEM_ROUTED = "system"
 
 
+def _system_worded(question: str) -> bool:
+    """The wording detector of a question about the system (no advice wording)."""
+    return keyword_guard(question) is None and capabilities.asks_about_system(question)
+
+
+def answered_as_system(intent: Intent, question: str, *, today: str) -> bool:
+    """True when a question worded about the system gets the system answer (K-163).
+
+    Model first: the wording detector only decides when the model's reading cannot run (out
+    of scope, or a reading ``check_intent`` refuses). A reading the model can run is never
+    cancelled by it: the analysis runs and ``capabilities.system_note`` follows the answer.
+    An advice or prediction reading keeps its refusal."""
+    if not _system_worded(question):
+        return False
+    guarded = _guarded_outcome(intent, question)
+    if guarded is not None:
+        return guarded == OUT_OF_SCOPE
+    return check_intent(intent, today=today, question=question) is not None
+
+
 def _guarded_answer(guarded: str, intent: Intent, question: str, *, inform_refusals: bool) -> str:
     """The answer of a refused or out-of-scope question with no past-record analysis.
 
@@ -515,9 +536,17 @@ def run_analysis(
     analysis.intent = dataclasses.asdict(intent)
     language = intent.language
 
-    if keyword_guard(question) is None and capabilities.asks_about_system(question):
-        # K-162: a question about the system itself (replay, a label, the trace) is answered
-        # with where to do it; whatever the model read, no analysis runs (OUT_OF_SCOPE)
+    # K-163 (model first): a reading the model can run is never cancelled by the wording
+    # detector; the question then only gets the system note after its validated answer
+    system_answered = answered_as_system(intent, question, today=today)
+    system_note = (
+        not system_answered
+        and _system_worded(question)
+        and _guarded_outcome(intent, question) is None
+    )
+    if system_answered:
+        # K-162: a question about the system itself (replay, a label, the trace) that the
+        # model cannot read as an analysis is answered with where to do it (OUT_OF_SCOPE)
         model_scenario = intent.scenario
         grounded = {**intent.grounded, "scenario": [model_scenario, "OUT_OF_SCOPE"]}
         intent = dataclasses.replace(intent, scenario="OUT_OF_SCOPE", grounded=grounded)
@@ -611,6 +640,8 @@ def run_analysis(
     if not informational:
         # an index subject is noted on START (a stock run's record is unchanged)
         index_note = {"index_subject": True} if snapshot.is_index(intent.ticker) else {}
+        if system_note:  # worded about the system, run as the model read it (K-163)
+            index_note["system_question"] = True
         run.mark(
             "START",
             "RAN",
@@ -749,6 +780,8 @@ def run_analysis(
                 answer = f"{answer}\n\n{INDEX_NO_BACKTEST[language]}"
             if sector_overview:
                 answer = f"{answer}\n\n{SECTOR_OVERVIEW_NOTE[language]}"
+            if system_note:
+                answer = f"{answer}\n\n{capabilities.system_note(language)}"
         run.close(route, action or COMPLETED, answer)
     return analysis
 

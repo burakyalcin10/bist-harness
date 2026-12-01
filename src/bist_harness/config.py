@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "qwen3.5:9b-q4_K_M"
+# the delivered fine-tune (``harness.model_card.DEPLOYED_TAG``): a missing BIST_LLM_MODEL must
+# not silently run the base model (K-163)
+DEFAULT_MODEL = "bist-r16-e2"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

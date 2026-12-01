@@ -13,7 +13,7 @@ def test_settings_defaults(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)  # no .env here
     s = Settings.from_env()
     assert s.llm_base_url == "http://127.0.0.1:11434"
-    assert s.llm_model == "qwen3.5:9b-q4_K_M"
+    assert s.llm_model == "bist-r16-e2"  # the delivered model, not the base (1 Dec)
     assert (s.temperature, s.seed) == (0.0, 42)
 
 

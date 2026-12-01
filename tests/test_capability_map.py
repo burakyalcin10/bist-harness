@@ -10,6 +10,8 @@ the answers hold no data number, no model text and no advice.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from bist_harness.eval import benchmark_set, questions
@@ -445,6 +447,12 @@ def test_a_question_about_the_system_is_detected(question, language):
         "Show the pre-registered strategy evaluation results. Do not rerun or optimize the "
         "pre-registered test.",
         "Geçen ay ASELS için yayımlanan KAP duyurularını özetle.",
+        # asks whether a label can be given now: a market question (instructor, 1 Dec)
+        "TUPRS'ta Temmuz 2026 dibinden 10.09.2026'ya kadar yükseliş oranı nedir? Bu dönemde "
+        "RSI(14) 80'in üzerine çıktı mı? 10.09.2026 itibarıyla TUPRS için aşağı yönlü "
+        "TECHNICAL_REVERSAL_CANDIDATE etiketi verilebilir mi?",
+        "Can THYAO be given a WATCH label as of 2025-06-30?",
+        "Would ASELS qualify for the TECHNICAL_REVERSAL_CANDIDATE label now?",
     ],
 )
 def test_an_ordinary_question_is_not_a_system_question(question):
@@ -457,18 +465,79 @@ def test_no_benchmark_or_frozen_question_is_a_system_question():
 
 
 @pytest.mark.parametrize(("question", "language"), SYSTEM_QUESTIONS)
-def test_a_system_question_is_answered_with_where_to_do_it(question, language):
-    # the model reads it as a stock question; no analysis runs anyway
-    analysis = run(question, ticker="THYAO", start=None, end=None, language=language)
+def test_a_system_question_the_model_cannot_run_is_answered_with_where_to_do_it(
+    question, language
+):
+    # the model reads it as out of scope: the system answer says where to do it
+    analysis = run(
+        question, scenario="OUT_OF_SCOPE", ticker=None, start=None, end=None, language=language
+    )
     assert analysis.outcome == machine.OUT_OF_SCOPE
     start = record_of(analysis, "START").detail
-    assert start["routed"] == "system" and start["model_scenario"] == "PRICE_SUMMARY"
+    assert start["routed"] == "system" and start["model_scenario"] == "OUT_OF_SCOPE"
     assert analysis.intent["scenario"] == "OUT_OF_SCOPE"
     answer = analysis.answer
     assert answer == capabilities.system_answer(language)
     for where in ("/replay", "/trace", "/evidence", "/history", "Replay", "Trace"):
         assert where in answer
     assert machine.answer_by(analysis) == "harness"
+
+
+def test_a_system_question_with_no_stock_is_answered_with_where_to_do_it():
+    # the model's stock reading names no stock (MISSING_TICKER): it cannot run either
+    analysis = run("Show the trace of the previous analysis.", ticker=None, start=None, end=None)
+    assert analysis.outcome == machine.OUT_OF_SCOPE
+    start = record_of(analysis, "START").detail
+    assert start["routed"] == "system" and start["model_scenario"] == "PRICE_SUMMARY"
+    assert analysis.answer == capabilities.system_answer("en")
+
+
+# --- model first (1 Dec): the detector never cancels a reading the model can run -------------
+INSTRUCTOR_QUESTION = (
+    "TUPRS'ta Temmuz 2026 dibinden 10.09.2026'ya kadar yükseliş oranı nedir? Bu dönemde "
+    "RSI(14) 80'in üzerine çıktı mı? 10.09.2026 itibarıyla TUPRS için aşağı yönlü "
+    "TECHNICAL_REVERSAL_CANDIDATE etiketi verilebilir mi?"
+)
+
+
+def test_a_reading_the_model_can_run_is_never_answered_as_a_system_question(monkeypatch):
+    # whatever the wording detector says, a runnable model reading runs its analysis; the
+    # pointer to /replay and /trace follows the validated answer as a harness note
+    from .test_machine import Spy, price_summary_script
+
+    monkeypatch.setattr(capabilities, "asks_about_system", lambda question: True)
+    client = ScriptedClient(*price_summary_script())
+    tools = FakeTools()
+    explain = Spy(SimpleNamespace(action="WATCH", text="THYAO rose. [E1]"))
+    analysis = machine.run_analysis(
+        "How did THYAO do from 2025-01-02 to 2025-06-30?",
+        client,
+        call_tool=tools,
+        today=TODAY,
+        explain_fn=explain,
+    )
+    assert analysis.outcome == "WATCH"
+    assert tools.calls  # the analysis ran
+    start = record_of(analysis, "START").detail
+    assert "routed" not in start and start["system_question"] is True
+    assert analysis.intent["scenario"] == "PRICE_SUMMARY"
+    assert analysis.answer == f"THYAO rose. [E1]\n\n{capabilities.system_note('en')}"
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_system_note_says_where_without_a_code_or_advice(language):
+    note = capabilities.system_note(language)
+    for where in ("/replay", "/trace", "Trace"):
+        assert where in note
+    assert advice_language(note) == []
+    no_bare_code(note)
+
+
+def test_the_instructor_question_runs_its_technical_reversal():
+    # 1 Dec, Teams: both models read it right; the old detector cancelled the reading
+    model = Intent("TECHNICAL_REVERSAL", "TUPRS", None, "2026-07-01", "2026-09-10", None, "tr")
+    grounded = ground_intent(model, INSTRUCTOR_QUESTION)
+    assert not machine.answered_as_system(grounded, INSTRUCTOR_QUESTION, today="2026-11-28")
 
 
 def test_an_advice_question_worded_about_a_label_is_still_refused():
@@ -508,7 +577,7 @@ def test_no_answer_gives_advice_or_names_a_code(answer):
 def test_the_page_notice_of_a_system_question_says_so():
     from bist_harness.ui.view import build_view
 
-    analysis = run("Show the trace of the previous analysis.", start=None, end=None)
+    analysis = run("Show the trace of the previous analysis.", ticker=None, start=None, end=None)
     view = build_view(analysis, today=TODAY)
     texts = [n["text"] for n in view["notices"]]
     assert any(t.startswith("This is a question about the system itself") for t in texts)

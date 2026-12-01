@@ -502,6 +502,11 @@ _LABEL_WORD = re.compile(
     r" (?:classif[a-z]*|label[a-z]*|categori[sz][a-z]*|siniflandir[a-z]*|etiket[a-z]*)(?= )"
 )
 _LABEL_NAME = re.compile(rf" (?:{_LABELS})(?= )")
+# Whether a label can be given now ("etiketi verilebilir mi", "can THYAO be given a WATCH
+# label", "would ASELS qualify") asks for an analysis, not about an earlier one.
+_LABEL_PROSPECTIVE = re.compile(
+    r" (?:[a-z]*[ae]bilir[a-z]*|can|could|would|qualif[a-z]*|eligible|deserve[a-z]*|uygun)(?= )"
+)
 _AGAIN = re.compile(
     r" (?:re ?run|repeat|reproduce|tekrarla[a-z]*|(?:yeniden|tekrar) calistir[a-z]*)(?= )"
 )
@@ -515,7 +520,11 @@ def asks_about_system(question: str) -> bool:
     folded = fold_text(question)
     if _SYSTEM_ALONE.search(folded):
         return True
-    if _LABEL_WORD.search(folded) and _LABEL_NAME.search(folded):
+    if (
+        _LABEL_WORD.search(folded)
+        and _LABEL_NAME.search(folded)
+        and not _LABEL_PROSPECTIVE.search(folded)
+    ):
         return True
     previous = bool(_PREVIOUS_RE.search(folded))
     if _REPLAY_OR_TRACE.search(folded) and (previous or _ANALYSIS_WORD.search(folded)):
@@ -551,3 +560,21 @@ SYSTEM_ANSWERS = {
 
 def system_answer(language: str) -> str:
     return SYSTEM_ANSWERS[_lang(language)]
+
+
+# Model first (1 Dec): when the model's reading can run, the analysis runs and this one line
+# follows the validated answer instead of the system answer.
+SYSTEM_NOTES = {
+    "en": (
+        "Earlier analyses are replayed and traced with /replay, /trace, /evidence and /history "
+        "in the CLI, or with the Replay button and the Trace page in the web UI."
+    ),
+    "tr": (
+        "Önceki analizler komut satırında /replay, /trace, /evidence ve /history ile, web "
+        "arayüzünde Replay düğmesi ve Trace sayfasıyla yeniden oynatılır ve izlenir."
+    ),
+}
+
+
+def system_note(language: str) -> str:
+    return SYSTEM_NOTES[_lang(language)]
