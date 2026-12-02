@@ -1,0 +1,168 @@
+"""Tool states of the planned path (design 2026-12-02 §2–§4)."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from bist_harness.harness import planned as pd
+from bist_harness.harness import session
+from bist_harness.harness.intent import Intent
+from bist_harness.harness.plan import UNKNOWN_TICKER, Plan, SubQuestion
+from bist_harness.harness.routes import ROUTES, route_for
+from bist_harness.llm.client import ToolCall
+
+INTENT = Intent("TECHNICAL_REVERSAL", "ASELS", None, "2025-01-01", "2025-12-31", None, "tr")
+P = {"label": "a", "start": "2025-01-01", "end": "2025-06-30"}
+S1 = SubQuestion("S1", "getiri?", "RETURN", ("ASELS",), (P,))
+S2 = SubQuestion("S2", "karşılaştırma?", "RETURN", ("ASELS",), (P,))
+S3 = SubQuestion("S3", "yorum?", "JUDGEMENT", (), ())
+S4 = SubQuestion("S4", "HEKTS?", "RETURN", (), (), UNKNOWN_TICKER, "HEKTS")
+BT = SubQuestion("S5", "kural?", "BACKTEST", ("ASELS",), (P,))
+TODAY = "2026-11-28"
+WS = {"tickers": ["ASELS"], "periods": [P], "measures": ["RETURN"]}
+
+
+def test_route_adds_computing_states_and_tails():
+    price = route_for("PRICE_SUMMARY", "ASELS")
+    plain = pd.planned_route(price, Plan((S1,)), index_subject=False)
+    assert "RUN_PATTERN_AND_REVERSAL_ANALYSIS" in plain and "RUN_BACKTEST" not in plain
+    with_bt = pd.planned_route(price, Plan((S1, BT)), index_subject=False)
+    assert {"PREVIEW_STRATEGIES", "RUN_BACKTEST"} <= set(with_bt)
+    index = pd.planned_route(route_for("PRICE_SUMMARY", "XU100"), Plan((BT,)), index_subject=True)
+    assert "RUN_BACKTEST" in index and "PREVIEW_STRATEGIES" not in index
+    full = pd.planned_route(ROUTES["SECTOR_LAGGARD"], Plan((S1,)), index_subject=False)
+    assert "RUN_SECTOR_RELATIVE_ANALYSIS" in full and full[-1] == "LOG_AND_CLOSE"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "problem"),
+    [
+        ({"tickers": ["ASELS", "XU100"]}, None),
+        ({"tickers": ["thyao"]}, "THYAO is not in the plan"),
+        ({"periods": [{"label": "a", "start": "2025-01-01", "end": "2027-01-01"}]}, "after today"),
+        ({"start": "2025-02-30"}, "is not a date"),
+        ({"analysis_id": "AN-x"}, "analysis_id must be"),
+    ],
+)
+def test_plan_problem(arguments, problem):
+    found = pd.plan_problem(arguments, Plan((S1,)), INTENT, "AN-1", today=TODAY)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_sector_peer_is_allowed_but_reference_peer_is_not():
+    plan = Plan((SubQuestion("S1", "x", "RETURN", ("THYAO",), (P,)),))
+    assert pd.plan_problem({"compare_with": ["PGSUS"]}, plan, INTENT, "AN-1", today=TODAY) is None
+    assert pd.plan_problem({"compare_with": ["TAVHL"]}, plan, INTENT, "AN-1", today=TODAY)
+
+
+def test_check_planned_call_codes():
+    def check(state, name, args):
+        found = pd.check_planned_call(
+            state, name, args, Plan((S1,)), INTENT, analysis_id="AN-1", today=TODAY
+        )
+        return found and found[0]
+
+    assert check("LOAD_MARKET_DATA", "window_stats", WS) is None
+    assert check("LOAD_MARKET_DATA", "scan_events", {}) == "INVALID_CALL"
+    assert check("CALCULATE_TECHNICALS", "window_stats", WS) == "TOOL_NOT_ALLOWED"
+    other = dict(WS, tickers=["KCHOL"])
+    assert check("LOAD_MARKET_DATA", "window_stats", other) == "PLAN_MISMATCH"
+
+
+class FakeRun:
+    def __init__(self):
+        self.analysis = session.Analysis(
+            analysis_id="AN-1",
+            question="soru",
+            created_at="2026-12-02T00:00:00+00:00",
+            model="fake",
+            snapshot_id="s",
+            adjustments_id="a",
+        )
+
+    def record(self, state, tool, arguments, output, **flags):
+        return session.record_call(
+            self.analysis, state=state, tool=tool, arguments=arguments, output=output, **flags
+        )
+
+    def execute(self, call_tool, state, tool, arguments, source):
+        return self.record(state, tool, arguments, call_tool(tool, arguments), source=source)
+
+    def mark(self, state, status, /, **detail):
+        self.analysis.trail.append(session.StateRecord(state, status, detail))
+
+
+def _reply(*calls, malformed=False):
+    return SimpleNamespace(
+        content="",
+        tool_calls=tuple(ToolCall(n, a) for n, a in calls),
+        malformed_tool_call=malformed,
+    )
+
+
+class Script:
+    def __init__(self, *replies):
+        self.replies, self.seen = list(replies), []
+
+    def chat(self, messages, **kwargs):
+        self.seen.append((messages, kwargs))
+        return self.replies.pop(0)
+
+
+def test_state_turns_per_subquestion_dedupes_and_tops_up():
+    run = FakeRun()
+    ran = []
+
+    def call_tool(name, arguments):
+        ran.append(name)
+        return {"result_id": f"r{len(ran)}", "ok": True}
+
+    bad = dict(WS, tickers=["KCHOL"])
+    client = Script(
+        _reply(("window_stats", dict(WS, extra_null=None) | {"compare_with": None})),  # S1
+        _reply(("window_stats", bad)),  # S2, rejected
+        _reply(("window_stats", WS)),  # S2 retry: same call as S1
+    )
+    harness = [("get_stock_history", {"ticker": "ASELS", "start": "a", "end": "b"})]
+    plan = Plan((S1, S2, S3, S4))
+    pd.run_planned_state(
+        run,
+        client,
+        call_tool,
+        "LOAD_MARKET_DATA",
+        INTENT,
+        plan,
+        "soru",
+        2,
+        today=TODAY,
+        data_end="2026-11-13",
+        harness_calls=lambda: harness,
+    )
+    assert ran == ["window_stats", "get_stock_history"]
+    (record,) = run.analysis.trail
+    assert record.detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
+    assert record.detail["rejected"] == 1 and record.detail["topped_up"] == ["get_stock_history"]
+    assert len(client.seen) == 3  # no turn for the judgement or the unanswerable one
+    system = client.seen[0][0][0]["content"]
+    assert "answer with no tool call" in system and "Price data ends 2026-11-13" in system
+    assert '"id": "S1"' in client.seen[0][0][1]["content"]
+
+
+def test_no_call_is_accepted_and_backtest_state_only_turns_backtest_subs():
+    run = FakeRun()
+    client = Script(_reply())
+    pd.run_planned_state(
+        run,
+        client,
+        lambda n, a: {"result_id": "x"},
+        "RUN_BACKTEST",
+        INTENT,
+        Plan((S1, BT)),
+        "soru",
+        2,
+        today=TODAY,
+        data_end=None,
+        harness_calls=lambda: [],
+    )
+    (record,) = run.analysis.trail
+    assert record.detail["no_call"] == ["S5"] and len(client.seen) == 1

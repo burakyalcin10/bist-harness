@@ -1,0 +1,365 @@
+"""CSE-481 Engineering Economics — Educational use only. Not investment advice.
+
+Tool states of the planned path (design 2026-12-02 §2–§4).
+
+The route is the scenario's route plus the three computing states; in each tool state the
+model gets one turn per answerable sub-question (``JUDGEMENT`` ones get none; in RUN_BACKTEST
+only ``BACKTEST`` ones), offered the curated planned tools of the state. A call is checked by
+schema (planned table), the state's tools and the plan (``plan_problem``: tickers of the plan,
+the intent, XU100 or a plan ticker's peer group; real dates not after today), never by the
+intent's dates or event type. A reply without a call is accepted (``no_call``); an identical
+call already executed is linked instead of run again. The harness's own calls of the state
+(``harness_calls``) follow the model turns, so the scenario minimum (the label's evidence)
+and the quality check's data stay as on the legacy path.
+
+This module does not import ``machine`` (``machine`` imports it); the run object and the
+harness calls come in as arguments.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from datetime import date
+
+from bist_harness.data import peers, snapshot
+from bist_harness.harness import session
+from bist_harness.harness.plan import Plan, SubQuestion
+from bist_harness.harness.routes import STATES
+from bist_harness.tools.schemas import to_ollama_tools, validate_tool_call
+from bist_harness.universe import is_in_universe, normalize_ticker
+
+PLANNED_SCENARIOS = (
+    "TECHNICAL_REVERSAL",
+    "CALENDAR_PATTERN",
+    "PRICE_SUMMARY",
+    "BACKTEST",
+    "SECTOR_LAGGARD",
+    "FUNDAMENTAL_REACTION",
+)
+PLANNED_STATE_TOOLS: dict[str, tuple[str, ...]] = {
+    "LOAD_MARKET_DATA": ("window_stats",),
+    "CALCULATE_TECHNICALS": ("indicator_values", "find_support_resistance"),
+    "RUN_PATTERN_AND_REVERSAL_ANALYSIS": (
+        "scan_events",
+        "find_squeezes",
+        "find_divergences",
+        "detect_reversal_events",
+        "test_weekday_pattern",
+    ),
+    "RUN_BACKTEST": ("backtest_rule",),
+}
+COMPUTING_STATES = ("LOAD_MARKET_DATA", "CALCULATE_TECHNICALS", "RUN_PATTERN_AND_REVERSAL_ANALYSIS")
+CANDIDATE_TAIL_STATES = ("PREVIEW_STRATEGIES", "RUN_BACKTEST")
+BENCHMARK = "XU100"
+TOOL_STATE_PROMPT = "You are the tool-calling step of an educational BIST 100 analysis harness."
+MALFORMED_TOOL = "(malformed)"
+
+
+# --- route ------------------------------------------------------------------------------
+def planned_route(route: Sequence[str], plan: Plan, *, index_subject: bool) -> tuple[str, ...]:
+    """The scenario's ``route`` with the computing states added (PDF order); the candidate
+    tail when a sub-question is BACKTEST or LABEL (not for an index); RUN_BACKTEST alone for
+    an index with a BACKTEST sub-question (a rule test needs no peer group)."""
+    states = set(route) | set(COMPUTING_STATES)
+    if not index_subject and (plan.has_kind("BACKTEST") or plan.has_kind("LABEL")):
+        states |= set(CANDIDATE_TAIL_STATES)
+    if index_subject and plan.has_kind("BACKTEST"):
+        states.add("RUN_BACKTEST")
+    return tuple(s for s in STATES if s in states)
+
+
+# --- prompt -----------------------------------------------------------------------------
+def planned_state_prompt(state: str, *, today: str, data_end: str | None) -> str:
+    tools = ", ".join(PLANNED_STATE_TOOLS[state])
+    end = f" Price data ends {data_end}." if data_end else ""
+    return "\n".join(
+        [
+            TOOL_STATE_PROMPT,
+            f"Current state: {state}. The tools of this state: {tools}.",
+            "Call the tools of this state that compute the sub-question below; if none of "
+            "them does, answer with no tool call.",
+            f"Today is {today}.{end} Use the sub-question's tickers and periods.",
+            "Answer with tool calls only (or no call), never with text.",
+        ]
+    )
+
+
+def _sub_json(sub: SubQuestion) -> str:
+    return json.dumps(
+        {
+            "id": sub.id,
+            "ask": sub.ask,
+            "kind": sub.kind,
+            "tickers": list(sub.tickers),
+            "periods": list(sub.periods),
+        },
+        ensure_ascii=False,
+    )
+
+
+# --- call checks ------------------------------------------------------------------------
+_TICKER_KEYS = ("ticker", "index")
+_TICKER_LISTS = ("tickers", "compare_with", "universe")
+_DATE_KEYS = ("start", "end", "as_of")
+
+
+def _peers_of(ticker: str) -> tuple[str, ...]:
+    try:
+        return peers.peer_group_of(ticker).universe
+    except KeyError:
+        return ()
+
+
+def allowed_tickers(plan: Plan, intent) -> set[str]:
+    """The plan's and the intent's tickers, XU100, and the study stocks of the plan's peer
+    groups (sector peers for comparisons; a reference peer is outside the study universe and
+    would block the gate); a sector intent adds its group's study stocks."""
+    allowed = {BENCHMARK, *plan.tickers()}
+    ticker = getattr(intent, "ticker", None)
+    if ticker:
+        allowed.add(ticker)
+    for name in list(allowed):
+        allowed |= set(_peers_of(name))
+    sector = getattr(intent, "sector", None)
+    if sector:
+        group = peers.sector_group(sector)
+        if group:
+            allowed |= set(peers.resolve_sector(group).universe)
+    return allowed
+
+
+def _dates_of(arguments: dict) -> list[str]:
+    found = [arguments[k] for k in _DATE_KEYS if isinstance(arguments.get(k), str)]
+    for period in arguments.get("periods") or []:
+        if isinstance(period, dict):
+            found += [period[k] for k in ("start", "end") if isinstance(period.get(k), str)]
+    found += [d for d in arguments.get("dates") or [] if isinstance(d, str)]
+    return found
+
+
+def plan_problem(
+    arguments: dict,
+    plan: Plan,
+    intent,
+    analysis_id: str,
+    *,
+    today: str,
+    data_start: str | None = None,
+) -> str | None:
+    """Do the tickers and dates of a call fit the plan? (design §4; replaces the intent
+    check on the planned path)."""
+    if "analysis_id" in arguments and arguments["analysis_id"] != analysis_id:
+        return f"analysis_id must be {analysis_id}"
+    names = [arguments[k] for k in _TICKER_KEYS if isinstance(arguments.get(k), str)]
+    for key in _TICKER_LISTS:
+        names += [t for t in arguments.get(key) or [] if isinstance(t, str)]
+    allowed = allowed_tickers(plan, intent)
+    for name in names:
+        symbol = normalize_ticker(name)
+        if symbol not in allowed:
+            listed = ", ".join(sorted(t for t in allowed if t in plan.tickers() or t == BENCHMARK))
+            return f"ticker {symbol} is not in the plan (use {listed} or a sector peer)"
+    for text in _dates_of(arguments):
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            return f"{text!r} is not a date (YYYY-MM-DD)"
+        if day.isoformat() > today:
+            return f"{text} is after today ({today})"
+        if data_start and day.isoformat() < data_start:
+            return f"{text} is before the price data starts ({data_start})"
+    return None
+
+
+def check_planned_call(
+    state: str,
+    name: str,
+    arguments: dict,
+    plan: Plan,
+    intent,
+    *,
+    analysis_id: str,
+    today: str,
+    data_start: str | None = None,
+) -> tuple[str, str] | None:
+    """``(code, message)`` of a rejected planned call, ``None`` for a valid one."""
+    problem = validate_tool_call(name, arguments, planned=True)
+    if problem is not None:
+        return "INVALID_CALL", f"{name}: {problem}."
+    permitted = PLANNED_STATE_TOOLS.get(state, ())
+    if name not in permitted:
+        return "TOOL_NOT_ALLOWED", (
+            f"{name} is not allowed in {state}; call one of: {', '.join(permitted)}."
+        )
+    problem = plan_problem(arguments, plan, intent, analysis_id, today=today, data_start=data_start)
+    if problem is not None:
+        return "PLAN_MISMATCH", f"{name}: {problem}."
+    return None
+
+
+def _clean(arguments: dict) -> dict:
+    """Arguments without null values (an omitted optional argument)."""
+    return {k: v for k, v in arguments.items() if v is not None}
+
+
+def call_key(tool: str, arguments: dict) -> str:
+    """Tool and arguments as the tool reads them (ticker case, nulls dropped)."""
+
+    def norm(value):
+        if isinstance(value, dict):
+            return {k: norm(v) for k, v in value.items() if v is not None}
+        if isinstance(value, list):
+            return [norm(v) for v in value]
+        return value
+
+    args: dict = norm(dict(arguments))  # type: ignore[assignment]
+    for key in _TICKER_KEYS:
+        if isinstance(args.get(key), str):
+            args[key] = normalize_ticker(args[key])
+    for key in _TICKER_LISTS:
+        if isinstance(args.get(key), list):
+            args[key] = [normalize_ticker(t) if isinstance(t, str) else t for t in args[key]]
+    return tool + json.dumps(args, sort_keys=True, ensure_ascii=False)
+
+
+# --- the state --------------------------------------------------------------------------
+def turn_subquestions(state: str, plan: Plan) -> list[SubQuestion]:
+    subs = plan.tool_subquestions()
+    if state == "RUN_BACKTEST":
+        return [s for s in subs if s.kind == "BACKTEST"]
+    return list(subs)
+
+
+def run_planned_state(
+    run,
+    client,
+    call_tool,
+    state: str,
+    intent,
+    plan: Plan,
+    question: str,
+    max_attempts: int,
+    *,
+    today: str,
+    data_end: str | None,
+    harness_calls: Callable[[], list[tuple[str, dict]]],
+    data_start: str | None = None,
+) -> None:
+    """One planned tool state: a model turn per sub-question, then the harness's calls."""
+    analysis = run.analysis
+    offered = PLANNED_STATE_TOOLS[state]
+    tools = to_ollama_tools(offered, planned=True)
+    system = planned_state_prompt(state, today=today, data_end=data_end)
+    executed: dict[str, int] = {
+        call_key(c.tool, c.arguments): c.seq
+        for c in analysis.tool_calls
+        if c.allowed and isinstance(c.arguments, dict)
+    }
+    links: dict[str, list[int]] = {}
+    no_call: list[str] = []
+    failed: list[str] = []
+    attempts = rejected = 0
+    for sub in turn_subquestions(state, plan):
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": f"{question}\n\nSub-question: {_sub_json(sub)}"},
+        ]
+        linked: list[int] = []
+        for _ in range(max_attempts):
+            attempts += 1
+            result = client.chat(
+                messages, tools=tools, temperature=session.TEMPERATURE, seed=session.SEED
+            )
+            errors: list[str] = []
+            if result.malformed_tool_call:
+                message = f"The tool call could not be parsed; call one of: {', '.join(offered)}."
+                run.record(
+                    state,
+                    MALFORMED_TOOL,
+                    {},
+                    {"error": {"code": "MALFORMED_CALL", "message": message}},
+                    allowed=False,
+                    source="model",
+                )
+                rejected += 1
+                errors.append(message)
+            elif not result.tool_calls:
+                no_call.append(sub.id)
+                break
+            for proposal in result.tool_calls if not result.malformed_tool_call else ():
+                arguments = _clean(dict(proposal.arguments))
+                problem = check_planned_call(
+                    state,
+                    proposal.name,
+                    arguments,
+                    plan,
+                    intent,
+                    analysis_id=analysis.analysis_id,
+                    today=today,
+                    data_start=data_start,
+                )
+                if problem is not None:
+                    code, message = problem
+                    run.record(
+                        state,
+                        proposal.name,
+                        arguments,
+                        {"error": {"code": code, "message": message}},
+                        allowed=False,
+                        source="model",
+                    )
+                    rejected += 1
+                    errors.append(message)
+                    continue
+                key = call_key(proposal.name, arguments)
+                if key not in executed:
+                    record = run.execute(call_tool, state, proposal.name, arguments, "model")
+                    executed[key] = record.seq
+                if executed[key] not in linked:
+                    linked.append(executed[key])
+            if linked:
+                break
+            if errors:
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": result.content},
+                    {"role": "user", "content": "Rejected: " + " ".join(errors)},
+                ]
+        else:
+            if not linked:
+                failed.append(sub.id)
+        if linked:
+            links[sub.id] = linked
+    topped_up: list[str] = []
+    for name, arguments in harness_calls():
+        key = call_key(name, arguments)
+        if key in executed:
+            continue
+        record = run.execute(call_tool, state, name, arguments, "harness")
+        executed[key] = record.seq
+        topped_up.append(name)
+    run.mark(
+        state,
+        "RAN",
+        planned=True,
+        attempts=attempts,
+        rejected=rejected,
+        text_replies=0,
+        fallback=False,
+        subquestion_calls=links,
+        no_call=no_call,
+        failed=failed,
+        **({"topped_up": topped_up} if topped_up else {}),
+    )
+
+
+def is_planned_run(intent, *, informational: bool, sector_overview: bool) -> bool:
+    """Design §1b: analysis scenarios with a stock, sector or index subject."""
+    if informational or sector_overview:
+        return False
+    return intent.scenario in PLANNED_SCENARIOS and bool(intent.ticker or intent.sector)
+
+
+def known_symbol(name: str) -> bool:
+    return is_in_universe(name) or snapshot.is_index(name)
