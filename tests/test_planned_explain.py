@@ -208,3 +208,82 @@ def test_a_subquestion_with_the_same_evidence_points_to_the_earlier_paragraph():
     paragraphs = out.text.split("\n\n")
     assert paragraphs[1] == "S5: " + px.SAME_AS["tr"].format(sub="S1")
     assert len(client.seen) == 1
+
+
+def _same_text(items, start):
+    """Evidence items with new labels but the sentences of ``items`` (a repeated call)."""
+    import dataclasses
+
+    return [dataclasses.replace(e, label=f"E{start + i}") for i, e in enumerate(items)]
+
+
+def _explain(client, evidence, groups, plan, label_ev=()):
+    return px.planned_explanation(
+        _analysis([CALLS[0]]), client, evidence, groups, plan, GateResult("PASS"), list(label_ev)
+    )
+
+
+def test_a_sentence_already_shown_is_not_given_again_under_another_label():
+    first = _lines("ASELS", 3)
+    again = _same_text(first, 50)  # the same call made again for S5: same sentences
+    s5 = SubQuestion("S5", "düşüşler?", "EVENTS", ("ASELS",), ())
+    client = Script(_cite_first)
+    out = _explain(
+        client,
+        first + again,
+        {"S1": [e.label for e in first], "S5": [e.label for e in again]},
+        Plan((S1, s5)),
+    )
+    paragraphs = out.text.split("\n\n")
+    assert paragraphs[1] == "S5: " + px.SAME_AS["tr"].format(sub="S1")
+    assert len(client.seen) == 1
+
+
+def test_a_partly_shown_group_gets_only_its_new_sentences_and_a_pointer():
+    first = _lines("ASELS", 3)
+    again = _same_text(first[:2], 50) + _lines("YENI", 2, start=60)
+    s5 = SubQuestion("S5", "düşüşler?", "EVENTS", ("ASELS",), ())
+    client = Script(_cite_first, _cite_first)
+    out = _explain(
+        client,
+        first + again,
+        {"S1": [e.label for e in first], "S5": [e.label for e in again]},
+        Plan((S1, s5)),
+    )
+    given = client.seen[1][1]["content"].split("Evidence:\n", 1)[1].splitlines()
+    assert [line.split(":", 1)[0] for line in given] == ["E60", "E61"]
+    s5_text = out.text.split("\n\n")[1]
+    assert s5_text.startswith("S5: " + px.PART_SHOWN["tr"].format(sub="S1"))
+
+
+def test_a_judgement_that_only_restates_shown_sentences_says_so():
+    first = _lines("ASELS", 3)
+    copy = "\n".join(f"{e.sentence} [{e.label}]" for e in first)
+    client = Script(_cite_first, _reply(f"{copy}\n{DISCLAIMER['tr']}"))
+    out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
+    s3 = out.text.split("\n\n")[1]
+    assert s3 == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S1")
+
+
+def test_a_judgement_keeps_its_own_sentences_and_drops_the_copies():
+    first = _lines("ASELS", 3)
+    reply = f"{first[0].sentence} [E1]\nKanıt bunu gösteriyor [E2].\n{DISCLAIMER['tr']}"
+    client = Script(_cite_first, _reply(reply))
+    out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
+    assert out.text.split("\n\n")[1] == "S3: Kanıt bunu gösteriyor [E2]."
+
+
+def test_the_label_section_shows_its_first_lines_and_points_to_the_rest(monkeypatch):
+    from bist_harness.harness import validator
+
+    cited = [f"Kontrol satırı {i} [E{i}]." for i in range(1, 7)]
+    note = "Fiyat verisi 2026-11-16 tarihinde bitiyor."
+    text = "\n".join([*cited, note, DISCLAIMER["tr"]])
+    label = validator.Explanation("WATCH", text, ["WATCH"], 1, False, [])
+    monkeypatch.setattr(validator, "generate_explanation", lambda *a: label)
+    out = _explain(Script(_cite_first), _lines("ASELS", 1), {"S1": ["E1"]}, Plan((S1,)))
+    section = out.text.split("\n\n")[-1].splitlines()
+    assert section[0] == px.LABEL_HEADING["tr"] + ":"
+    assert section[1:4] == cited[:3]
+    assert section[4] == px.LABEL_REST["tr"].format(n=3, labels="[E4], [E5], [E6]")
+    assert section[5:] == [note, DISCLAIMER["tr"]]

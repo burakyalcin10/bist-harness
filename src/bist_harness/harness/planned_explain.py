@@ -16,6 +16,13 @@ The answer is assembled by the harness, one paragraph per sub-question in plan o
 
 A turn rejected twice shows its evidence sentences instead (marked as the fallback).
 
+Each evidence sentence appears once in the answer (decision G-21): a sub-question is given
+only the sentences no earlier paragraph showed (a repeated tool call gives the same sentences
+under new labels), and points to the earlier paragraph for the rest; a judgement turn still
+reads the other groups, and the lines of its reply that only restate a shown sentence are
+left out. The label and control section shows its first ``LABEL_LINES`` cited lines and
+names the rest, which stay in the record (G-22).
+
 A group longer than ``CHUNK_LINES`` is explained in several turns of at most that many
 lines (decision G-14): ``bist-r16-e2`` restates every line it is given and its reply is cut
 near 4300 characters (K-153), which breaks the JSON. A chunk the model says does not answer
@@ -26,6 +33,7 @@ the question is dropped, unless every chunk says so. A judgement turn sees at mo
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Sequence
 
 from bist_harness.harness import session
@@ -50,6 +58,22 @@ SAME_AS = {
     "tr": "Bu alt sorunun kanıtı {sub} ile aynı; cevabı {sub} paragrafında.",
     "en": "This sub-question has the same evidence as {sub}; its answer is in {sub}.",
 }
+PART_SHOWN = {
+    "tr": "(Kanıtın bir kısmı {sub} paragrafında.)",
+    "en": "(Part of the evidence is in {sub}.)",
+}
+JUDGEMENT_COPIED = {
+    "tr": "Model bu soru için kanıtı tekrarladı, yeni bir okuma yazmadı; kanıt {sub} paragrafında.",
+    "en": "The model restated the evidence and wrote no reading for this question; the "
+    "evidence is in {sub}.",
+}
+LABEL_LINES = 3
+LABEL_REST = {
+    "tr": "Diğer {n} kontrol kanıtı satırı kayıtta: {labels}.",
+    "en": "{n} more control evidence lines are in the record: {labels}.",
+}
+_CITES = re.compile(r"(\s*\[E\d+\][,;]?)+\s*$")
+_CITE = re.compile(r"\[E\d+\]")
 
 
 def _sub_prompt(eligible: Sequence[str], language: str) -> str:
@@ -153,6 +177,61 @@ def _judgement_labels(plan: Plan, groups: dict[str, list[str]], sub: SubQuestion
     return labels
 
 
+def _new_labels(
+    labels: Sequence[str], sentence_of: dict[str, str], shown: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """The labels whose sentence no earlier paragraph showed (once each), and the
+    sub-questions that showed the others, in plan order."""
+    new: list[str] = []
+    seen: set[str] = set()
+    earlier: list[str] = []
+    for label in labels:
+        sentence = sentence_of.get(label, label)
+        if sentence in shown:
+            if shown[sentence] not in earlier:
+                earlier.append(shown[sentence])
+        elif sentence not in seen:
+            seen.add(sentence)
+            new.append(label)
+    return new, earlier
+
+
+def _drop_restated(text: str, shown: dict[str, str]) -> tuple[str, list[str]]:
+    """A judgement reply without the lines that only restate a shown sentence."""
+    kept: list[str] = []
+    earlier: list[str] = []
+    for line in text.splitlines():
+        sentence = _CITES.sub("", line).strip()
+        if sentence in shown:
+            if shown[sentence] not in earlier:
+                earlier.append(shown[sentence])
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip(), earlier
+
+
+def _short_label_section(text: str, language: str) -> str:
+    """The label turn's first cited lines and a pointer to the rest; the uncited lines (the
+    harness's notes, the disclaimer) stay."""
+    cited = [line for line in text.splitlines() if _CITE.search(line)]
+    if len(cited) <= LABEL_LINES:
+        return text
+    rest = set(cited[LABEL_LINES:])
+    labels = ", ".join(
+        dict.fromkeys(m for line in cited[LABEL_LINES:] for m in _CITE.findall(line))
+    )
+    lines: list[str] = []
+    pointed = False
+    for line in text.splitlines():
+        if line in rest:
+            if not pointed:
+                lines.append(LABEL_REST[language].format(n=len(cited) - LABEL_LINES, labels=labels))
+                pointed = True
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _chunks(labels: Sequence[str]) -> list[list[str]]:
     return [list(labels[i : i + CHUNK_LINES]) for i in range(0, len(labels), CHUNK_LINES)]
 
@@ -176,7 +255,8 @@ def planned_explanation(
     paragraphs: list[str] = []
     problems: list[list[str]] = []
     attempts = 0
-    explained: dict[frozenset[str], str] = {}
+    sentence_of = {e.label: e.sentence for e in evidence}
+    shown: dict[str, str] = {}  # evidence sentence -> the paragraph that showed it
     label_subs = [s.id for s in plan.subquestions if s.kind == "LABEL" and not s.unanswerable]
     for sub in plan.subquestions:
         if sub.unanswerable:
@@ -192,12 +272,14 @@ def planned_explanation(
         if not labels:
             paragraphs.append(f"{sub.id}: {NOT_COMPUTED[language]}")
             continue
+        prefix = ""
         if sub.kind != "JUDGEMENT":  # a judgement asks for a reading, not the data again
-            earlier = explained.get(frozenset(labels))
-            if earlier is not None:
-                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=earlier))
+            labels, earlier = _new_labels(labels, sentence_of, shown)
+            if not labels:
+                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=", ".join(earlier)))
                 continue
-            explained[frozenset(labels)] = sub.id
+            if earlier:
+                prefix = PART_SHOWN[language].format(sub=", ".join(earlier)) + "\n"
         parts: list[str] = []
         for chunk in _chunks(labels):
             text, found = _turn(
@@ -215,14 +297,25 @@ def planned_explanation(
             if text is None:
                 parts.append("\n".join([FALLBACK_HEAD[language], *_sentences(evidence, chunk)]))
             elif text != NOT_COMPUTED[language]:
+                if sub.kind == "JUDGEMENT":
+                    text, earlier = _drop_restated(text, shown)
+                    text = text or JUDGEMENT_COPIED[language].format(sub=", ".join(earlier))
                 parts.append(text)
-        paragraphs.append(f"{sub.id}: " + ("\n".join(parts) or NOT_COMPUTED[language]))
+            else:
+                continue
+            if sub.kind != "JUDGEMENT":
+                for label in chunk:
+                    shown.setdefault(sentence_of.get(label, label), sub.id)
+        body = "\n".join(parts) or NOT_COMPUTED[language]
+        paragraphs.append(f"{sub.id}: " + (prefix + body if parts else body))
     label = v.generate_explanation(analysis, client, list(label_ev), gate)
     attempts += label.attempts
     problems += [[f"LABEL: {p}" for p in rejected] for rejected in label.problems]
     if label_subs:  # a sub-question about the label is answered by the label turn (§7)
         paragraphs = [f"{p}: {label.text}" if p in label_subs else p for p in paragraphs]
     else:
-        paragraphs.append(f"{LABEL_HEADING[language]}:\n{label.text}")
+        paragraphs.append(
+            f"{LABEL_HEADING[language]}:\n{_short_label_section(label.text, language)}"
+        )
     text = "\n\n".join(paragraphs)
     return v.Explanation(label.action, text, label.eligible, attempts, label.fallback, problems)
