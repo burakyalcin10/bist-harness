@@ -312,3 +312,99 @@ def test_laggard_catchup_without_benchmark_uses_member_median():
     assert out["benchmark"] == "SECTOR_MEDIAN"
     # median = BBB's return: only CCC lags it
     assert [lag["ticker"] for lag in out["dates"][0]["laggards"]] == ["CCC"]
+
+
+# --- G-19: seasonality, return distribution, correlation, channel breakout -------------------
+def _monthly(values_by_month):
+    """One close per business day; each month's closes are flat at the given level."""
+    parts = []
+    for month, level in values_by_month:
+        days = pd.bdate_range(f"{month}-01", pd.Timestamp(f"{month}-01") + pd.offsets.MonthEnd(0))
+        parts.append(pd.Series(float(level), index=days))
+    close = pd.concat(parts)
+    return pd.DataFrame(
+        {"Open": close, "High": close, "Low": close, "Close": close, "Volume": 1000.0},
+        index=close.index,
+    )
+
+
+def test_seasonality_month_returns_and_calendar_month_stats():
+    levels = [("2023-12", 100), ("2024-01", 110), ("2024-02", 99), ("2024-12", 100)]
+    levels += [("2025-01", 120), ("2025-02", 120)]
+    frame = an.series_frame(_monthly(levels))
+    out = an.seasonality(frame, "2024-01-01", "2025-02-28")
+    months = {m["month"]: m for m in out["months"]}
+    assert months["2024-01"]["return_pct"] == 10.0  # Dec close 100 -> Jan close 110
+    assert months["2024-02"]["return_pct"] == -10.0
+    jan = next(c for c in out["calendar_months"] if c["month_of_year"] == 1)
+    assert jan["count"] == 2
+    assert jan["mean_pct"] == 15.0  # 10% and 20%
+    assert jan["positive_rate_pct"] == 100.0
+    assert jan["best"] == {"month": "2025-01", "return_pct": 20.0}
+    assert out["best_month_of_year"] == 1
+    assert "previous month" in out["definition"]
+
+
+def test_return_distribution_var_cvar_and_excluding_days():
+    returns = [0.10, -0.10, 0.02, -0.02, 0.01, -0.01, 0.0, 0.0, 0.0, 0.0]
+    close = [100.0]
+    for r in returns:
+        close.append(close[-1] * (1 + r))
+    frame = an.series_frame(_flat_then(close))
+    out = an.return_distribution(frame, "2024-01-01", "2024-12-31", [90], [1])
+    assert out["days"] == 10
+    var = out["var"][0]
+    assert var["confidence"] == 90
+    assert var["var_pct"] == pytest.approx(-2.8, abs=0.01)  # 10th percentile, linear interpolation
+    assert var["cvar_pct"] == pytest.approx(-10.0, abs=0.01)  # mean of returns at or below it
+    assert out["worst_days"][0]["return_pct"] == -10.0
+    assert out["best_days"][0]["return_pct"] == 10.0
+    excl = out["excluding"][0]
+    assert excl["n"] == 1
+    total = np.prod([1 + r for r in returns]) - 1
+    no_best = np.prod([1 + r for r in returns if r != 0.10]) - 1
+    assert out["total_return_pct"] == pytest.approx(total * 100, abs=0.01)
+    assert excl["without_best_pct"] == pytest.approx(no_best * 100, abs=0.01)
+
+
+def test_correlation_pairs_and_beta():
+    index = pd.bdate_range("2024-01-01", periods=60)
+    rng = np.random.default_rng(3)
+    base = rng.normal(0, 0.01, 60)
+    a = pd.Series(100 * np.cumprod(1 + base), index=index)
+    b = pd.Series(100 * np.cumprod(1 + 2 * base), index=index)  # twice the moves
+    c = pd.Series(100 * np.cumprod(1 - base), index=index)  # opposite moves
+    out = an.correlation({"AAA": a, "BBB": b, "CCC": c}, "2024-01-01", "2024-12-31", "DAILY")
+    pairs = {(p["a"], p["b"]): p for p in out["pairs"]}
+    assert pairs[("AAA", "BBB")]["correlation"] == pytest.approx(1.0, abs=0.01)
+    assert pairs[("AAA", "CCC")]["correlation"] == pytest.approx(-1.0, abs=0.01)
+    assert pairs[("AAA", "BBB")]["observations"] == 59
+    beta = {r["ticker"]: r["beta"] for r in out["betas"]}
+    assert beta["BBB"] == pytest.approx(2.0, abs=0.05)  # versus the first ticker
+
+
+def test_channel_series_use_the_previous_days_only():
+    close = [100.0] * 25 + [120.0] + [100.0] * 5
+    frame = an.series_frame(_flat_then(close))
+    day = frame.index[25]
+    assert frame.loc[day, "CHANNEL_HIGH_20"] == pytest.approx(101.0)  # highs of the 20 days before
+    assert frame.loc[frame.index[26], "CHANNEL_HIGH_20"] == pytest.approx(121.2)
+
+
+def test_backtest_rule_exit_conditions_close_the_trade_early():
+    close = [100.0] * 25 + [120.0, 125.0, 130.0, 90.0] + [95.0] * 30
+    frame = an.series_frame(_flat_then(close))
+    out = an.backtest_rule(
+        frame,
+        [_period(frame, label="all")],
+        [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+        "ALL",
+        "SAME_CLOSE",
+        100,
+        exit_conditions=[{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}],
+    )
+    trade = out["periods"][0]["trades"][0]
+    assert trade["entry_date"] == str(frame.index[25].date())
+    assert trade["exit_date"] == str(frame.index[28].date())  # 90 closes below the 10-day low
+    assert trade["exit_reason"] == "EXIT_CONDITION"
+    assert "exit" in out["definition"].lower()

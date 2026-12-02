@@ -29,8 +29,14 @@ LABEL_GROUP = "LABEL"
 
 # The tools that serve a sub-question's kind: their items lead its group (§6).
 KIND_TOOLS: dict[str, tuple[str, ...]] = {
-    "RETURN": ("window_stats", "laggard_catchup"),
-    "EXTREMES": ("window_stats",),
+    "RETURN": (
+        "window_stats",
+        "laggard_catchup",
+        "seasonality",
+        "return_distribution",
+        "correlation",
+    ),
+    "EXTREMES": ("window_stats", "return_distribution"),
     "LEVEL": ("indicator_values", "find_support_resistance"),
     "EVENTS": (
         "scan_events",
@@ -59,6 +65,9 @@ _WORDS = {
         "PRICE_NOT_LOWER": "fiyat önceki dipten yüksek",
         "RSI_NOT_LOWER": "RSI önceki tepedekinden düşük değil",
         "RSI_NOT_HIGHER": "RSI önceki dipteki değerden yüksek değil",
+        "EXIT_CONDITION": "çıkış koşulu",
+        "HOLD_DAYS": "en uzun tutma süresi doldu",
+        "PERIOD_END": "dönem sonu",
     },
     "en": {
         "UP": "up",
@@ -73,6 +82,9 @@ _WORDS = {
         "PRICE_NOT_LOWER": "the price is above the earlier trough",
         "RSI_NOT_LOWER": "RSI is not lower than at the earlier peak",
         "RSI_NOT_HIGHER": "RSI is not higher than at the earlier trough",
+        "EXIT_CONDITION": "exit condition",
+        "HOLD_DAYS": "longest hold reached",
+        "PERIOD_END": "period end",
     },
 }
 
@@ -534,21 +546,28 @@ def _rule_items(out: dict, lang: str) -> list[Item]:
     items: list[Item] = []
     tr = lang == "tr"
     t, rule = out.get("ticker"), out.get("conditions")
+    exit_rule = out.get("exit_conditions")
+    hold = out.get("hold_days")
+    if exit_rule:
+        hold_tr = f"çıkış {exit_rule}, en çok {hold} gün"
+        hold_en = f"exit {exit_rule}, at most {hold} days"
+    else:
+        hold_tr, hold_en = f"{hold} gün tut", f"hold {hold} days"
     for period in out.get("periods") or []:
         label = period.get("label")
         key = f"periods[{label}]"
         bh = _pct(period.get("buy_and_hold_pct"), lang)
         if period.get("trade_count"):
             text = (
-                f"{t} kuralı ({rule}; giriş {out.get('entry')}, {out.get('hold_days')} gün tut), "
+                f"{t} kuralı ({rule}; giriş {out.get('entry')}, {hold_tr}), "
                 f"{label} döneminde ({period['start']} – {period['end']}): "
                 f"{period['trade_count']} işlem, kazanma oranı {_pct(period['win_rate_pct'], lang)}, "
                 f"maliyet sonrası toplam getiri {_pct(period['total_net_return_pct'], lang)}, "
                 f"işlem başı ortalama {_pct(period['average_trade_pct'], lang)}; aynı dönemde al-tut "
                 f"getirisi {bh}; fark {_num(period['excess_vs_buy_and_hold_pp'], lang)} puan."
                 if tr
-                else f"{t} rule ({rule}; entry {out.get('entry')}, hold {out.get('hold_days')} "
-                f"days), period {label} ({period['start']} – {period['end']}): "
+                else f"{t} rule ({rule}; entry {out.get('entry')}, {hold_en}), "
+                f"period {label} ({period['start']} – {period['end']}): "
                 f"{period['trade_count']} trades, win rate {_pct(period['win_rate_pct'], lang)}, "
                 f"total return after costs {_pct(period['total_net_return_pct'], lang)}, average "
                 f"trade {_pct(period['average_trade_pct'], lang)}; buy-and-hold {bh}; difference "
@@ -565,14 +584,18 @@ def _rule_items(out: dict, lang: str) -> list[Item]:
             )
             items.append((f"{key}.trade_count", 0, text))
         for trade in period.get("trades") or []:
+            why = _w(trade.get("exit_reason", ""), lang) if trade.get("exit_reason") else ""
+            why_text = f" ({why})" if why else ""
             text = (
                 f"{t} işlem: sinyal {trade['signal_date']}, giriş {trade['entry_date']} "
                 f"({_num(trade['entry_price'], lang)}), çıkış {trade['exit_date']} "
-                f"({_num(trade['exit_price'], lang)}), net {_pct(trade['net_return_pct'], lang)}."
+                f"({_num(trade['exit_price'], lang)}){why_text}, net "
+                f"{_pct(trade['net_return_pct'], lang)}."
                 if tr
                 else f"{t} trade: signal {trade['signal_date']}, entry {trade['entry_date']} "
                 f"({_num(trade['entry_price'], lang)}), exit {trade['exit_date']} "
-                f"({_num(trade['exit_price'], lang)}), net {_pct(trade['net_return_pct'], lang)}."
+                f"({_num(trade['exit_price'], lang)}){why_text}, net "
+                f"{_pct(trade['net_return_pct'], lang)}."
             )
             items.append((f"{key}.trades[{trade['signal_date']}]", trade["net_return_pct"], text))
         if period.get("signals_not_traded"):
@@ -585,6 +608,177 @@ def _rule_items(out: dict, lang: str) -> list[Item]:
                 "were not traded."
             )
             items.append((f"{key}.signals_not_traded", n, text))
+    return items
+
+
+# --- seasonality, return_distribution, correlation (G-19) ------------------------------------
+_MONTHS = {
+    "tr": (
+        "Ocak",
+        "Şubat",
+        "Mart",
+        "Nisan",
+        "Mayıs",
+        "Haziran",
+        "Temmuz",
+        "Ağustos",
+        "Eylül",
+        "Ekim",
+        "Kasım",
+        "Aralık",
+    ),
+    "en": (
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ),
+}
+
+
+def _month_name(number, lang: str) -> str:
+    return _MONTHS[lang][int(number) - 1] if number else "-"
+
+
+def _season_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t = out.get("ticker")
+    best, worst = out.get("best_month_of_year"), out.get("worst_month_of_year")
+    if best:
+        text = (
+            f"{t}, {out['start']} – {out['end']} arasında ({out['month_count']} ay) ortalama "
+            f"getirisi en yüksek takvim ayı {_month_name(best, lang)}, en düşük "
+            f"{_month_name(worst, lang)}."
+            if tr
+            else f"{t}, {out['start']} – {out['end']} ({out['month_count']} months): the "
+            f"calendar month with the highest mean return is {_month_name(best, lang)}, the "
+            f"lowest {_month_name(worst, lang)}."
+        )
+        items.append(("best_month_of_year", best, text))
+    for row in out.get("calendar_months") or []:
+        name = _month_name(row["month_of_year"], lang)
+        b, w = row["best"], row["worst"]
+        text = (
+            f"{t} {name} ayları ({row['count']} yıl): ortalama {_pct(row['mean_pct'], lang)}, "
+            f"medyan {_pct(row['median_pct'], lang)}, pozitif oran "
+            f"{_pct(row['positive_rate_pct'], lang)}; en iyi {b['month']} "
+            f"{_pct(b['return_pct'], lang)}, en kötü {w['month']} {_pct(w['return_pct'], lang)}."
+            if tr
+            else f"{t} in {name} ({row['count']} years): mean {_pct(row['mean_pct'], lang)}, "
+            f"median {_pct(row['median_pct'], lang)}, positive share "
+            f"{_pct(row['positive_rate_pct'], lang)}; best {b['month']} "
+            f"{_pct(b['return_pct'], lang)}, worst {w['month']} {_pct(w['return_pct'], lang)}."
+        )
+        items.append((f"calendar_months[{row['month_of_year']}].mean_pct", row["mean_pct"], text))
+    years = out.get("years") or []
+    if years:
+        listed = ", ".join(f"{y['year']} {_pct(y['return_pct'], lang)}" for y in years)
+        text = f"{t} yıllık getiriler: {listed}." if tr else f"{t} yearly returns: {listed}."
+        items.append(("years", len(years), text))
+    months = out.get("months") or []
+    if months:
+        listed = ", ".join(f"{m['month']} {_pct(m['return_pct'], lang)}" for m in months)
+        text = f"{t} aylık getiriler: {listed}." if tr else f"{t} monthly returns: {listed}."
+        items.append(("months", len(months), text))
+    return items
+
+
+def _distribution_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t = out.get("ticker")
+    if not out.get("days"):
+        text = (
+            f"{t} için {out['start']} – {out['end']} arasında günlük getiri yok."
+            if tr
+            else f"{t} has no daily returns from {out['start']} to {out['end']}."
+        )
+        return [("days", 0, text)]
+    text = (
+        f"{t}, {out['first_date']} – {out['last_date']} arasında {out['days']} günlük getiri: "
+        f"toplam {_pct(out['total_return_pct'], lang)}, günlük ortalama "
+        f"{_pct(out['mean_daily_pct'], lang)}, günlük oynaklık "
+        f"{_pct(out['volatility_daily_pct'], lang)}, yıllık oynaklık "
+        f"{_pct(out['volatility_annual_pct'], lang)}; {out['positive_days']} gün artı, "
+        f"{out['negative_days']} gün eksi."
+        if tr
+        else f"{t}, {out['days']} daily returns from {out['first_date']} to "
+        f"{out['last_date']}: total {_pct(out['total_return_pct'], lang)}, mean daily "
+        f"{_pct(out['mean_daily_pct'], lang)}, daily volatility "
+        f"{_pct(out['volatility_daily_pct'], lang)}, annual volatility "
+        f"{_pct(out['volatility_annual_pct'], lang)}; {out['positive_days']} up days, "
+        f"{out['negative_days']} down days."
+    )
+    items.append(("total_return_pct", out["total_return_pct"], text))
+    for row in out.get("var") or []:
+        text = (
+            f"{t} için %{_num(row['confidence'], lang)} güvenle tarihsel günlük VaR "
+            f"{_pct(row['var_pct'], lang)}, CVaR (beklenen kayıp) {_pct(row['cvar_pct'], lang)} "
+            f"({row['tail_days']} kuyruk günü)."
+            if tr
+            else f"{t}: historical daily VaR at {_num(row['confidence'], lang)}% confidence "
+            f"{_pct(row['var_pct'], lang)}, CVaR (expected shortfall) "
+            f"{_pct(row['cvar_pct'], lang)} ({row['tail_days']} tail days)."
+        )
+        items.append((f"var[{row['confidence']}].var_pct", row["var_pct"], text))
+    for name, tr_word, en_word in (
+        ("best_days", "en iyi günler", "best days"),
+        ("worst_days", "en kötü günler", "worst days"),
+    ):
+        rows = out.get(name) or []
+        if rows:
+            listed = ", ".join(f"{r['date']} {_pct(r['return_pct'], lang)}" for r in rows)
+            text = f"{t} {tr_word}: {listed}." if tr else f"{t} {en_word}: {listed}."
+            items.append((name, len(rows), text))
+    for row in out.get("excluding") or []:
+        both = row.get("without_both_pct")
+        both_tr = f", ikisi birden çıkarılınca {_pct(both, lang)}" if both is not None else ""
+        both_en = f", without both {_pct(both, lang)}" if both is not None else ""
+        text = (
+            f"{t} dönem getirisi en iyi {row['n']} gün çıkarılınca "
+            f"{_pct(row['without_best_pct'], lang)}, en kötü {row['n']} gün çıkarılınca "
+            f"{_pct(row['without_worst_pct'], lang)}{both_tr}."
+            if tr
+            else f"{t} period return without the best {row['n']} days "
+            f"{_pct(row['without_best_pct'], lang)}, without the worst {row['n']} days "
+            f"{_pct(row['without_worst_pct'], lang)}{both_en}."
+        )
+        items.append((f"excluding[{row['n']}].without_best_pct", row["without_best_pct"], text))
+    return items
+
+
+def _correlation_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    unit_tr = "haftalık" if out.get("frequency") == "WEEKLY" else "günlük"
+    unit_en = "weekly" if out.get("frequency") == "WEEKLY" else "daily"
+    for pair in out.get("pairs") or []:
+        text = (
+            f"{pair['a']} ile {pair['b']} arasında {out['start']} – {out['end']} {unit_tr} "
+            f"getiri korelasyonu {_num(pair['correlation'], lang)} ({pair['observations']} gözlem)."
+            if tr
+            else f"Correlation of {unit_en} returns between {pair['a']} and {pair['b']} from "
+            f"{out['start']} to {out['end']}: {_num(pair['correlation'], lang)} "
+            f"({pair['observations']} observations)."
+        )
+        items.append((f"pairs[{pair['a']}|{pair['b']}].correlation", pair["correlation"], text))
+    for row in out.get("betas") or []:
+        text = (
+            f"{row['ticker']} hissesinin {row['versus']} karşısındaki betası "
+            f"{_num(row['beta'], lang)}."
+            if tr
+            else f"{row['ticker']}'s beta against {row['versus']}: {_num(row['beta'], lang)}."
+        )
+        items.append((f"betas[{row['ticker']}]", row["beta"], text))
     return items
 
 
@@ -720,6 +914,9 @@ BUILDERS = {
     "indicator_values": _indicator_items,
     "scan_events": _scan_items,
     "laggard_catchup": _laggard_items,
+    "seasonality": _season_items,
+    "return_distribution": _distribution_items,
+    "correlation": _correlation_items,
     "backtest_rule": _rule_items,
     "find_squeezes": _squeeze_items,
     "find_divergences": _divergence_items,

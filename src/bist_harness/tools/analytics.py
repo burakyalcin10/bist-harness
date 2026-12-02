@@ -44,7 +44,16 @@ SERIES = (
     "SMA_200",
     "MACD",
     "MACD_SIGNAL",
+    # price channels (decision G-19): the highest high / lowest low of the N trading days
+    # before the day (the day itself is not in its own channel, so a close can break it)
+    "CHANNEL_HIGH_10",
+    "CHANNEL_HIGH_20",
+    "CHANNEL_HIGH_55",
+    "CHANNEL_LOW_10",
+    "CHANNEL_LOW_20",
+    "CHANNEL_LOW_55",
 )
+CHANNEL_WINDOWS = (10, 20, 55)
 OPS = ("<", "<=", ">", ">=", "CROSSES_ABOVE", "CROSSES_BELOW")
 HORIZONS = (1, 3, 5, 10, 20, 60)
 MEASURES = ("RETURN", "PEAK", "TROUGH", "MAX_DRAWDOWN", "RISE_FROM_LOW", "FALL_FROM_HIGH")
@@ -92,6 +101,9 @@ def series_frame(history: pd.DataFrame) -> pd.DataFrame:
         frame[f"SMA_{window}"] = close.rolling(window).mean()
     frame["MACD"] = df["MACD"]
     frame["MACD_SIGNAL"] = df["MACD_Signal"]
+    for window in CHANNEL_WINDOWS:
+        frame[f"CHANNEL_HIGH_{window}"] = df["High"].shift(1).rolling(window).max()
+        frame[f"CHANNEL_LOW_{window}"] = df["Low"].shift(1).rolling(window).min()
     # too few rows for a meaningful value: the same minimums as ``calculate_indicators``
     frame.iloc[: RSI_MIN_ROWS - 1, frame.columns.get_loc("RSI_14")] = np.nan
     for column in ("MACD", "MACD_SIGNAL"):
@@ -634,9 +646,17 @@ def backtest_rule(
     match: str,
     entry: str,
     hold_days: int,
+    *,
+    exit_conditions: Sequence[dict] | None = None,
+    exit_match: str = "ANY",
 ) -> dict:
-    """A user rule: enter when the conditions hold, exit after ``hold_days`` trading days."""
+    """A user rule: enter when the conditions hold, exit after ``hold_days`` trading days.
+
+    With ``exit_conditions`` (G-19) the trade closes at the first close after entry on which
+    they hold, at the latest after ``hold_days``; a trade still open at the period's end
+    closes at its last close."""
     mask = condition_mask(frame, conditions, match)
+    exits = condition_mask(frame, exit_conditions, exit_match) if exit_conditions else None
     position = {ts: n for n, ts in enumerate(frame.index)}
     out = []
     for period in periods:
@@ -653,7 +673,19 @@ def backtest_rule(
                 continue
             start = signal + 1 if entry == "NEXT_OPEN" else signal
             stop = start + hold_days
-            if stop > last:
+            reason = "HOLD_DAYS"
+            if exits is not None:
+                if start > last:
+                    skipped += 1
+                    continue
+                first_exit = start if entry == "NEXT_OPEN" else start + 1  # a close after the entry
+                window = range(first_exit, min(stop, last) + 1)
+                hit = next((k for k in window if exits.iloc[k]), None)
+                if hit is not None:
+                    stop, reason = hit, "EXIT_CONDITION"
+                elif stop > last:
+                    stop, reason = last, "PERIOD_END"
+            elif stop > last:
                 skipped += 1
                 continue
             price_in = (
@@ -670,6 +702,7 @@ def backtest_rule(
                     "entry_price": _r(price_in),
                     "exit_price": _r(price_out),
                     "net_return_pct": _r(net * 100),
+                    **({"exit_reason": reason} if exits is not None else {}),
                 }
             )
             free_from = stop + (1 if entry == "SAME_CLOSE" else 0)
@@ -698,16 +731,208 @@ def backtest_rule(
         out.append(result)
     rule = f" {match} ".join(describe_condition(c) for c in conditions)
     timing = "the next day's open" if entry == "NEXT_OPEN" else "the signal day's close"
+    extra: dict = {}
+    if exits is not None:
+        exit_rule = f" {exit_match} ".join(describe_condition(c) for c in exit_conditions or [])
+        extra["exit_conditions"] = exit_rule
+        exit_text = (
+            f"exit at the first close after entry on which {exit_rule}, at the latest at the "
+            f"close of the {hold_days}th trading day after entry (a trade open at the period's "
+            "end closes at its last close)"
+        )
+        tail = ""
+    else:
+        exit_text = f"exit at the close of the {hold_days}th trading day after entry"
+        tail = " Signals whose exit falls after the period's end are not traded."
     return {
         "conditions": rule,
         "entry": entry,
         "hold_days": hold_days,
+        **extra,
         "periods": out,
         "definition": (
-            f"Signal = a trading day on which {rule}; entry at {timing}; exit at the close of "
-            f"the {hold_days}th trading day after entry; no overlapping trades; {COST_PCT:.2f}% "
-            "cost per side; returns compounded; buy-and-hold = period's first close to last "
-            "close. Signals whose exit falls after the period's end are not traded."
+            f"Signal = a trading day on which {rule}; entry at {timing}; {exit_text}; no "
+            f"overlapping trades; {COST_PCT:.2f}% cost per side; returns compounded; "
+            f"buy-and-hold = period's first close to last close.{tail}"
+        ),
+    }
+
+
+# --- seasonality (G-19) ---------------------------------------------------------------------
+def seasonality(frame: pd.DataFrame, start: str, end: str) -> dict:
+    """Each month's return and the statistics of each calendar month over the years."""
+    close = frame["CLOSE"].dropna()
+    month_end = close.groupby(close.index.to_period("M")).last()
+    returns = month_end.pct_change() * 100
+    lo, hi = pd.Timestamp(start).to_period("M"), pd.Timestamp(end).to_period("M")
+    returns = returns[(returns.index >= lo) & (returns.index <= hi)].dropna()
+    months = [{"month": str(m), "return_pct": _r(v)} for m, v in returns.items()]
+    calendar = []
+    for number in range(1, 13):
+        values = returns[[m.month == number for m in returns.index]]
+        if values.empty:
+            continue
+        best, worst = values.idxmax(), values.idxmin()
+        calendar.append(
+            {
+                "month_of_year": number,
+                "count": int(len(values)),
+                "mean_pct": _r(values.mean()),
+                "median_pct": _r(values.median()),
+                "positive_rate_pct": _r((values > 0).mean() * 100),
+                "best": {"month": str(best), "return_pct": _r(values[best])},
+                "worst": {"month": str(worst), "return_pct": _r(values[worst])},
+            }
+        )
+    years = []
+    year_end = close.groupby(close.index.year).last()
+    for year, value in (year_end.pct_change() * 100).items():
+        if lo.year <= int(year) <= hi.year and not pd.isna(value):
+            years.append({"year": int(year), "return_pct": _r(value)})
+    ranked = sorted(calendar, key=lambda c: -(c["mean_pct"] or 0))
+    return {
+        "start": start,
+        "end": end,
+        "month_count": len(months),
+        "months": months[-36:],
+        "calendar_months": calendar,
+        "years": years,
+        "best_month_of_year": ranked[0]["month_of_year"] if ranked else None,
+        "worst_month_of_year": ranked[-1]["month_of_year"] if ranked else None,
+        "definition": (
+            "Month return = the month's last close / the previous month's last close - 1 "
+            "(adjusted closes); calendar-month statistics pool the same month of every year in "
+            "the range (count = number of years); year return = last close of the year / last "
+            "close of the previous year - 1; at most the last 36 months are listed."
+        ),
+    }
+
+
+# --- return_distribution (G-19) -------------------------------------------------------------
+MAX_EXTREME_DAYS = 10
+
+
+def return_distribution(
+    frame: pd.DataFrame,
+    start: str,
+    end: str,
+    confidence: Sequence[float],
+    exclude_days: Sequence[int],
+) -> dict:
+    """Daily returns of a period: volatility, historical VaR and CVaR, best and worst days,
+    and the period's return without its best or worst N days."""
+    close = frame["CLOSE"].dropna()
+    rows = close.loc[pd.Timestamp(start) : pd.Timestamp(end)]
+    position = close.index.get_indexer(rows.index[:1])
+    base = close.iloc[position[0] - 1 : position[0]] if len(position) and position[0] > 0 else None
+    series = pd.concat([base, rows]) if base is not None else rows
+    daily = series.pct_change().dropna()
+    out: dict = {"start": start, "end": end, "days": int(len(daily))}
+    if daily.empty:
+        return {**out, "definition": "No daily returns in the period."}
+    growth = (1 + daily).prod()
+    out.update(
+        {
+            "first_date": _d(daily.index[0]),
+            "last_date": _d(daily.index[-1]),
+            "total_return_pct": _r((growth - 1) * 100),
+            "mean_daily_pct": _r(daily.mean() * 100),
+            "volatility_daily_pct": _r(daily.std() * 100),
+            "volatility_annual_pct": _r(daily.std() * np.sqrt(252) * 100),
+            "positive_days": int((daily > 0).sum()),
+            "negative_days": int((daily < 0).sum()),
+        }
+    )
+    var = []
+    for level in confidence:
+        cut = float(np.quantile(daily, 1 - float(level) / 100))
+        tail = daily[daily <= cut]
+        var.append(
+            {
+                "confidence": level,
+                "var_pct": _r(cut * 100),
+                "cvar_pct": _r(tail.mean() * 100),
+                "tail_days": int(len(tail)),
+            }
+        )
+    out["var"] = var
+    ordered = daily.sort_values()
+    out["worst_days"] = [
+        {"date": _d(d), "return_pct": _r(v * 100)}
+        for d, v in ordered.iloc[:MAX_EXTREME_DAYS].items()
+    ]
+    out["best_days"] = [
+        {"date": _d(d), "return_pct": _r(v * 100)}
+        for d, v in ordered.iloc[::-1].iloc[:MAX_EXTREME_DAYS].items()
+    ]
+    excluding = []
+    for n in sorted(set(int(k) for k in exclude_days)):
+        if n <= 0 or n >= len(daily):
+            continue
+        without_best = (1 + ordered.iloc[:-n]).prod() - 1
+        without_worst = (1 + ordered.iloc[n:]).prod() - 1
+        without_both = (1 + ordered.iloc[n:-n]).prod() - 1 if 2 * n < len(daily) else None
+        excluding.append(
+            {
+                "n": n,
+                "without_best_pct": _r(without_best * 100),
+                "without_worst_pct": _r(without_worst * 100),
+                "without_both_pct": _r(without_both * 100) if without_both is not None else None,
+            }
+        )
+    out["excluding"] = excluding
+    out["definition"] = (
+        "Daily return = close / previous close - 1 (adjusted closes; the first day uses the "
+        "close before the period); annual volatility = daily standard deviation x sqrt(252); "
+        "historical VaR at confidence c = the (100 - c)th percentile of the daily returns "
+        "(linear interpolation), CVaR = the mean of the daily returns at or below it; return "
+        "without the best (worst) N days = the period's daily returns compounded with those N "
+        "days left out; at most 10 best and worst days are listed."
+    )
+    return out
+
+
+# --- correlation (G-19) ---------------------------------------------------------------------
+def correlation(closes: dict[str, pd.Series], start: str, end: str, frequency: str) -> dict:
+    """Pairwise correlation of returns and each ticker's beta against the first ticker."""
+    lo, hi = pd.Timestamp(start), pd.Timestamp(end)
+    table = pd.DataFrame({t: s for t, s in closes.items()}).sort_index()
+    table = table.loc[:hi].ffill()
+    if frequency == "WEEKLY":
+        table = table.resample("W-FRI").last()
+    returns = table.pct_change().loc[lo:hi]
+    tickers = list(closes)
+    pairs = []
+    for i, a in enumerate(tickers):
+        for b in tickers[i + 1 :]:
+            both = returns[[a, b]].dropna()
+            pairs.append(
+                {
+                    "a": a,
+                    "b": b,
+                    "observations": int(len(both)),
+                    "correlation": _r(both[a].corr(both[b])) if len(both) > 2 else None,
+                }
+            )
+    first = tickers[0]
+    betas = []
+    for other in tickers[1:]:
+        both = returns[[first, other]].dropna()
+        variance = both[first].var()
+        beta = both[other].cov(both[first]) / variance if len(both) > 2 and variance else None
+        betas.append({"ticker": other, "versus": first, "beta": _r(beta)})
+    unit = "weekly (Friday close)" if frequency == "WEEKLY" else "daily"
+    return {
+        "tickers": tickers,
+        "start": start,
+        "end": end,
+        "frequency": frequency,
+        "pairs": pairs,
+        "betas": betas,
+        "definition": (
+            f"Pearson correlation of {unit} close-to-close returns on the dates both series "
+            f"have; beta of a ticker = covariance of its returns with {first}'s / variance of "
+            f"{first}'s returns (sensitivity to {first})."
         ),
     }
 

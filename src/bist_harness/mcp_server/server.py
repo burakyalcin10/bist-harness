@@ -1281,6 +1281,8 @@ def backtest_rule(
     match: str,
     entry: str,
     hold_days: int,
+    exit_conditions: list[dict] | None = None,
+    exit_match: str | None = None,
 ) -> dict:
     loaded = _planned_frame(ticker, *_span(periods))
     if isinstance(loaded, dict):
@@ -1294,8 +1296,69 @@ def backtest_rule(
         "entry": entry,
         "hold_days": hold_days,
     }
-    result = analytics.backtest_rule(frame, periods, conditions, match, entry, hold_days)
+    if exit_conditions:  # only then: a rule without them keeps its result id
+        args["exit_conditions"] = exit_conditions
+        args["exit_match"] = exit_match or "ANY"
+    result = analytics.backtest_rule(
+        frame,
+        periods,
+        conditions,
+        match,
+        entry,
+        hold_days,
+        exit_conditions=exit_conditions,
+        exit_match=exit_match or "ANY",
+    )
     return _planned_output("backtest_rule", args, result, meta)
+
+
+@_tool
+def seasonality(ticker: str, start: str, end: str) -> dict:
+    loaded = _planned_frame(ticker, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {"ticker": name, "start": start, "end": end}
+    return _planned_output("seasonality", args, analytics.seasonality(frame, start, end), meta)
+
+
+@_tool
+def return_distribution(
+    ticker: str,
+    start: str,
+    end: str,
+    confidence: list[float] | None = None,
+    exclude_days: list[int] | None = None,
+) -> dict:
+    loaded = _planned_frame(ticker, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    levels = confidence or [95, 99]
+    excluded = exclude_days or [5, 10]
+    args = {
+        "ticker": name,
+        "start": start,
+        "end": end,
+        "confidence": levels,
+        "exclude_days": excluded,
+    }
+    result = analytics.return_distribution(frame, start, end, levels, excluded)
+    return _planned_output("return_distribution", args, result, meta)
+
+
+@_tool
+def correlation(tickers: list[str], start: str, end: str, frequency: str = "DAILY") -> dict:
+    closes, meta = {}, {}
+    for symbol in tickers:
+        loaded = _planned_frame(symbol, start, end)
+        if isinstance(loaded, dict):
+            return loaded
+        name, frame, meta = loaded
+        closes.setdefault(name, frame["CLOSE"])
+    args = {"tickers": list(closes), "start": start, "end": end, "frequency": frequency}
+    result = analytics.correlation(closes, start, end, frequency)
+    return _planned_output("correlation", args, result, meta)
 
 
 @_tool

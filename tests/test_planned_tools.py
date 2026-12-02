@@ -176,3 +176,51 @@ def test_laggard_catchup_errors():
         start="2021-01-01", end="2022-06-30", forward_days=[20], benchmark="ASELS"
     )
     assert out["error"]["code"] == "UNKNOWN_INDEX"
+
+
+G19_CALLS = [
+    ("seasonality", {"ticker": "ASELS", "start": "2021-01-01", "end": "2022-06-30"}),
+    (
+        "return_distribution",
+        {
+            "ticker": "ASELS",
+            "start": "2021-01-01",
+            "end": "2022-06-30",
+            "confidence": [95, 99],
+            "exclude_days": [5, 10],
+        },
+    ),
+    (
+        "correlation",
+        {"tickers": ["ASELS", "XU100"], "start": "2021-01-01", "end": "2022-06-30"},
+    ),
+    (
+        "backtest_rule",
+        {
+            "ticker": "ASELS",
+            "periods": TWO,
+            "conditions": [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+            "match": "ALL",
+            "entry": "NEXT_OPEN",
+            "hold_days": 120,
+            "exit_conditions": [{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}],
+        },
+    ),
+]
+CALLS += G19_CALLS
+
+
+def test_backtest_rule_long_hold_needs_exit_conditions():
+    rule = dict(G19_CALLS[3][1])
+    rule.pop("exit_conditions")
+    out = srv.backtest_rule(**rule)
+    assert out["error"]["code"] == "INVALID_ARGUMENT"
+    assert "hold_days" in out["error"]["message"]
+
+
+def test_correlation_weekly_and_unknown_ticker():
+    out = srv.correlation(["ASELS", "THYAO", "XU100"], "2021-01-01", "2022-06-30", "WEEKLY")
+    assert "error" not in out, out
+    assert len(out["pairs"]) == 3
+    out = srv.correlation(["ASELS", "NOPE"], "2021-01-01", "2022-06-30")
+    assert out["error"]["code"] == "UNKNOWN_TICKER"

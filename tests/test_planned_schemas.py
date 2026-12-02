@@ -127,3 +127,24 @@ def test_laggard_and_split_semantic_checks():
     assert (
         validate_tool_call("laggard_catchup", {**base, "benchmark": "XBANK"}, planned=True) is None
     )
+
+
+def test_g19_semantic_checks():
+    rule = {
+        "ticker": "PGSUS",
+        "periods": P,
+        "conditions": [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 120,
+    }
+    assert "up to 250" in validate_tool_call("backtest_rule", rule, planned=True)
+    exit_rule = [{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}]
+    assert (
+        validate_tool_call("backtest_rule", {**rule, "exit_conditions": exit_rule}, planned=True)
+        is None
+    )
+    one = {"tickers": ["PGSUS"], "start": "2024-01-01", "end": "2024-12-31"}
+    assert "two tickers" in validate_tool_call("correlation", one, planned=True)
+    dist = {"ticker": "PGSUS", "start": "2024-01-01", "end": "2024-12-31", "exclude_days": [50]}
+    assert "exclude_days" in validate_tool_call("return_distribution", dist, planned=True)

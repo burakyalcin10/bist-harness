@@ -19,6 +19,9 @@ from bist_harness.tools.schemas import TOOL_SCHEMAS, _obj
 
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_HOLD_DAYS = 60
+MAX_HOLD_WITH_EXIT = 250  # a trend rule with an exit condition holds longer (G-19)
+CONFIDENCE = (90, 95, 99)
+MAX_EXCLUDE_DAYS = 20
 
 _PERIODS = {
     "type": "array",
@@ -178,8 +181,10 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
     "backtest_rule": {
         "description": (
             "Backtest a user-defined trading rule on one stock: enter when the conditions hold, "
-            "exit after hold_days trading days, 0.15% cost per side. Per period: trades, win "
-            "rate, total return after costs, buy-and-hold return."
+            "exit after hold_days trading days or, with exit_conditions, at the first close on "
+            "which they hold (e.g. a channel breakout: enter CLOSE > CHANNEL_HIGH_20, exit "
+            "CLOSE < CHANNEL_LOW_10); 0.15% cost per side. Per period: trades, win rate, total "
+            "return after costs, buy-and-hold return."
         ),
         "parameters": _obj(
             {
@@ -188,9 +193,73 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                 "conditions": _CONDITIONS,
                 "match": _MATCH,
                 "entry": {"type": "string", "enum": ["NEXT_OPEN", "SAME_CLOSE"]},
-                "hold_days": {"type": "integer"},
+                "hold_days": {
+                    "type": "integer",
+                    "description": "Holding days; with exit_conditions the longest hold.",
+                },
+                "exit_conditions": {
+                    **_CONDITIONS,
+                    "description": "Optional: close the trade at the first close they hold.",
+                },
+                "exit_match": {
+                    "type": "string",
+                    "enum": ["ALL", "ANY"],
+                    "description": "ANY (default): one exit condition is enough.",
+                },
             },
             ["ticker", "periods", "conditions", "match", "entry", "hold_days"],
+        ),
+    },
+    "seasonality": {
+        "description": (
+            "Monthly and seasonal returns of one stock or index: each month's return, the "
+            "mean, median and positive share of each calendar month over the years (best and "
+            "worst month of the year), and each year's return."
+        ),
+        "parameters": _obj(
+            {"ticker": _TICKER, "start": _DATE, "end": _DATE}, ["ticker", "start", "end"]
+        ),
+    },
+    "return_distribution": {
+        "description": (
+            "Daily return distribution and risk of one stock or index over a period: "
+            "volatility (daily and annual), historical VaR and CVaR (expected shortfall) at "
+            "the given confidence levels, the best and worst days with dates, and the period's "
+            "return without its best or worst N days."
+        ),
+        "parameters": _obj(
+            {
+                "ticker": _TICKER,
+                "start": _DATE,
+                "end": _DATE,
+                "confidence": {
+                    "type": "array",
+                    "items": {"type": "number", "enum": list(CONFIDENCE)},
+                    "description": "VaR confidence levels in percent (95 and 99 when left out).",
+                },
+                "exclude_days": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "N of 'without the best / worst N days' (5 and 10 when left out).",
+                },
+            },
+            ["ticker", "start", "end"],
+        ),
+    },
+    "correlation": {
+        "description": (
+            "Correlation of daily or weekly returns between stocks or indices over a period, "
+            "for every pair, and each ticker's beta against the first ticker (e.g. put XU100 "
+            "first for the market beta)."
+        ),
+        "parameters": _obj(
+            {
+                "tickers": {"type": "array", "items": {"type": "string"}},
+                "start": _DATE,
+                "end": _DATE,
+                "frequency": {"type": "string", "enum": ["DAILY", "WEEKLY"]},
+            },
+            ["tickers", "start", "end"],
         ),
     },
     "find_squeezes": {
@@ -275,7 +344,7 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     """What the schema cannot say: ranges, non-empty lists, one comparison value."""
     if name not in NEW_TOOL_SCHEMAS:
         return None
-    for key in ("tickers", "periods", "measures", "conditions", "forward_days"):
+    for key in ("tickers", "periods", "measures", "conditions", "forward_days", "exit_conditions"):
         if key in arguments and not arguments[key]:
             return f"{key} must not be empty"
     for period in arguments.get("periods") or []:
@@ -301,8 +370,21 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     if lookback is not None and not MIN_LOOKBACK <= lookback <= MAX_LOOKBACK:
         return f"lookback_days must be between {MIN_LOOKBACK} and {MAX_LOOKBACK}"
     hold = arguments.get("hold_days")
-    if hold is not None and not 1 <= hold <= MAX_HOLD_DAYS:
-        return f"hold_days must be between 1 and {MAX_HOLD_DAYS}"
+    longest = MAX_HOLD_WITH_EXIT if arguments.get("exit_conditions") else MAX_HOLD_DAYS
+    if hold is not None and not 1 <= hold <= longest:
+        extra = "" if arguments.get("exit_conditions") else " (up to 250 with exit_conditions)"
+        return f"hold_days must be between 1 and {longest}{extra}"
+    for condition in arguments.get("exit_conditions") or []:
+        if (condition.get("value") is None) == (condition.get("value_series") is None):
+            return (
+                f"exit condition {condition.get('series')} {condition.get('op')}: give exactly "
+                "one of value or value_series"
+            )
+    if name == "correlation" and len(arguments.get("tickers") or []) < 2:
+        return "correlation needs at least two tickers"
+    for n in arguments.get("exclude_days") or []:
+        if not 1 <= n <= MAX_EXCLUDE_DAYS:
+            return f"exclude_days must be between 1 and {MAX_EXCLUDE_DAYS}"
     if arguments.get("at") == "DATES" and not arguments.get("dates"):
         return "dates must be given when at is DATES"
     for date in arguments.get("dates") or []:
