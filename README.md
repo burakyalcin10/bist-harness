@@ -128,6 +128,22 @@ a price, technical or weekday question; the tool `rank_sectors_vs_index` ranks t
 sectors against XU100; a question that says "no investment advice" is not refused for saying so
 (K-161). Known limits are listed in `submission/README.md`.
 
+## After submission
+
+The submitted version is the local tag `teslim-2026-11-30` (`65d11ba`). Every later change is
+listed with its commit in `docs/post-submission-changes.md`. The model, its training data and the
+pre-registered study did not change; only the harness and its tools did.
+
+The main change is the planned path (K-164 – K-167). The model first splits a multi-part
+question into sub-questions, calls the tools for each one, and the answer has one paragraph per
+sub-question. The live CLI and UI use it; the legacy path is one setting away:
+
+```bash
+BIST_PLANNED_PATH=0 uv run bist          # the submitted (legacy) path
+uv run python scripts/plan_first_eval.py eval/plan_first/dev.md --path planned --out runs/dev.jsonl
+uv run python scripts/plan_first_score.py runs/heldout.jsonl eval/plan_first/heldout_reference.json
+```
+
 ## Layout
 
 ```

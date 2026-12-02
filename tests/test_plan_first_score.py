@@ -1,0 +1,33 @@
+"""The plan-first scorer reads Turkish and English numbers and dates (design §9)."""
+
+import importlib.util
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "plan_first_score", Path(__file__).parents[1] / "scripts" / "plan_first_score.py"
+)
+score = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(score)
+
+
+def test_numbers_in_reads_both_decimal_marks_and_skips_dates():
+    found = score.numbers_in("getiri %76,36 (232,14 → 409,41), 2026-09-10; return 2.94%, 1.234,5")
+    for value in (76.36, 232.14, 409.41, 2.94, 1234.5):
+        assert any(abs(n - value) < 1e-9 for n in found), value
+    assert 2026 not in found
+
+
+def test_score_group_counts_scalars_dates_and_lists():
+    group = {
+        "events": 15,
+        "h5": {"mean": 2.94, "up_rate": 66.67},
+        "peak": "2025-03-14",
+        "dates": ["2024-01-02", "2024-02-03"],
+    }
+    out = score.score_group(
+        "15 olay, ortalama %2,96, oran %66,67, zirve 2025-03-14; 2024-01-02", group
+    )
+    assert (out["hit"], out["scalars"]) == (4, 4)  # 2.96 is within 0.05 of 2.94
+    assert (out["dates_hit"], out["dates"]) == (1, 2)
+    out = score.score_group("16 olay", {"events": 15})
+    assert out["hit"] == 0 and out["missed"] == ["events=15"]

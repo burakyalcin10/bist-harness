@@ -1,0 +1,52 @@
+# Teslimden sonraki değişiklikler
+
+Teslim edilen sürüm `teslim-2026-11-30` etiketindeki `65d11ba` commit'idir; etiket yerel olarak
+duruyor ve o sürüm çalışır halde (zip, Teams teslimi). Aşağıdaki her şey teslimden **sonra**
+yapıldı ve ayrı tutulur. Sunumda iki sürüm de gösterilebilir.
+
+**Değişmeyenler:** model (`bist-r16-e2`, Qwen3.5-9B QLoRA adaptörü bayt bayt aynı; yeniden
+eğitim yok), eğitim verisi (`data/finetune/`), niyet istemi, eski durum istemleri, eski araç
+tablosu (`TOOL_SCHEMAS`), ön kayıtlı test dönemi çalışması (K-064; hiç yeniden koşulmadı),
+yalnız yerel model kuralı (bulut yapay zekâ yok). Değişen yalnız harness ve araçlardır.
+
+## 1 Aralık — yetenek haritası ve "model önce" (K-162, K-163)
+
+| Commit | Değişiklik |
+|---|---|
+| `ac5ff15` | Yetenek haritası: çıplak hata kodları yerine eksik olanı ve örnek soruyu söyleyen harness cevabı. |
+| `64e025c` | Doğal endeks ifadesi ("BIST endeksi", "the index") XU100'e bağlanır. |
+| `b8fb48e` | K-162 belgeleri. |
+| `7193bbd` | Sektör adı veren soru hiçbir zaman endeks sorusu olmaz. |
+| `fe11e6b` | İnceleme düzeltmeleri; `HARNESS_VERSION` 2026-12-01-capabilities. |
+| `fc59176` | Model önce (K-163): sözcük algılayıcısı modelin çalıştırılabilir okumasını iptal edemez; varsayılan model `bist-r16-e2`. |
+
+## 2 Aralık — planlı yol (K-164 – K-167; tasarım `docs/superpowers/specs/2026-12-02-plan-first-harness-design.md`)
+
+Hocanın çok parçalı canlı sorularına (bir soruda birkaç dönem, birkaç hisse, olay sayımı,
+kural testi ve yorum) eski yol tek senaryo ve tek dönemle cevap veriyordu. Planlı yolda model
+önce soruyu alt sorulara böler (plan turu), her alt soru için kendisi araç çağırır, kanıt alt
+soruya göre gruplanır ve cevap alt soru başına bir paragraftır. Model hesap yapmaz; sayıları
+Python araçları üretir, harness denetler ve doğrular.
+
+| Commit | Değişiklik |
+|---|---|
+| `01806a4` | Tasarım belgesi. |
+| `9da4ac8` | Tutulmuş (held-out) soru seti: başka bir model ailesinin (Antigravity, Gemini) yazdığı 24 sorudan sabit tohumla seçilen 12; uygulama planı; gece günlüğü. |
+| `ab10ed6` | Ortak analitik motoru (dönem istatistikleri, gösterge değerleri, olay taraması, kural backtest'i, sıkışmalar, uyumsuzluklar). |
+| `9443d33` | Planlı yol araç şemaları (`PLANNED_SCHEMAS`); eski tablo dokunulmadı. |
+| `b316504` | Yeni araçlar MCP sunucusunda. |
+| `9e4c7c1` | Plan turu (`harness/plan.py`). |
+| `04050de` | Sözleşme testi. |
+| `6f87d4a` | Planlı kanıt cümleleri ve alt soru grupları. |
+| `0cb4249` | Planlı açıklama (ilk sürüm). |
+| `b266517` | Planlı araç durumları. |
+| `4e8d9ad` | `run_analysis(planned=True)`; `HARNESS_VERSION` 2026-12-02-plan-first. |
+| `b99eb9a` | Canlı yüzeyler (CLI, arayüz, demo) planlı yolu kullanır; `BIST_PLANNED_PATH=0` eski yolu seçer. |
+| `2b5f577` | Kademeli açıklama (alt soru başına eski biçimli tur). |
+| `1a191ec` | Tutulmuş setin bağımsız referans cevapları (yalnız pandas), sistem koşmadan önce commit edildi. |
+| `f077d3a` | Parçalı açıklama turları, aynı kanıtlı alt soru için gönderme, plana tek geri bildirim turu, alt soru yönü (aşağı/yukarı). |
+
+Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
+koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
+
+Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`.
