@@ -45,8 +45,15 @@ Python araçları üretir, harness denetler ve doğrular.
 | `2b5f577` | Kademeli açıklama (alt soru başına eski biçimli tur). |
 | `1a191ec` | Tutulmuş setin bağımsız referans cevapları (yalnız pandas), sistem koşmadan önce commit edildi. |
 | `f077d3a` | Parçalı açıklama turları, aynı kanıtlı alt soru için gönderme, plana tek geri bildirim turu, alt soru yönü (aşağı/yukarı). |
+| `814d1de` | Olay taramasında rejime göre gruplama (`split`) ve sektör içi geride kalan/telafi aracı `laggard_catchup` (G-18, K-168). |
+| `1d7a320` | `split` şeması `{ticker, close_above}` (G-20). |
+| `249f7a0` | Olay taramasında negatif getiri oranı her zaman (G-20). |
+| `a22a951` | `seasonality`, `return_distribution` (VaR/CVaR, en iyi/kötü günler), `correlation`, kanal serileri, kural testinde çıkış koşulu (G-19). |
+| `b29b7de` | Tutulmuş set 2 (Antigravity'nin 16 sorusundan tohum 42 ile 12'si), sistem koşmadan önce. |
+| `598aad2` | Set 2'nin bağımsız referans cevapları (yalnız pandas), sistem koşmadan önce. |
 
 Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
 koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
 
-Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`.
+Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`; araç kapsamı
+genişletmesi (K-168) ve set 2 ölçümü: `docs/night-logs/2026-12-02-tool-coverage.md`.
