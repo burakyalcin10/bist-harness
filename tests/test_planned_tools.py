@@ -253,3 +253,14 @@ def test_window_stats_window_days_enters_the_id_only_when_given():
     assert best["window_days"] == 40
     assert best["results"][0]["best_window"]["trading_days"] == 40
     assert best["result_id"] != srv.window_stats(["ASELS"], P, ["BEST_WINDOW"])["result_id"]
+
+
+def test_scan_events_free_horizons_and_none_past_the_data():
+    late = [{"label": "a", "start": "2024-03-01", "end": "2024-08-07"}]  # synth data ends here
+    out = srv.scan_events(
+        "ASELS", late, [{"series": "RETURN_1D", "op": ">", "value": 0}], "ALL", [40, 120]
+    )
+    assert "error" not in out, out
+    episode = out["periods"][0]["episodes"][-1]
+    assert set(episode["forward"]) == {"40", "120"}
+    assert episode["forward"]["120"] is None

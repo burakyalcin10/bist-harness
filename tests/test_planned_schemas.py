@@ -83,7 +83,9 @@ def test_valid_planned_calls_pass():
         ({"periods": [{"label": "a", "start": "2024-01-01"}]}, "misses key"),
         ({"conditions": [{"series": "RSI", "op": "<", "value": 30}]}, "must be one of"),
         ({"conditions": [{"series": "RSI_14", "op": "<", "value": 30, "x": 1}]}, "unexpected key"),
-        ({"forward_days": [7]}, "must be one of"),
+        ({"forward_days": [0]}, "between 1 and 120"),
+        ({"forward_days": [121]}, "between 1 and 120"),
+        ({"forward_days": [1, 2, 3, 4, 5, 6, 7]}, "at most 6"),
     ],
 )
 def test_semantic_checks(overrides, fragment):
@@ -177,3 +179,13 @@ def test_window_days_range(days, ok):
     stats = {"tickers": ["ASELS"], "periods": P, "measures": ["BEST_WINDOW"], "window_days": days}
     problem = validate_tool_call("window_stats", stats, planned=True)
     assert (problem is None) == ok, problem
+
+
+def test_forward_days_are_free_between_1_and_120():
+    items = PLANNED_SCHEMAS["scan_events"]["parameters"]["properties"]["forward_days"]["items"]
+    assert "enum" not in items
+    assert validate_tool_call("scan_events", _scan(forward_days=[2, 40, 120]), planned=True) is None
+    squeeze = {"ticker": "ASELS", "start": "2024-01-01", "end": "2024-12-31", "forward_days": 120}
+    assert validate_tool_call("find_squeezes", squeeze, planned=True) is None
+    problem = validate_tool_call("find_squeezes", {**squeeze, "forward_days": 121}, planned=True)
+    assert problem is not None and "between 1 and 120" in problem

@@ -17,7 +17,6 @@ import re
 from bist_harness.tools.analytics import (
     AGREEMENT_INDICATORS,
     AT,
-    HORIZONS,
     MEASURES,
     OPS,
     RSI_MODES,
@@ -69,10 +68,14 @@ _CONDITIONS = {
         "required": ["series", "op"],
     },
 }
+MAX_FORWARD, MAX_HORIZONS = 120, 6  # free horizons (G-26)
 _FORWARD = {
     "type": "array",
-    "items": {"type": "integer", "enum": list(HORIZONS)},
-    "description": "Trading days after each event for the forward return.",
+    "items": {"type": "integer", "minimum": 1, "maximum": MAX_FORWARD},
+    "maxItems": MAX_HORIZONS,
+    "description": (
+        "Trading days after each event for the forward return, 1 to 120 (at most 6 horizons)."
+    ),
 }
 _TICKER = {"type": "string", "description": "Stock ticker of the study universe, or XU100."}
 SPLIT_LEVELS = ("SMA_20", "SMA_50", "SMA_200", "BB_MIDDLE")
@@ -302,7 +305,7 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                 },
                 "forward_days": {
                     "type": "integer",
-                    "description": "Trading days after the breakout (default 20).",
+                    "description": "Trading days after the breakout, 1 to 120 (default 20).",
                 },
             },
             ["ticker", "start", "end"],
@@ -331,7 +334,7 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                 },
                 "forward_days": {
                     "type": "integer",
-                    "description": "Trading days after the candidate (default 20).",
+                    "description": "Trading days after the candidate, 1 to 120 (default 20).",
                 },
             },
             ["ticker", "start", "end", "side"],
@@ -466,6 +469,9 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     if pivot is not None and not 2 <= pivot <= 20:
         return "pivot_window must be between 2 and 20"
     forward = arguments.get("forward_days")
-    if isinstance(forward, int) and not 1 <= forward <= 60:
-        return "forward_days must be between 1 and 60"
+    horizons = [forward] if isinstance(forward, int) else forward or []
+    if any(not 1 <= h <= MAX_FORWARD for h in horizons):
+        return f"forward_days must be between 1 and {MAX_FORWARD}"
+    if len(horizons) > MAX_HORIZONS:
+        return f"give at most {MAX_HORIZONS} forward_days"
     return None
