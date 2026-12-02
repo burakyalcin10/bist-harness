@@ -1,0 +1,682 @@
+"""CSE-481 Engineering Economics — Educational use only. Not investment advice.
+
+The shared engine of the planned path's composable tools (design 2026-12-02 §5).
+
+Every function takes price frames prepared by ``series_frame`` (the snapshot's adjusted daily
+prices with the existing indicator implementations, so values match
+``calculate_indicators``) and returns a plain summary dictionary with a ``definition`` text.
+Periods are ``{"label", "start", "end"}``; conditions are ``{"series", "op", "value"}`` or
+``{"series", "op", "value_series"}``. Listed rows are capped at ``MAX_ROWS``; totals are
+always complete. Forward returns may read trading days after a period's end (they are
+history, not a forecast); the definition says so.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import numpy as np
+import pandas as pd
+
+from bist_harness.backtest.engine import COST
+from bist_harness.tools.indicators import (
+    MACD_MIN_ROWS,
+    RSI_MIN_ROWS,
+    add_bollinger_bands,
+    add_macd,
+    add_rsi,
+)
+
+SERIES = (
+    "CLOSE",
+    "OPEN",
+    "HIGH",
+    "LOW",
+    "VOLUME_RATIO_20",
+    "RSI_14",
+    "BB_UPPER",
+    "BB_MIDDLE",
+    "BB_LOWER",
+    "BB_PERCENT_B",
+    "BB_WIDTH",
+    "SMA_20",
+    "SMA_50",
+    "SMA_200",
+    "MACD",
+    "MACD_SIGNAL",
+)
+OPS = ("<", "<=", ">", ">=", "CROSSES_ABOVE", "CROSSES_BELOW")
+HORIZONS = (1, 3, 5, 10, 20, 60)
+MEASURES = ("RETURN", "PEAK", "TROUGH", "MAX_DRAWDOWN", "RISE_FROM_LOW", "FALL_FROM_HIGH")
+AT = ("PERIOD_END", "PERIOD_PEAK", "PERIOD_TROUGH", "DATES")
+MAX_ROWS = 15
+EPISODE_GAP = 3  # event days at most this many trading days apart form one episode
+SQUEEZE_GAP = 5
+FAKE_BREAKOUT_DAYS = 5
+MIN_PIVOT_GAP = 10  # trading days between the two pivots of a divergence
+MAX_CHECKED = 40  # checked pivots listed (a question may ask about any peak of the period)
+
+COST_PCT = COST * 100
+
+
+def _r(value) -> float | None:
+    if value is None:
+        return None
+    value = float(value)
+    return None if np.isnan(value) or np.isinf(value) else round(value, 2)
+
+
+def _d(ts) -> str:
+    return str(pd.Timestamp(ts).date())
+
+
+def series_frame(history: pd.DataFrame) -> pd.DataFrame:
+    """The named series of ``SERIES`` over the whole history (indicators need its past)."""
+    df = add_macd(add_rsi(add_bollinger_bands(history)))
+    close = df["Close"]
+    frame = pd.DataFrame(index=df.index)
+    frame["CLOSE"] = close
+    frame["OPEN"] = df["Open"]
+    frame["HIGH"] = df["High"]
+    frame["LOW"] = df["Low"]
+    volume_ma = df["Volume"].rolling(20).mean()
+    frame["VOLUME_RATIO_20"] = df["Volume"] / volume_ma.replace(0, np.nan)
+    frame["RSI_14"] = df["RSI"]
+    frame["BB_UPPER"] = df["BB_Upper"]
+    frame["BB_MIDDLE"] = df["BB_Middle"]
+    frame["BB_LOWER"] = df["BB_Lower"]
+    span = df["BB_Upper"] - df["BB_Lower"]
+    frame["BB_PERCENT_B"] = (close - df["BB_Lower"]) / span.replace(0, np.nan)
+    frame["BB_WIDTH"] = span / df["BB_Middle"]
+    for window in (20, 50, 200):
+        frame[f"SMA_{window}"] = close.rolling(window).mean()
+    frame["MACD"] = df["MACD"]
+    frame["MACD_SIGNAL"] = df["MACD_Signal"]
+    # too few rows for a meaningful value: the same minimums as ``calculate_indicators``
+    frame.iloc[: RSI_MIN_ROWS - 1, frame.columns.get_loc("RSI_14")] = np.nan
+    for column in ("MACD", "MACD_SIGNAL"):
+        frame.iloc[: MACD_MIN_ROWS - 1, frame.columns.get_loc(column)] = np.nan
+    return frame
+
+
+# --- conditions -----------------------------------------------------------------------------
+def describe_condition(condition: dict) -> str:
+    other = condition.get("value_series")
+    target = other if other is not None else condition.get("value")
+    return f"{condition['series']} {condition['op']} {target}"
+
+
+def condition_mask(frame: pd.DataFrame, conditions: Sequence[dict], match: str) -> pd.Series:
+    """Days on which the conditions hold (``ALL`` or ``ANY``); NaN never holds."""
+    masks = []
+    for condition in conditions:
+        left = frame[condition["series"]]
+        if condition.get("value_series") is not None:
+            right = frame[condition["value_series"]]
+        else:
+            right = pd.Series(float(condition["value"]), index=frame.index)
+        op = condition["op"]
+        valid = left.notna() & right.notna()
+        if op == "<":
+            mask = left < right
+        elif op == "<=":
+            mask = left <= right
+        elif op == ">":
+            mask = left > right
+        elif op == ">=":
+            mask = left >= right
+        else:
+            prev_left, prev_right = left.shift(1), right.shift(1)
+            valid &= prev_left.notna() & prev_right.notna()
+            if op == "CROSSES_ABOVE":
+                mask = (prev_left <= prev_right) & (left > right)
+            else:
+                mask = (prev_left >= prev_right) & (left < right)
+        masks.append(mask & valid)
+    if not masks:
+        return pd.Series(False, index=frame.index)
+    combined = masks[0]
+    for mask in masks[1:]:
+        combined = combined & mask if match == "ALL" else combined | mask
+    return combined.astype(bool)
+
+
+def _in_period(frame: pd.DataFrame, period: dict) -> pd.DataFrame:
+    return frame.loc[pd.Timestamp(period["start"]) : pd.Timestamp(period["end"])]
+
+
+def _forward(frame: pd.DataFrame, position: int, days: int) -> float | None:
+    if position + days >= len(frame):
+        return None
+    close = frame["CLOSE"]
+    return _r((close.iloc[position + days] / close.iloc[position] - 1) * 100)
+
+
+def _episodes(positions: Sequence[int], gap: int) -> list[list[int]]:
+    groups: list[list[int]] = []
+    for position in positions:
+        if groups and position - groups[-1][-1] <= gap:
+            groups[-1].append(position)
+        else:
+            groups.append([position])
+    return groups
+
+
+def _period_head(frame: pd.DataFrame, period: dict) -> dict:
+    rows = _in_period(frame, period)
+    head = {"label": period.get("label", ""), "start": period["start"], "end": period["end"]}
+    if not rows.empty:
+        head["first_date"], head["last_date"] = _d(rows.index[0]), _d(rows.index[-1])
+    head["rows"] = int(len(rows))
+    return head
+
+
+# --- window_stats ---------------------------------------------------------------------------
+def _stats(frame: pd.DataFrame, period: dict, measures: Sequence[str]) -> dict:
+    rows = _in_period(frame, period)
+    out = _period_head(frame, period)
+    if rows.empty:
+        return out
+    close = rows["CLOSE"]
+    out["first_close"], out["last_close"] = _r(close.iloc[0]), _r(close.iloc[-1])
+    out["return_pct"] = _r((close.iloc[-1] / close.iloc[0] - 1) * 100)
+    if "PEAK" in measures:
+        out["peak"] = {"date": _d(close.idxmax()), "close": _r(close.max())}
+    if "TROUGH" in measures:
+        out["trough"] = {"date": _d(close.idxmin()), "close": _r(close.min())}
+    if "MAX_DRAWDOWN" in measures:
+        drawdown = close / close.cummax() - 1
+        trough = drawdown.idxmin()
+        peak = close.loc[:trough].idxmax()
+        out["max_drawdown"] = {
+            "pct": _r(drawdown.min() * 100),
+            "peak_date": _d(peak),
+            "peak_close": _r(close.loc[peak]),
+            "trough_date": _d(trough),
+            "trough_close": _r(close.loc[trough]),
+        }
+    if "RISE_FROM_LOW" in measures:
+        low = close.idxmin()
+        after = close.loc[low:]
+        high = after.idxmax()
+        out["rise_from_low"] = {
+            "low_date": _d(low),
+            "low_close": _r(close.loc[low]),
+            "high_date": _d(high),
+            "high_close": _r(close.loc[high]),
+            "pct": _r((close.loc[high] / close.loc[low] - 1) * 100),
+            "trading_days": int(len(close.loc[low:high]) - 1),
+        }
+    if "FALL_FROM_HIGH" in measures:
+        high = close.idxmax()
+        after = close.loc[high:]
+        low = after.idxmin()
+        out["fall_from_high"] = {
+            "high_date": _d(high),
+            "high_close": _r(close.loc[high]),
+            "low_date": _d(low),
+            "low_close": _r(close.loc[low]),
+            "pct": _r((close.loc[low] / close.loc[high] - 1) * 100),
+            "trading_days": int(len(close.loc[high:low]) - 1),
+        }
+    return out
+
+
+def window_stats(
+    frames: dict[str, pd.DataFrame],
+    periods: Sequence[dict],
+    measures: Sequence[str],
+    compare_with: Sequence[str] | None = None,
+) -> dict:
+    """Return, peak, trough, maximum drawdown, rise from the low, per ticker and period.
+
+    ``frames`` is ordered: the first ticker is the subject; ``compare_with`` tickers (also in
+    ``frames``) are compared with it."""
+    tickers = list(frames)
+    others = [t for t in (compare_with or []) if t in frames and t != tickers[0]]
+    if not others and len(tickers) > 1:
+        others = tickers[1:]
+    results = []
+    for period in periods:
+        for ticker in tickers:
+            results.append({"ticker": ticker, **_stats(frames[ticker], period, measures)})
+    ranking, excess = [], []
+    for period in periods:
+        label = period.get("label", "")
+        rows = [r for r in results if r["label"] == label and r.get("return_pct") is not None]
+        if len(rows) > 1:
+            ordered = sorted(rows, key=lambda r: -r["return_pct"])
+            ranking.append(
+                {
+                    "period": label,
+                    "order": [
+                        {"rank": n + 1, "ticker": r["ticker"], "return_pct": r["return_pct"]}
+                        for n, r in enumerate(ordered)
+                    ],
+                }
+            )
+        subject = next((r for r in rows if r["ticker"] == tickers[0]), None)
+        for other in others:
+            row = next((r for r in rows if r["ticker"] == other), None)
+            if subject is not None and row is not None:
+                excess.append(
+                    {
+                        "period": label,
+                        "ticker": tickers[0],
+                        "versus": other,
+                        "excess_pp": _r(subject["return_pct"] - row["return_pct"]),
+                    }
+                )
+    return {
+        "results": results,
+        "ranking": ranking,
+        "excess": excess,
+        "definition": (
+            "Closing prices inside each period; return = last close / first close - 1; "
+            "maximum drawdown = largest fall from a running peak of the closes; rise from low "
+            "= period's lowest close to the highest close after it, in trading days; excess "
+            "= subject's return minus the other's, in percentage points."
+        ),
+    }
+
+
+# --- indicator_values -----------------------------------------------------------------------
+def _dates_listed(index) -> list[str]:
+    return [_d(d) for d in index[:MAX_ROWS]]
+
+
+def _summary(rows: pd.DataFrame) -> dict:
+    rsi, close = rows["RSI_14"], rows["CLOSE"]
+    summary: dict = {}
+    if rsi.notna().any():
+        summary["rsi_max"] = {"value": _r(rsi.max()), "date": _d(rsi.idxmax())}
+        summary["rsi_min"] = {"value": _r(rsi.min()), "date": _d(rsi.idxmin())}
+    for name, mask in (
+        ("rsi_above_70", rsi > 70),
+        ("rsi_above_80", rsi > 80),
+        ("rsi_below_30", rsi < 30),
+        ("rsi_below_20", rsi < 20),
+        ("close_above_upper_band", close > rows["BB_UPPER"]),
+        ("close_below_lower_band", close < rows["BB_LOWER"]),
+    ):
+        summary[f"days_{name}"] = int(mask.sum())
+        summary[f"dates_{name}"] = _dates_listed(rows.index[mask])
+    sma200 = rows["SMA_200"]
+    known = sma200.notna()
+    if known.any():
+        summary["share_close_above_sma200_pct"] = _r((close[known] > sma200[known]).mean() * 100)
+        summary["share_sma50_above_sma200_pct"] = _r(
+            (rows["SMA_50"][known] > sma200[known]).mean() * 100
+        )
+    ratio = rows["VOLUME_RATIO_20"]
+    if ratio.notna().any():
+        summary["volume_ratio_max"] = {"value": _r(ratio.max()), "date": _d(ratio.idxmax())}
+    return summary
+
+
+def _nearest_on_or_before(frame: pd.DataFrame, text: str):
+    before = frame.loc[: pd.Timestamp(text)]
+    return None if before.empty else before.index[-1]
+
+
+def indicator_values(
+    frame: pd.DataFrame,
+    periods: Sequence[dict],
+    at: str,
+    dates: Sequence[str] | None,
+    fields: Sequence[str],
+) -> dict:
+    """Indicator values at a point of each period plus a summary of the whole period."""
+    fields = list(fields) or ["CLOSE", "RSI_14", "BB_PERCENT_B", "VOLUME_RATIO_20"]
+    out = []
+    for period in periods:
+        rows = _in_period(frame, period)
+        head = _period_head(frame, period)
+        if rows.empty:
+            out.append(head)
+            continue
+        if at == "PERIOD_PEAK":
+            points = [rows["CLOSE"].idxmax()]
+        elif at == "PERIOD_TROUGH":
+            points = [rows["CLOSE"].idxmin()]
+        elif at == "DATES":
+            points = [
+                p for p in (_nearest_on_or_before(frame, d) for d in dates or []) if p is not None
+            ]
+        else:
+            points = [rows.index[-1]]
+        values = []
+        for point in points[:MAX_ROWS]:
+            row = frame.loc[point]
+            values.append({"date": _d(point), **{f: _r(row[f]) for f in fields}})
+        out.append({**head, "at": at, "values": values, "summary": _summary(rows)})
+    return {
+        "periods": out,
+        "definition": (
+            "RSI 14 (Wilder), Bollinger 20/2 (%B = (close - lower) / (upper - lower), width = "
+            "(upper - lower) / middle), SMA 20/50/200, MACD 12/26/9, volume / its 20-day average; "
+            "the summary counts the period's trading days (at most 15 dates listed)."
+        ),
+    }
+
+
+# --- scan_events ----------------------------------------------------------------------------
+def scan_events(
+    frame: pd.DataFrame,
+    periods: Sequence[dict],
+    conditions: Sequence[dict],
+    match: str,
+    forward_days: Sequence[int],
+    success: str = "UP",
+) -> dict:
+    """Days on which the conditions hold, grouped into episodes, and what followed them."""
+    mask = condition_mask(frame, conditions, match)
+    horizons = sorted(set(int(h) for h in forward_days))
+    position = {ts: n for n, ts in enumerate(frame.index)}
+    out = []
+    for period in periods:
+        rows = _in_period(frame, period)
+        head = _period_head(frame, period)
+        days = [position[ts] for ts in rows.index[mask.loc[rows.index]]] if not rows.empty else []
+        groups = _episodes(days, EPISODE_GAP)
+        episodes = []
+        for group in groups:
+            first = group[0]
+            row = frame.iloc[first]
+            episodes.append(
+                {
+                    "start": _d(frame.index[first]),
+                    "end": _d(frame.index[group[-1]]),
+                    "days": len(group),
+                    "close": _r(row["CLOSE"]),
+                    "rsi": _r(row["RSI_14"]),
+                    "percent_b": _r(row["BB_PERCENT_B"]),
+                    "forward": {str(h): _forward(frame, first, h) for h in horizons},
+                }
+            )
+        stats = []
+        for h in horizons:
+            values = [e["forward"][str(h)] for e in episodes if e["forward"][str(h)] is not None]
+            if values:
+                hits = [v > 0 for v in values] if success == "UP" else [v < 0 for v in values]
+                stats.append(
+                    {
+                        "days": h,
+                        "count": len(values),
+                        "mean_pct": _r(np.mean(values)),
+                        "median_pct": _r(np.median(values)),
+                        "success_rate_pct": _r(np.mean(hits) * 100),
+                    }
+                )
+            else:
+                stats.append({"days": h, "count": 0})
+        out.append(
+            {
+                **head,
+                "event_days": len(days),
+                "episode_count": len(episodes),
+                "episodes": episodes[:MAX_ROWS],
+                "horizons": stats,
+            }
+        )
+    rule = f" {match} ".join(describe_condition(c) for c in conditions)
+    return {
+        "conditions": rule,
+        "success": success,
+        "periods": out,
+        "definition": (
+            f"Event day = a trading day on which {rule}. Event days at most {EPISODE_GAP} "
+            "trading days apart form one episode; statistics use each episode's first day "
+            "(independent events). Forward return = close N trading days later / close of that "
+            f"day - 1 (may use days after the period's end). Success = forward return "
+            f"{'above' if success == 'UP' else 'below'} 0."
+        ),
+    }
+
+
+# --- backtest_rule --------------------------------------------------------------------------
+def backtest_rule(
+    frame: pd.DataFrame,
+    periods: Sequence[dict],
+    conditions: Sequence[dict],
+    match: str,
+    entry: str,
+    hold_days: int,
+) -> dict:
+    """A user rule: enter when the conditions hold, exit after ``hold_days`` trading days."""
+    mask = condition_mask(frame, conditions, match)
+    position = {ts: n for n, ts in enumerate(frame.index)}
+    out = []
+    for period in periods:
+        rows = _in_period(frame, period)
+        head = _period_head(frame, period)
+        if rows.empty:
+            out.append({**head, "trade_count": 0, "trades": []})
+            continue
+        last = position[rows.index[-1]]
+        trades, skipped, free_from = [], 0, 0
+        for ts in rows.index[mask.loc[rows.index]]:
+            signal = position[ts]
+            if signal < free_from:
+                continue
+            start = signal + 1 if entry == "NEXT_OPEN" else signal
+            stop = start + hold_days
+            if stop > last:
+                skipped += 1
+                continue
+            price_in = (
+                frame["OPEN"].iloc[start] if entry == "NEXT_OPEN" else frame["CLOSE"].iloc[start]
+            )
+            price_out = frame["CLOSE"].iloc[stop]
+            gross = price_out / price_in
+            net = gross * (1 - COST) ** 2 - 1
+            trades.append(
+                {
+                    "signal_date": _d(frame.index[signal]),
+                    "entry_date": _d(frame.index[start]),
+                    "exit_date": _d(frame.index[stop]),
+                    "entry_price": _r(price_in),
+                    "exit_price": _r(price_out),
+                    "net_return_pct": _r(net * 100),
+                }
+            )
+            free_from = stop + (1 if entry == "SAME_CLOSE" else 0)
+        close = rows["CLOSE"]
+        nets = [t["net_return_pct"] / 100 for t in trades]
+        result = {
+            **head,
+            "trade_count": len(trades),
+            "trades": trades[:MAX_ROWS],
+            "signals_not_traded": skipped,
+            "buy_and_hold_pct": _r((close.iloc[-1] / close.iloc[0] - 1) * 100),
+        }
+        if trades:
+            wins = sum(1 for n in nets if n > 0)
+            result.update(
+                {
+                    "wins": wins,
+                    "win_rate_pct": _r(wins / len(trades) * 100),
+                    "total_net_return_pct": _r((np.prod([1 + n for n in nets]) - 1) * 100),
+                    "average_trade_pct": _r(np.mean(nets) * 100),
+                }
+            )
+            result["excess_vs_buy_and_hold_pp"] = _r(
+                result["total_net_return_pct"] - result["buy_and_hold_pct"]
+            )
+        out.append(result)
+    rule = f" {match} ".join(describe_condition(c) for c in conditions)
+    timing = "the next day's open" if entry == "NEXT_OPEN" else "the signal day's close"
+    return {
+        "conditions": rule,
+        "entry": entry,
+        "hold_days": hold_days,
+        "periods": out,
+        "definition": (
+            f"Signal = a trading day on which {rule}; entry at {timing}; exit at the close of "
+            f"the {hold_days}th trading day after entry; no overlapping trades; {COST_PCT:.2f}% "
+            "cost per side; returns compounded; buy-and-hold = period's first close to last "
+            "close. Signals whose exit falls after the period's end are not traded."
+        ),
+    }
+
+
+# --- find_squeezes --------------------------------------------------------------------------
+def find_squeezes(
+    frame: pd.DataFrame,
+    start: str,
+    end: str,
+    width_percentile: float = 15,
+    breakout_within_days: int = 40,
+    forward_days: int = 20,
+) -> dict:
+    """Bollinger band squeezes and the first breakout after each."""
+    rows = frame.loc[pd.Timestamp(start) : pd.Timestamp(end)]
+    width = rows["BB_WIDTH"].dropna()
+    base = {
+        "start": start,
+        "end": end,
+        "width_percentile": width_percentile,
+        "definition": (
+            "Band width = (upper - lower) / middle of Bollinger 20/2; squeeze days = width at "
+            f"or below the period's {width_percentile:g}th percentile, days at most "
+            f"{SQUEEZE_GAP} trading days apart form one squeeze; breakout = first close above "
+            f"the upper (UP) or below the lower (DOWN) band within {breakout_within_days} "
+            f"trading days after the squeeze; fake = a close back through the middle band "
+            f"within {FAKE_BREAKOUT_DAYS} days; forward return over {forward_days} trading "
+            "days from the breakout close."
+        ),
+    }
+    if len(width) < 2:
+        return {**base, "squeezes": [], "squeeze_count": 0}
+    threshold = float(np.percentile(width, width_percentile))
+    position = {ts: n for n, ts in enumerate(frame.index)}
+    days = [position[ts] for ts in width.index[width <= threshold]]
+    squeezes = []
+    for group in _episodes(days, SQUEEZE_GAP):
+        span = frame.iloc[group[0] : group[-1] + 1]
+        narrow = span["BB_WIDTH"].idxmin()
+        item = {
+            "start": _d(frame.index[group[0]]),
+            "end": _d(frame.index[group[-1]]),
+            "narrowest_date": _d(narrow),
+            "narrowest_width": _r(span["BB_WIDTH"].min() * 100),
+        }
+        for k in range(group[-1] + 1, min(group[-1] + 1 + breakout_within_days, len(frame))):
+            row = frame.iloc[k]
+            direction = (
+                "UP"
+                if row["CLOSE"] > row["BB_UPPER"]
+                else "DOWN"
+                if row["CLOSE"] < row["BB_LOWER"]
+                else None
+            )
+            if direction is None:
+                continue
+            after = frame.iloc[k + 1 : k + 1 + FAKE_BREAKOUT_DAYS]
+            middle = row["BB_MIDDLE"]
+            fake = bool(
+                (after["CLOSE"] < middle).any()
+                if direction == "UP"
+                else (after["CLOSE"] > middle).any()
+            )
+            item["breakout"] = {
+                "date": _d(frame.index[k]),
+                "direction": direction,
+                "close": _r(row["CLOSE"]),
+                "fake": fake,
+                "forward_pct": _forward(frame, k, forward_days),
+            }
+            break
+        squeezes.append(item)
+    narrowest = width.idxmin()
+    return {
+        **base,
+        "width_threshold_pct": _r(threshold * 100),
+        "narrowest_date": _d(narrowest),
+        "narrowest_width_pct": _r(width.min() * 100),
+        "squeeze_count": len(squeezes),
+        "squeezes": squeezes[:MAX_ROWS],
+    }
+
+
+# --- find_divergences -----------------------------------------------------------------------
+def find_divergences(
+    frame: pd.DataFrame,
+    start: str,
+    end: str,
+    side: str,
+    pivot_window: int = 5,
+    min_rsi_gap: float = 3,
+    price_tolerance_pct: float = 1,
+    max_gap_days: int = 60,
+    forward_days: int = 20,
+) -> dict:
+    """RSI divergence candidates with every checked pivot and why it is or is not one."""
+    bearish = side == "BEARISH"
+    price = frame["HIGH"] if bearish else frame["LOW"]
+    rsi = frame["RSI_14"]
+    lo, hi = pd.Timestamp(start), pd.Timestamp(end)
+    pivots = []
+    for i in range(pivot_window, len(frame) - pivot_window):
+        window = price.iloc[i - pivot_window : i + pivot_window + 1]
+        value = price.iloc[i]
+        if (bearish and value == window.max()) or (not bearish and value == window.min()):
+            pivots.append(i)
+    checked, candidates = [], []
+    for k, i in enumerate(pivots):
+        if not lo <= frame.index[i] <= hi:
+            continue
+        row = {"date": _d(frame.index[i]), "price": _r(price.iloc[i]), "rsi": _r(rsi.iloc[i])}
+        earlier = [p for p in reversed(pivots[:k]) if MIN_PIVOT_GAP <= i - p <= max_gap_days]
+        if not earlier:
+            too_far = any(i - p > max_gap_days for p in pivots[:k])
+            checked.append(
+                {**row, "reason": "PIVOTS_TOO_FAR_APART" if too_far else "NO_EARLIER_PIVOT"}
+            )
+            continue
+        tolerance = price_tolerance_pct / 100
+        p1, r1 = price.iloc[i], rsi.iloc[i]
+        reason, chosen = None, earlier[0]
+        for previous in earlier:  # the latest earlier pivot that makes a divergence, if any
+            p0, r0 = price.iloc[previous], rsi.iloc[previous]
+            price_ok = p1 >= p0 * (1 - tolerance) if bearish else p1 <= p0 * (1 + tolerance)
+            rsi_ok = (r1 <= r0 - min_rsi_gap) if bearish else (r1 >= r0 + min_rsi_gap)
+            if price_ok and rsi_ok:
+                reason, chosen = "CANDIDATE", previous
+                break
+            if previous == earlier[0]:
+                if not price_ok:
+                    reason = "PRICE_NOT_HIGHER" if bearish else "PRICE_NOT_LOWER"
+                else:
+                    reason = "RSI_NOT_LOWER" if bearish else "RSI_NOT_HIGHER"
+        row["previous"] = {
+            "date": _d(frame.index[chosen]),
+            "price": _r(price.iloc[chosen]),
+            "rsi": _r(rsi.iloc[chosen]),
+        }
+        if reason == "CANDIDATE":
+            candidates.append({**row, "forward_pct": _forward(frame, i, forward_days)})
+        checked.append({**row, "reason": reason})
+    forwards = [c["forward_pct"] for c in candidates if c["forward_pct"] is not None]
+    word = "higher or equal" if bearish else "lower or equal"
+    rsi_word = "lower" if bearish else "higher"
+    return {
+        "start": start,
+        "end": end,
+        "side": side,
+        "candidate_count": len(candidates),
+        "candidates": candidates[:MAX_ROWS],
+        "checked_count": len(checked),
+        "checked": checked[:MAX_CHECKED],
+        "forward_days": forward_days,
+        "forward_mean_pct": _r(np.mean(forwards)) if forwards else None,
+        "forward_median_pct": _r(np.median(forwards)) if forwards else None,
+        "definition": (
+            f"Pivot = the {'highest high' if bearish else 'lowest low'} within {pivot_window} "
+            f"trading days on each side; each pivot is compared with the earlier pivots "
+            f"{MIN_PIVOT_GAP} to {max_gap_days} trading days before it; {side} candidate = "
+            f"price {word} (tolerance {price_tolerance_pct:g}%) while RSI 14 is {rsi_word} by "
+            f"at least {min_rsi_gap:g} points; forward return over {forward_days} trading days "
+            "from the candidate's close."
+        ),
+    }
