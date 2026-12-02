@@ -120,8 +120,10 @@ def test_laggard_and_split_semantic_checks():
     assert "lookback_days" in semantic_problem(
         "laggard_catchup", {**base, "benchmark": "XBANK", "lookback_days": 1}
     )
-    split = {"ticker": "XU100", "series": "CLOSE", "op": ">", "value": 1, "value_series": "SMA_200"}
-    assert "split" in semantic_problem("scan_events", {**_scan(), "split": split})
+    split = {"ticker": "XU100", "close_above": "SMA_200"}
+    assert validate_tool_call("scan_events", {**_scan(), "split": split}, planned=True) is None
+    old_shape = {"ticker": "XU100", "series": "SMA_200", "op": "<"}
+    assert validate_tool_call("scan_events", {**_scan(), "split": old_shape}, planned=True)
     assert (
         validate_tool_call("laggard_catchup", {**base, "benchmark": "XBANK"}, planned=True) is None
     )

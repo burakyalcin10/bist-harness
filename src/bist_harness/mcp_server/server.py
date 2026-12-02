@@ -1195,13 +1195,11 @@ def scan_events(
         if isinstance(other, dict):
             return other
         other_name, other_frame, _ = other
-        condition = {k: split.get(k) for k in ("series", "op", "value", "value_series")}
-        condition = {k: v for k, v in condition.items() if v is not None}
+        level = split["close_above"]
+        condition = {"series": "CLOSE", "op": ">", "value_series": level}
         holds = analytics.condition_mask(other_frame, [condition], "ALL").astype(float)
-        defined = other_frame[condition["series"]].notna()
-        if condition.get("value_series") is not None:
-            defined &= other_frame[condition["value_series"]].notna()
-        args["split"] = {"ticker": other_name, **condition}
+        defined = other_frame["CLOSE"].notna() & other_frame[level].notna()
+        args["split"] = {"ticker": other_name, "close_above": level}
         extra = {
             "split": holds.where(defined),
             "split_rule": f"{other_name} {analytics.describe_condition(condition)}",

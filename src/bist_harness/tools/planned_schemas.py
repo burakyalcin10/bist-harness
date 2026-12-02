@@ -63,20 +63,19 @@ _FORWARD = {
     "description": "Trading days after each event for the forward return.",
 }
 _TICKER = {"type": "string", "description": "Stock ticker of the study universe, or XU100."}
+SPLIT_LEVELS = ("SMA_20", "SMA_50", "SMA_200", "BB_MIDDLE")
 _SPLIT = {
     "type": "object",
     "description": (
-        "Optional: group the events by a condition on another ticker on the event day, e.g. "
-        "XU100 CLOSE > SMA_200 (market regime above or below its 200-day average)."
+        "Optional: split the events into two groups by whether another ticker closed above "
+        'a moving average on the event day, e.g. {"ticker": "XU100", "close_above": '
+        '"SMA_200"} for the market above or below its 200-day average.'
     ),
     "properties": {
         "ticker": {"type": "string", "description": "Ticker or index, e.g. XU100."},
-        "series": {"type": "string", "enum": list(SERIES)},
-        "op": {"type": "string", "enum": [o for o in OPS if not o.startswith("CROSSES")]},
-        "value": {"type": "number"},
-        "value_series": {"type": "string", "enum": list(SERIES)},
+        "close_above": {"type": "string", "enum": list(SPLIT_LEVELS)},
     },
-    "required": ["ticker", "series", "op"],
+    "required": ["ticker", "close_above"],
 }
 MIN_LOOKBACK, MAX_LOOKBACK = 5, 250
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
@@ -296,11 +295,6 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
                 f"condition {condition.get('series')} {condition.get('op')}: give exactly one "
                 "of value or value_series"
             )
-    split = arguments.get("split")
-    if isinstance(split, dict) and (split.get("value") is None) == (
-        split.get("value_series") is None
-    ):
-        return "split: give exactly one of value or value_series"
     if name == "laggard_catchup" and not (arguments.get("sector") or arguments.get("benchmark")):
         return "give a sector or benchmark (a sector index such as XBANK)"
     lookback = arguments.get("lookback_days")

@@ -62,7 +62,7 @@ CALLS = [
             "match": "ALL",
             "forward_days": [5, 20],
             "success": "DOWN",
-            "split": {"ticker": "XU100", "series": "CLOSE", "op": ">", "value_series": "SMA_200"},
+            "split": {"ticker": "XU100", "close_above": "SMA_200"},
         },
     ),
     (
@@ -128,7 +128,7 @@ def test_scan_events_split_reports_groups_and_rule():
         [RSI40],
         "ALL",
         [5],
-        split={"ticker": "XU100", "series": "CLOSE", "op": ">", "value_series": "SMA_200"},
+        split={"ticker": "XU100", "close_above": "SMA_200"},
     )
     assert "error" not in out, out
     assert out["split"] == "XU100 CLOSE > SMA_200"
@@ -136,12 +136,15 @@ def test_scan_events_split_reports_groups_and_rule():
 
 
 def test_scan_events_split_errors():
-    bad = {"ticker": "NOPE", "series": "CLOSE", "op": ">", "value_series": "SMA_200"}
+    bad = {"ticker": "NOPE", "close_above": "SMA_200"}
     out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=bad)
     assert out["error"]["code"] == "UNKNOWN_TICKER"
-    two = {"ticker": "XU100", "series": "CLOSE", "op": ">"}
-    out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=two)
-    assert "exactly one of value" in out["error"]["message"]
+    missing = {"ticker": "XU100"}
+    out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=missing)
+    assert out["error"]["code"] == "INVALID_ARGUMENT"
+    odd = {"ticker": "XU100", "close_above": "RSI_14"}
+    out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=odd)
+    assert out["error"]["code"] == "INVALID_ARGUMENT"
 
 
 def test_laggard_catchup_resolves_the_sector_from_its_index():
