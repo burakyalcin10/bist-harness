@@ -1,0 +1,326 @@
+{
+ "T01": {
+  "holds": {
+   "events": 6,
+   "dates": [
+    "2022-09-26",
+    "2023-01-06",
+    "2023-09-14",
+    "2023-12-13",
+    "2024-03-04",
+    "2025-09-08"
+   ],
+   "h5": {
+    "count": 6,
+    "mean": 2.56,
+    "median": 2.02,
+    "up_rate": 66.67
+   },
+   "h15": {
+    "count": 6,
+    "mean": 8.98,
+    "median": 4.22,
+    "up_rate": 83.33
+   }
+  },
+  "not": {
+   "events": 23,
+   "dates": [
+    "2022-02-24",
+    "2023-02-02",
+    "2023-02-08",
+    "2023-03-14",
+    "2023-03-29",
+    "2023-05-03",
+    "2023-10-20",
+    "2023-12-22",
+    "2024-05-31",
+    "2024-07-01",
+    "2024-07-29",
+    "2024-09-10",
+    "2024-10-01",
+    "2024-12-31",
+    "2025-03-19",
+    "2025-04-29",
+    "2025-06-13",
+    "2025-10-06",
+    "2025-10-14",
+    "2025-11-10",
+    "2025-12-29",
+    "2026-03-02",
+    "2026-05-20"
+   ],
+   "h5": {
+    "count": 23,
+    "mean": 0.82,
+    "median": -0.08,
+    "up_rate": 47.83
+   },
+   "h15": {
+    "count": 23,
+    "mean": 4.52,
+    "median": 3.47,
+    "up_rate": 65.22
+   }
+  }
+ },
+ "T02": {
+  "rise_from_period_low": {
+   "low": "2024-01-03",
+   "high": "2026-02-16",
+   "pct": 106.77,
+   "trading_days": 531
+  },
+  "largest_low_to_high": {
+   "low": "2024-01-03",
+   "high": "2026-02-16",
+   "pct": 106.77,
+   "trading_days": 531,
+   "rsi_at_high": 85.18,
+   "percent_b_at_high": 1.08,
+   "mean_volume_ratio": 1.02,
+   "toaso_return": 86.98,
+   "xu100_return": 93.46,
+   "abnormal_vs_toaso": 19.79,
+   "abnormal_vs_xu100": 13.31
+  }
+ },
+ "T03": {
+  "narrowest": {
+   "date": "2025-08-07",
+   "width_pct": 4.8
+  },
+  "first_breakout": {
+   "date": "2025-08-08",
+   "direction": "UP",
+   "volume_ratio": 1.12,
+   "fake": false,
+   "f10": 1.61,
+   "f20": -6.49
+  }
+ },
+ "T04": {
+  "rows": {
+   "AKBNK": {
+    "return": 309.96,
+    "volatility_annual": 48.03,
+    "max_drawdown": -33.98
+   },
+   "GARAN": {
+    "return": 446.94,
+    "volatility_annual": 46.02,
+    "max_drawdown": -35.76
+   },
+   "ISCTR": {
+    "return": 202.35,
+    "volatility_annual": 46.19,
+    "max_drawdown": -41.66
+   },
+   "YKBNK": {
+    "return": 244.11,
+    "volatility_annual": 47.27,
+    "max_drawdown": -41.62
+   },
+   "XU100": {
+    "return": 98.93,
+    "volatility_annual": 29.02,
+    "max_drawdown": -22.86
+   }
+  },
+  "ranking": [
+   "GARAN",
+   "AKBNK",
+   "YKBNK",
+   "ISCTR",
+   "XU100"
+  ],
+  "akbnk_excess_vs_xu100": 211.03,
+  "peer_mean_return": 297.8,
+  "akbnk_excess_vs_peers": 12.16
+ },
+ "T05": {
+  "candidates": 12,
+  "dates": [
+   "2022-07-29",
+   "2022-08-16",
+   "2023-06-22",
+   "2024-04-19",
+   "2024-09-11",
+   "2025-02-26",
+   "2025-03-24",
+   "2025-04-07",
+   "2025-04-22",
+   "2025-11-18",
+   "2025-12-05",
+   "2025-12-30"
+  ],
+  "deepest_close": "2022-02-04",
+  "deepest_is_candidate_within_5_days": false,
+  "f15": {
+   "mean": 6.88,
+   "up_rate": 91.67
+  },
+  "f30": {
+   "mean": 10.42,
+   "up_rate": 83.33
+  }
+ },
+ "T06": {
+  "events": 16,
+  "best": {
+   "date": "2023-05-08",
+   "f20": 64.41,
+   "close_above_sma50": false,
+   "close_above_sma200": false,
+   "volume_ratio": 0.96
+  },
+  "worst": {
+   "date": "2025-12-23",
+   "f20": -12.18,
+   "close_above_sma50": false,
+   "close_above_sma200": false,
+   "volume_ratio": 1.06
+  }
+ },
+ "T07": {
+  "events": 1,
+  "dates": [
+   "2023-05-02"
+  ],
+  "h10": {
+   "count": 1,
+   "mean": -9.75,
+   "median": -9.75,
+   "up_rate": 0.0
+  },
+  "h20": {
+   "count": 1,
+   "mean": 4.23,
+   "median": 4.23,
+   "up_rate": 100.0
+  }
+ },
+ "T08": {
+  "events": 7,
+  "dates": [
+   "2024-02-15",
+   "2025-01-16",
+   "2025-03-04",
+   "2025-05-08",
+   "2025-07-21",
+   "2026-01-06",
+   "2026-04-13"
+  ],
+  "h10": {
+   "count": 7,
+   "mean": 9.28,
+   "median": 7.43,
+   "up_rate": 71.43
+  },
+  "days_rsi_above_75": 50,
+  "days_close_above_upper_while_rsi_above_75": 23,
+  "h25": {
+   "count": 7,
+   "mean": 4.56,
+   "median": 3.67,
+   "up_rate": 71.43
+  }
+ },
+ "T09": {
+  "in_sample": {
+   "trades": 23,
+   "win_rate": 30.43,
+   "average_hold_days": 13.78,
+   "total_net": 65.84,
+   "trade_equity_max_drawdown": -17.61,
+   "buy_and_hold": 665.61
+  },
+  "out_of_sample": {
+   "trades": 22,
+   "win_rate": 27.27,
+   "average_hold_days": 11.91,
+   "total_net": -8.87,
+   "trade_equity_max_drawdown": -30.97,
+   "buy_and_hold": 63.73
+  }
+ },
+ "T10": {
+  "max_drawdown": {
+   "pct": -25.86,
+   "peak": "2024-07-30",
+   "trough": "2024-10-14",
+   "recovered": "2025-08-13"
+  },
+  "trading_days": 53,
+  "min_rsi": 27.93,
+  "days_close_below_lower": 7,
+  "mean_volume_ratio": 0.95,
+  "aksen_return": -20.68,
+  "xu100_return": -18.64,
+  "abnormal_vs_aksen": -5.18,
+  "abnormal_vs_xu100": -7.22
+ },
+ "T11": {
+  "holds": {
+   "events": 9,
+   "dates": [
+    "2021-01-04",
+    "2021-10-21",
+    "2021-12-08",
+    "2022-04-04",
+    "2022-04-11",
+    "2023-09-05",
+    "2023-11-14",
+    "2026-01-16",
+    "2026-09-09"
+   ],
+   "h5": {
+    "count": 9,
+    "mean": 0.52,
+    "median": 2.27,
+    "up_rate": 77.78
+   },
+   "h20": {
+    "count": 9,
+    "mean": 0.49,
+    "median": 0.28,
+    "up_rate": 55.56
+   }
+  },
+  "not": {
+   "events": 2,
+   "dates": [
+    "2021-06-10",
+    "2021-10-15"
+   ],
+   "h5": {
+    "count": 2,
+    "mean": 1.2,
+    "median": 1.2,
+    "up_rate": 50.0
+   },
+   "h20": {
+    "count": 2,
+    "mean": 1.03,
+    "median": 1.03,
+    "up_rate": 50.0
+   }
+  }
+ },
+ "T12": {
+  "high": {
+   "date": "2026-05-12",
+   "close": 27.14
+  },
+  "last": {
+   "date": "2026-11-13",
+   "close": 16.66
+  },
+  "fall_pct": -38.61,
+  "min_rsi": 26.36,
+  "days_rsi_below_30": 2,
+  "days_close_below_lower": 4,
+  "rsi_last": 37.93,
+  "percent_b_last": 0.3
+ }
+}
