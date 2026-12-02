@@ -341,18 +341,29 @@ ARGUMENT_DEFAULTS: dict[str, dict[str, object]] = {
 }
 
 
-def to_ollama_tools(names: Iterable[str] | None = None) -> list[dict]:
+def schema_table(planned: bool = False) -> dict[str, dict]:
+    """The legacy table, or the planned path's table (legacy + overlays + new tools)."""
+    if not planned:
+        return TOOL_SCHEMAS
+    from bist_harness.tools.planned_schemas import PLANNED_SCHEMAS  # noqa: PLC0415 (cycle)
+
+    return PLANNED_SCHEMAS
+
+
+def to_ollama_tools(names: Iterable[str] | None = None, *, planned: bool = False) -> list[dict]:
     """Return tool definitions in the shape Ollama's chat API expects.
 
     ``names`` restricts and orders the list; a name outside the spec raises ``KeyError``,
-    so a harness state can never expose a tool that does not exist.
+    so a harness state can never expose a tool that does not exist. ``planned`` reads the
+    planned path's table (design 2026-12-02); off, the output is the legacy one.
     """
+    table = schema_table(planned)
     selected = list(TOOL_SCHEMAS) if names is None else list(names)
     tools = []
     for name in selected:
-        if name not in TOOL_SCHEMAS:
+        if name not in table:
             raise KeyError(f"unknown tool: {name}")
-        spec = TOOL_SCHEMAS[name]
+        spec = table[name]
         tools.append(
             {
                 "type": "function",
@@ -385,21 +396,37 @@ def _value_problem(name: str, value: object, spec: dict) -> str | None:
             problem = _value_problem(f"{name} item", item, spec["items"])
             if problem:
                 return problem
+    if kind == "object" and "properties" in spec:  # the planned path's periods and conditions
+        if not isinstance(value, dict):
+            return f"{name} must be an object"
+        unexpected = sorted(set(value) - set(spec["properties"]))
+        if unexpected:
+            return f"{name} has unexpected key(s): {', '.join(unexpected)}"
+        missing = [key for key in spec.get("required", []) if key not in value]
+        if missing:
+            return f"{name} misses key(s): {', '.join(missing)}"
+        for key, item in value.items():
+            if item is None:
+                continue
+            problem = _value_problem(f"{name}.{key}", item, spec["properties"][key])
+            if problem:
+                return problem
     return None
 
 
-def validate_tool_call(name: str, arguments: object) -> str | None:
+def validate_tool_call(name: str, arguments: object, *, planned: bool = False) -> str | None:
     """Check a tool call against its schema; return ``None`` or a description of the problem.
 
     The harness runs this before a tool is executed, so an unknown tool, a missing or
     unexpected argument, a wrong type or a value outside an enum is reported back to
     the model (and counted as an invalid tool call) instead of being silently ignored.
     """
-    if name not in TOOL_SCHEMAS:
+    table = schema_table(planned)
+    if name not in table:
         return f"unknown tool: {name}"
     if not isinstance(arguments, dict):
         return "arguments must be a JSON object"
-    params = TOOL_SCHEMAS[name]["parameters"]
+    params = table[name]["parameters"]
     properties = params["properties"]
     unexpected = sorted(set(arguments) - set(properties))
     if unexpected:
@@ -411,4 +438,8 @@ def validate_tool_call(name: str, arguments: object) -> str | None:
         problem = _value_problem(key, value, properties[key])
         if problem:
             return problem
+    if planned:
+        from bist_harness.tools.planned_schemas import semantic_problem  # noqa: PLC0415
+
+        return semantic_problem(name, arguments)
     return None

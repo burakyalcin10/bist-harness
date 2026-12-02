@@ -1,0 +1,113 @@
+"""Tool definitions and call checks of the planned path (design 2026-12-02 §4, §5, §8)."""
+
+import copy
+
+import pytest
+
+from bist_harness.tools.planned_schemas import PLANNED_SCHEMAS, PLANNED_TOOLS
+from bist_harness.tools.schemas import TOOL_SCHEMAS, to_ollama_tools, validate_tool_call
+
+P = [{"label": "a", "start": "2024-01-01", "end": "2024-12-31"}]
+RSI30 = {"series": "RSI_14", "op": "<", "value": 30}
+
+
+def test_legacy_table_and_tools_are_unchanged():
+    assert set(PLANNED_TOOLS).isdisjoint(TOOL_SCHEMAS)
+    assert TOOL_SCHEMAS["detect_reversal_events"]["parameters"]["properties"]["forward_days"][
+        "enum"
+    ] == [1, 3, 5, 10]
+    legacy = to_ollama_tools()
+    assert [t["function"]["name"] for t in legacy] == list(TOOL_SCHEMAS)
+    for tool in legacy:
+        assert (
+            tool["function"]["parameters"] == TOOL_SCHEMAS[tool["function"]["name"]]["parameters"]
+        )
+
+
+def test_planned_overlay_accepts_twenty_days_only_on_the_planned_path():
+    call = {
+        "ticker": "PGSUS",
+        "start": "2024-01-01",
+        "end": "2024-12-31",
+        "event_type": "BOLLINGER_LOWER_TOUCH",
+        "forward_days": 20,
+    }
+    assert validate_tool_call("detect_reversal_events", call) is not None
+    assert validate_tool_call("detect_reversal_events", call, planned=True) is None
+    planned = to_ollama_tools(["detect_reversal_events", "scan_events"], planned=True)
+    enum = planned[0]["function"]["parameters"]["properties"]["forward_days"]["enum"]
+    assert enum == [1, 3, 5, 10, 20]
+    with pytest.raises(KeyError):
+        to_ollama_tools(["scan_events"])  # not offered on the legacy path
+
+
+def _scan(**overrides):
+    call = {
+        "ticker": "PGSUS",
+        "periods": copy.deepcopy(P),
+        "conditions": [dict(RSI30)],
+        "match": "ALL",
+        "forward_days": [5, 10],
+    }
+    call.update(overrides)
+    return call
+
+
+def test_valid_planned_calls_pass():
+    assert validate_tool_call("scan_events", _scan(), planned=True) is None
+    rule = {
+        "ticker": "KRDMD",
+        "periods": P,
+        "conditions": [RSI30, {"series": "CLOSE", "op": "<", "value_series": "BB_LOWER"}],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 10,
+    }
+    assert validate_tool_call("backtest_rule", rule, planned=True) is None
+    stats = {"tickers": ["TUPRS", "KRDMD"], "periods": P, "measures": ["RETURN"]}
+    assert validate_tool_call("window_stats", stats, planned=True) is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"conditions": []}, "conditions must not be empty"),
+        ({"conditions": [{"series": "RSI_14", "op": "<"}]}, "exactly one of value"),
+        (
+            {"conditions": [{"series": "RSI_14", "op": "<", "value": 30, "value_series": "CLOSE"}]},
+            "exactly one of value",
+        ),
+        ({"periods": []}, "periods must not be empty"),
+        ({"periods": [{"label": "a", "start": "2025-01-01", "end": "2024-01-01"}]}, "not be after"),
+        ({"periods": [{"label": "a", "start": "2024-01", "end": "2024-12-31"}]}, "YYYY-MM-DD"),
+        ({"periods": [{"label": "a", "start": "2024-01-01"}]}, "misses key"),
+        ({"conditions": [{"series": "RSI", "op": "<", "value": 30}]}, "must be one of"),
+        ({"conditions": [{"series": "RSI_14", "op": "<", "value": 30, "x": 1}]}, "unexpected key"),
+        ({"forward_days": [7]}, "must be one of"),
+    ],
+)
+def test_semantic_checks(overrides, fragment):
+    problem = validate_tool_call("scan_events", _scan(**overrides), planned=True)
+    assert problem is not None and fragment in problem
+
+
+@pytest.mark.parametrize("hold", [0, 61])
+def test_hold_days_range(hold):
+    rule = {
+        "ticker": "KRDMD",
+        "periods": P,
+        "conditions": [RSI30],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": hold,
+    }
+    assert "hold_days" in validate_tool_call("backtest_rule", rule, planned=True)
+
+
+def test_dates_required_for_at_dates():
+    call = {"ticker": "PGSUS", "periods": P, "at": "DATES", "fields": ["RSI_14"]}
+    assert "dates" in validate_tool_call("indicator_values", call, planned=True)
+
+
+def test_planned_table_is_legacy_plus_new():
+    assert set(PLANNED_SCHEMAS) == set(TOOL_SCHEMAS) | set(PLANNED_TOOLS)
