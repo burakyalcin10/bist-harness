@@ -287,3 +287,17 @@ def test_the_label_section_shows_its_first_lines_and_points_to_the_rest(monkeypa
     assert section[1:4] == cited[:3]
     assert section[4] == px.LABEL_REST["tr"].format(n=3, labels="[E4], [E5], [E6]")
     assert section[5:] == [note, DISCLAIMER["tr"]]
+
+
+def test_the_pointer_names_the_earlier_paragraphs_in_plan_order():
+    a, b = _lines("A", 1), _lines("B", 1, start=10)
+    late = _same_text(b, 20) + _same_text(a, 30) + _lines("C", 1, start=40)
+    s5 = SubQuestion("S5", "b?", "EVENTS", ("ASELS",), ())
+    s6 = SubQuestion("S6", "hepsi?", "EVENTS", ("ASELS",), ())
+    out = _explain(
+        Script(_cite_first, _cite_first, _cite_first),
+        a + b + late,
+        {"S1": ["E1"], "S5": ["E10"], "S6": [e.label for e in late]},
+        Plan((S1, s5, s6)),
+    )
+    assert out.text.split("\n\n")[2].startswith("S6: " + px.PART_SHOWN["tr"].format(sub="S1, S5"))

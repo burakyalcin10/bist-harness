@@ -257,6 +257,11 @@ def planned_explanation(
     attempts = 0
     sentence_of = {e.label: e.sentence for e in evidence}
     shown: dict[str, str] = {}  # evidence sentence -> the paragraph that showed it
+    order = {s.id: i for i, s in enumerate(plan.subquestions)}
+
+    def named(subs: Sequence[str]) -> str:
+        return ", ".join(sorted(subs, key=lambda s: order.get(s, len(order))))
+
     label_subs = [s.id for s in plan.subquestions if s.kind == "LABEL" and not s.unanswerable]
     for sub in plan.subquestions:
         if sub.unanswerable:
@@ -276,10 +281,10 @@ def planned_explanation(
         if sub.kind != "JUDGEMENT":  # a judgement asks for a reading, not the data again
             labels, earlier = _new_labels(labels, sentence_of, shown)
             if not labels:
-                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=", ".join(earlier)))
+                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=named(earlier)))
                 continue
             if earlier:
-                prefix = PART_SHOWN[language].format(sub=", ".join(earlier)) + "\n"
+                prefix = PART_SHOWN[language].format(sub=named(earlier)) + "\n"
         parts: list[str] = []
         for chunk in _chunks(labels):
             text, found = _turn(
@@ -299,7 +304,7 @@ def planned_explanation(
             elif text != NOT_COMPUTED[language]:
                 if sub.kind == "JUDGEMENT":
                     text, earlier = _drop_restated(text, shown)
-                    text = text or JUDGEMENT_COPIED[language].format(sub=", ".join(earlier))
+                    text = text or JUDGEMENT_COPIED[language].format(sub=named(earlier))
                 parts.append(text)
             else:
                 continue
