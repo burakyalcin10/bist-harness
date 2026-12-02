@@ -1130,6 +1130,7 @@ def window_stats(
     periods: list[dict],
     measures: list[str],
     compare_with: list[str] | None = None,
+    window_days: int | None = None,
 ) -> dict:
     start, end = _span(periods)
     frames, meta = {}, {}
@@ -1146,7 +1147,11 @@ def window_stats(
         "measures": measures,
         "compare_with": others,
     }
-    result = analytics.window_stats(frames, periods, measures, others)
+    if window_days is not None:  # only then: a call without it keeps its result id
+        args["window_days"] = window_days
+    result = analytics.window_stats(
+        frames, periods, measures, others, window_days or analytics.WINDOW_DAYS
+    )
     return _planned_output("window_stats", args, result, meta)
 
 

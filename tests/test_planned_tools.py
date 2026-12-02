@@ -243,3 +243,13 @@ def test_scan_events_accepts_a_daily_return_condition():
     out = srv.scan_events("ASELS", P, [up], "ALL", [5])
     assert "error" not in out, out
     assert out["periods"][0]["event_days"] > 0
+
+
+def test_window_stats_window_days_enters_the_id_only_when_given():
+    plain = srv.window_stats(["ASELS"], P, ["RETURN"])
+    assert "window_days" not in plain
+    best = srv.window_stats(["ASELS"], P, ["BEST_WINDOW"], window_days=40)
+    assert "error" not in best, best
+    assert best["window_days"] == 40
+    assert best["results"][0]["best_window"]["trading_days"] == 40
+    assert best["result_id"] != srv.window_stats(["ASELS"], P, ["BEST_WINDOW"])["result_id"]

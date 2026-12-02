@@ -207,3 +207,20 @@ def test_agreement_sentences_name_the_counts_and_the_hit_rates(language):
     rsi20 = next(r for r in out["horizons"][-1]["indicators"] if r["indicator"] == "RSI")
     assert pe._pct(rsi20["hit_pct_disagreement"], language) in text
     assert pe._pct(out["horizons"][-1]["base_rate_pct"], language) in text
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_window_sentences_name_the_best_window(language):
+    arguments = {
+        "tickers": ["ASELS"],
+        "periods": [{"label": "a", "start": "2021-01-01", "end": "2021-12-31"}],
+        "measures": ["BEST_WINDOW", "WORST_WINDOW"],
+        "window_days": 20,
+    }
+    analysis = _analysis([("window_stats", arguments)], language=language)
+    (call,) = analysis.tool_calls
+    text = " ".join(sentence for _, _, sentence in pe.planned_items(call, language))
+    best = call.output["results"][0]["best_window"]
+    assert best["start_date"] in text and best["end_date"] in text
+    assert pe._pct(best["pct"], language) in text
+    assert pe._pct(call.output["results"][0]["worst_window"]["pct"], language) in text

@@ -58,7 +58,17 @@ SERIES = (
 CHANNEL_WINDOWS = (10, 20, 55)
 OPS = ("<", "<=", ">", ">=", "CROSSES_ABOVE", "CROSSES_BELOW")
 HORIZONS = (1, 3, 5, 10, 20, 60)
-MEASURES = ("RETURN", "PEAK", "TROUGH", "MAX_DRAWDOWN", "RISE_FROM_LOW", "FALL_FROM_HIGH")
+MEASURES = (
+    "RETURN",
+    "PEAK",
+    "TROUGH",
+    "MAX_DRAWDOWN",
+    "RISE_FROM_LOW",
+    "FALL_FROM_HIGH",
+    "BEST_WINDOW",
+    "WORST_WINDOW",
+)
+WINDOW_DAYS = 20  # default length of BEST_WINDOW / WORST_WINDOW (G-25)
 AT = ("PERIOD_END", "PERIOD_PEAK", "PERIOD_TROUGH", "DATES")
 MAX_ROWS = 15
 EPISODE_GAP = 3  # event days at most this many trading days apart form one episode
@@ -187,7 +197,34 @@ def _period_head(frame: pd.DataFrame, period: dict) -> dict:
 
 
 # --- window_stats ---------------------------------------------------------------------------
-def _stats(frame: pd.DataFrame, period: dict, measures: Sequence[str]) -> dict:
+def _windows(close: pd.Series, measures: Sequence[str], window_days: int) -> dict:
+    """The ``window_days``-day close-to-close span with the highest / lowest return."""
+    out: dict = {}
+    if len(close) <= window_days:
+        return out
+    change = close / close.shift(window_days) - 1
+    for name, key, end in (
+        ("BEST_WINDOW", "best_window", change.idxmax),
+        ("WORST_WINDOW", "worst_window", change.idxmin),
+    ):
+        if name not in measures:
+            continue
+        last = close.index.get_loc(end())
+        first = last - window_days
+        out[key] = {
+            "start_date": _d(close.index[first]),
+            "start_close": _r(close.iloc[first]),
+            "end_date": _d(close.index[last]),
+            "end_close": _r(close.iloc[last]),
+            "pct": _r((close.iloc[last] / close.iloc[first] - 1) * 100),
+            "trading_days": window_days,
+        }
+    return out
+
+
+def _stats(
+    frame: pd.DataFrame, period: dict, measures: Sequence[str], window_days: int = WINDOW_DAYS
+) -> dict:
     rows = _in_period(frame, period)
     out = _period_head(frame, period)
     if rows.empty:
@@ -222,6 +259,7 @@ def _stats(frame: pd.DataFrame, period: dict, measures: Sequence[str]) -> dict:
             "pct": _r((close.loc[high] / close.loc[low] - 1) * 100),
             "trading_days": int(len(close.loc[low:high]) - 1),
         }
+    out.update(_windows(close, measures, window_days))
     if "FALL_FROM_HIGH" in measures:
         high = close.idxmax()
         after = close.loc[high:]
@@ -242,6 +280,7 @@ def window_stats(
     periods: Sequence[dict],
     measures: Sequence[str],
     compare_with: Sequence[str] | None = None,
+    window_days: int = WINDOW_DAYS,
 ) -> dict:
     """Return, peak, trough, maximum drawdown, rise from the low, per ticker and period.
 
@@ -254,7 +293,8 @@ def window_stats(
     results = []
     for period in periods:
         for ticker in tickers:
-            results.append({"ticker": ticker, **_stats(frames[ticker], period, measures)})
+            stats = _stats(frames[ticker], period, measures, window_days)
+            results.append({"ticker": ticker, **stats})
     ranking, excess = [], []
     for period in periods:
         label = period.get("label", "")
@@ -291,6 +331,12 @@ def window_stats(
             "maximum drawdown = largest fall from a running peak of the closes; rise from low "
             "= period's lowest close to the highest close after it, in trading days; excess "
             "= subject's return minus the other's, in percentage points."
+            + (
+                f" Best / worst window = the {window_days}-trading-day close-to-close span "
+                "inside the period with the highest / lowest return (first one on a tie)."
+                if {"BEST_WINDOW", "WORST_WINDOW"} & set(measures)
+                else ""
+            )
         ),
     }
 

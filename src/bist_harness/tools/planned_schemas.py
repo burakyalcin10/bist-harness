@@ -90,6 +90,7 @@ _SPLIT = {
     "required": ["ticker", "close_above"],
 }
 MIN_LOOKBACK, MAX_LOOKBACK = 5, 250
+MIN_WINDOW_DAYS, MAX_WINDOW_DAYS = 2, 250
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 _MATCH = {"type": "string", "enum": ["ALL", "ANY"], "description": "ALL: every condition holds."}
 
@@ -98,8 +99,10 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
         "description": (
             "Price statistics of stocks or the index over periods: return, peak and trough "
             "with dates, maximum drawdown, the rise from the period low to the following high "
-            "with its length in trading days. With compare_with, the first ticker's return "
-            "minus the other's (excess return). Several tickers come ranked by return."
+            "with its length in trading days, the best or worst N-trading-day window "
+            "(BEST_WINDOW / WORST_WINDOW with window_days). With compare_with, the first "
+            "ticker's return minus the other's (excess return). Several tickers come ranked "
+            "by return."
         ),
         "parameters": _obj(
             {
@@ -110,6 +113,13 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Stocks or XU100 to compare the first ticker with.",
+                },
+                "window_days": {
+                    "type": "integer",
+                    "description": (
+                        "Length in trading days of BEST_WINDOW / WORST_WINDOW (2 to 250; 20 "
+                        "when left out)."
+                    ),
                 },
             },
             ["tickers", "periods", "measures"],
@@ -449,6 +459,9 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     percentile = arguments.get("width_percentile")
     if percentile is not None and not 1 <= percentile <= 50:
         return "width_percentile must be between 1 and 50"
+    window = arguments.get("window_days")
+    if window is not None and not MIN_WINDOW_DAYS <= window <= MAX_WINDOW_DAYS:
+        return f"window_days must be between {MIN_WINDOW_DAYS} and {MAX_WINDOW_DAYS}"
     pivot = arguments.get("pivot_window")
     if pivot is not None and not 2 <= pivot <= 20:
         return "pivot_window must be between 2 and 20"

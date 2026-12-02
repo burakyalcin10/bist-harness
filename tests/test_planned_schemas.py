@@ -170,3 +170,10 @@ def test_indicator_agreement_checks(overrides, fragment):
         assert problem is None
     else:
         assert problem is not None and fragment in problem
+
+
+@pytest.mark.parametrize(("days", "ok"), [(2, True), (250, True), (1, False), (251, False)])
+def test_window_days_range(days, ok):
+    stats = {"tickers": ["ASELS"], "periods": P, "measures": ["BEST_WINDOW"], "window_days": days}
+    problem = validate_tool_call("window_stats", stats, planned=True)
+    assert (problem is None) == ok, problem

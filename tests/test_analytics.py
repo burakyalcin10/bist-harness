@@ -499,3 +499,27 @@ def test_indicator_agreement_skips_undefined_days():
     assert out["first_date"] == str(frame.index[0].date())
     only_two = _agree(frame, indicators=["RSI", "BB"], forward_days=[1])
     assert only_two["days"] == 6
+
+
+def test_window_stats_best_and_worst_window():
+    frame = an.series_frame(_flat_then([100.0, 100.0, 120.0, 120.0, 90.0, 90.0, 100.0]))
+    period = _period(frame)
+    out = an.window_stats({"X": frame}, [period], ["BEST_WINDOW", "WORST_WINDOW"], window_days=2)
+    row = out["results"][0]
+    assert row["best_window"] == {
+        "start_date": str(frame.index[0].date()),
+        "start_close": 100.0,
+        "end_date": str(frame.index[2].date()),
+        "end_close": 120.0,
+        "pct": 20.0,
+        "trading_days": 2,
+    }
+    assert row["worst_window"]["start_date"] == str(frame.index[2].date())
+    assert row["worst_window"]["pct"] == -25.0
+    assert "window" in out["definition"]
+
+
+def test_window_stats_window_longer_than_period_gives_none():
+    frame = an.series_frame(_flat_then([100.0, 101.0, 102.0]))
+    out = an.window_stats({"X": frame}, [_period(frame)], ["BEST_WINDOW"], window_days=3)
+    assert "best_window" not in out["results"][0]

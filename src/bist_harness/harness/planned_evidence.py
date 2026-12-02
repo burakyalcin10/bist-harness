@@ -199,6 +199,24 @@ def _window_items(out: dict, lang: str) -> list[Item]:
                     f"{move['trading_days']} trading days."
                 )
             items.append((f"{key}.{name}", move["pct"], text))
+        for name, tr_word, en_word in (
+            ("best_window", "en yüksek", "highest"),
+            ("worst_window", "en düşük", "lowest"),
+        ):
+            span = row.get(name)
+            if not span:
+                continue
+            text = (
+                f"{t}, {label} döneminde {span['trading_days']} işlem günlük {tr_word} getirili "
+                f"aralık: {span['start_date']} ({_num(span['start_close'], lang)}) → "
+                f"{span['end_date']} ({_num(span['end_close'], lang)}), "
+                f"{_pct(span['pct'], lang)}."
+                if tr
+                else f"{t}'s {span['trading_days']}-trading-day span with the {en_word} return "
+                f"in period {label}: {span['start_date']} ({_num(span['start_close'], lang)}) → "
+                f"{span['end_date']} ({_num(span['end_close'], lang)}), {_pct(span['pct'], lang)}."
+            )
+            items.append((f"{key}.{name}", span["pct"], text))
     for rank in out.get("ranking") or []:
         order = rank.get("order") or []
         listed = " > ".join(f"{r['ticker']} {_pct(r['return_pct'], lang)}" for r in order)
