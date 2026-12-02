@@ -43,7 +43,8 @@ _CONDITIONS = {
     "type": "array",
     "description": (
         "Conditions on one trading day, each compared with a number (value) or with another "
-        "series (value_series), e.g. RSI_14 <= 30 and LOW <= BB_LOWER."
+        "series (value_series), e.g. RSI_14 <= 30 and LOW <= BB_LOWER. RETURN_1D is the "
+        "day's close change in percent (RETURN_1D > 0: a positive close)."
     ),
     "items": {
         "type": "object",
@@ -240,7 +241,9 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                 "exclude_days": {
                     "type": "array",
                     "items": {"type": "integer"},
-                    "description": "N of 'without the best / worst N days' (5 and 10 when left out).",
+                    "description": (
+                        "N of 'without the best / worst N days' (5 and 10 when left out)."
+                    ),
                 },
             },
             ["ticker", "start", "end"],

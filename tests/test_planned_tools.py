@@ -224,3 +224,10 @@ def test_correlation_weekly_and_unknown_ticker():
     assert len(out["pairs"]) == 3
     out = srv.correlation(["ASELS", "NOPE"], "2021-01-01", "2022-06-30")
     assert out["error"]["code"] == "UNKNOWN_TICKER"
+
+
+def test_scan_events_accepts_a_daily_return_condition():
+    up = {"series": "RETURN_1D", "op": ">", "value": 0}
+    out = srv.scan_events("ASELS", P, [up], "ALL", [5])
+    assert "error" not in out, out
+    assert out["periods"][0]["event_days"] > 0

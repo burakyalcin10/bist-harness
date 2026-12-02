@@ -52,6 +52,8 @@ SERIES = (
     "CHANNEL_LOW_10",
     "CHANNEL_LOW_20",
     "CHANNEL_LOW_55",
+    # the day's close change in percent (decision G-23); the first day has none
+    "RETURN_1D",
 )
 CHANNEL_WINDOWS = (10, 20, 55)
 OPS = ("<", "<=", ">", ">=", "CROSSES_ABOVE", "CROSSES_BELOW")
@@ -104,6 +106,7 @@ def series_frame(history: pd.DataFrame) -> pd.DataFrame:
     for window in CHANNEL_WINDOWS:
         frame[f"CHANNEL_HIGH_{window}"] = df["High"].shift(1).rolling(window).max()
         frame[f"CHANNEL_LOW_{window}"] = df["Low"].shift(1).rolling(window).min()
+    frame["RETURN_1D"] = (close / close.shift(1) - 1) * 100
     # too few rows for a meaningful value: the same minimums as ``calculate_indicators``
     frame.iloc[: RSI_MIN_ROWS - 1, frame.columns.get_loc("RSI_14")] = np.nan
     for column in ("MACD", "MACD_SIGNAL"):

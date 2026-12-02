@@ -408,3 +408,10 @@ def test_backtest_rule_exit_conditions_close_the_trade_early():
     assert trade["exit_date"] == str(frame.index[28].date())  # 90 closes below the 10-day low
     assert trade["exit_reason"] == "EXIT_CONDITION"
     assert "exit" in out["definition"].lower()
+
+
+def test_return_1d_is_the_daily_close_change_in_percent():
+    frame = an.series_frame(_flat_then([100.0, 110.0, 99.0]))
+    assert "RETURN_1D" in an.SERIES
+    assert np.isnan(frame["RETURN_1D"].iloc[0])
+    assert frame["RETURN_1D"].iloc[1:].round(6).tolist() == [10.0, -10.0]
