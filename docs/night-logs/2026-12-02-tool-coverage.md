@@ -145,7 +145,43 @@ işareti, ret mesajına düzeltme ipucu.
   (tek negatif gün 2025-08-26; sonraki 5 gün %−8,68, 20 gün %−11,86). Yani sorunun düşüş tarafı
   bu veride neredeyse boş; doğru cevap bunu söylemeli.
 
-**Bekleyen ölçüm (modelle, uzak makine gerektirir; Burak'ın isteğiyle şimdilik gönderilmedi):**
-dev seti gerileme koşusu ve set 3 (`eval/plan_first/heldout3.md`, referans `dda17fe`'de sistem
-koşmadan önce commit edildi) planlı ve eski yolda, düzeltilmiş puanlayıcıyla. Set 2 artık temiz
-değil: kaçırdıkları G-23, G-25, G-26, G-27'yi seçtirdi.
+**Ölçüm (3 Aralık, `bist-r16-e2`, sıcaklık 0, tohum 42).** İlk deneme Tailscale kapalıyken
+yapıldı: 35 sorunun hepsi `MODEL_UNAVAILABLE`, modele hiç istek ulaşmadı (dosyalar
+`*_unavailable` adıyla ayrıldı). Bağlantı açılınca yeniden koşuldu.
+
+Set 3 (`eval/plan_first/heldout3.md`, referans `dda17fe`'de sistem koşmadan önce commit edildi),
+düzeltilmiş puanlayıcı:
+
+| Yol | Sayı eşleşmesi |
+|---|---|
+| Planlı | 75/143 (%52,4) |
+| Eski | 4/143 (%2,8) |
+
+Karşılaştırma için set 2 (aynı istem, araçlardan önce): planlı %50,7, eski %4,7. Eşik (%60)
+karşılanmadı. Yeni araçlar 12 sorunun 8'inde kullanıldı (`RETURN_1D` T01, T03;
+`BEST_WINDOW`/`WORST_WINDOW` T02, T04, T10; `indicator_agreement` T05, T08; `exit_timing:
+NEXT_OPEN` T09). Soru başına: T01 2/18, T02 10/15, T03 2/7, T04 6/18, T05 2/6, T06 6/7, T07 9/9,
+T08 10/11, T09 3/12, T10 4/12, T11 14/18, T12 7/10.
+
+Düşük puanların nedenleri (cevaplar elle okundu):
+
+- **Model çağrı hatası:** T01'de rejim olarak hissenin kendi SMA50'si yerine XU100'ün SMA50'si
+  seçildi ve koşul `BB_LOWER <= 0` yazıldı (doğrusu `LOW <= BB_LOWER`). T09'da örneklem içi
+  çağrının koşulu `MACD_SIGNAL` ile `MACD_SIGNAL`'in kesişimi diye yazıldı, reddedildi; örneklem
+  dışı çağrı doğru.
+- **Araç boşluğu:** T11 XU100'ün 100 günlük ortalamasına göre rejim istiyor; `split.close_above`
+  yalnız SMA_20, SMA_50, SMA_200 ve BB_MIDDLE kabul ediyor. Model aynı hatayla 10 kez reddedildi.
+- **Kapı (bilinen, ayrı karar):** T04'te GARAN, ISCTR ve YKBNK çalışma evreninin dışında kalan
+  referans bankalar; planlı çağrılar reddedildi. Ret mesajı "veya bir sektör emsali" diyor ama
+  AKBNK'nin evren içinde emsali yok; mesaj yanıltıcı.
+
+Dev seti v8 ile v6 karşılaştırması (11 soru): gerileme yok. Sonuçlar aynı (10 WATCH, 1
+REJECT_SIGNAL). Plan ve çağrıları aynı kalan 3 soruda (D05, D06, D09) cevap karakterine kadar
+aynı, kaybolan sayı 0. Reddedilen çağrılar 2 → 1, harness sorunları 5 → 3. Yeni araçlar 6 soruda
+kullanıldı. Diğer 8 soruda model farklı çağrılar yaptı (bkz. deterministik olmama bulgusu).
+
+Set 2 artık temiz değil: kaçırdıkları G-23, G-25, G-26, G-27'yi seçtirdi. Set 3 yalnız ölçüm
+için; yukarıdaki nedenlerden hiçbiri bu oturumda düzeltilmedi.
+
+Öneriler (onay bekliyor): `split.close_above`'a SMA_100 ve endeks rejimi; ret mesajında evren dışı
+semboller için doğru ifade; referans bankalar için kapı kararı.
