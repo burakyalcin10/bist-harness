@@ -23,8 +23,10 @@ Model `bist-r16-e2` (sıcaklık 0, tohum 42), bugün 2026-11-28 verisiyle; koşu
 
 | Yol | Sayı eşleşmesi | Yedek paragraf | Ortalama süre | Ortalama uzunluk |
 |---|---|---|---|---|
-| Planlı | 83/150 (%55,3) | 0 | 62 sn | 6,7k karakter |
-| Eski | 23/150 (%15,3) | 0 | 10 sn | 1,1k karakter |
+| Planlı | 83/150 (%55,3); düzeltilmiş 76/150 (%50,7) | 0 | 62 sn | 6,7k karakter |
+| Eski | 23/150 (%15,3); düzeltilmiş 7/150 (%4,7) | 0 | 10 sn | 1,1k karakter |
+
+Düzeltme (2 Aralık, `8bb7df5`): puanlayıcı cevaptaki `[E16]` gibi kanıt etiketlerini de sayı olarak okuyordu (16,01 referansı `[E16]` ile "eşleşmişti"). Düzeltilmiş oranlar yukarıda; set 1 için planlı %29,2, eski yol %2,2 (önce %35,1 ve %11,9).
 
 Set 1'de aynı ölçü planlı yol için %35,1, eski yol için %11,9 idi; setler farklı olduğu için iki
 oran doğrudan karşılaştırılamaz. Tasarımın kabul eşiği (≥ %60) bu sette de karşılanmadı.
@@ -71,3 +73,39 @@ kısaldı (9,1k → 4,4k), kanıt aynı. D02'ye bir getiri alt sorusu eklendi. G
 - Referans cevaplar (`scripts/heldout2_reference.py`, yalnız pandas, motor kodu içe aktarılmaz)
   sistem set 2'de koşmadan önce commit edildi (`598aad2`). Set 2 yalnız ölçüm içindir; sonucuna
   göre ayar yapılmadı.
+
+## Cevap uzunluğu ve tekrar (K-169; G-21, G-22)
+
+Burak'ın canlı sorusu (THYAO ve PGSUS hacim patlamaları, 2 Aralık) 18.875 karakterlik bir cevap
+üretti: 113 satırın 45'i aynen tekrar, 20 satır araç tanımı. Burak (2 Aralık): "Ölçüm planı
+yapalım A ve D okey gözüküyor onunla başlayalım". B (olay listesine sınır) ve C (yargıya yalnız
+özet satırları) onaylanmadı, yapılmadı.
+
+| No | Karar | Gerekçe |
+|---|---|---|
+| G-21 | Alt soru turuna yalnız daha önce gösterilmemiş kanıt cümleleri verilir; cümleler metne göre eşlenir (aynı çağrı tekrarlanınca aynı cümle yeni etiketle gelir). Tamamı gösterilmişse "kanıtı Sx ile aynı" göndermesi, bir kısmı gösterilmişse "(Kanıtın bir kısmı Sx paragrafında.)" notu. Yargı turu diğer grupları okumaya devam eder; cevabından yalnız gösterilmiş bir cümleyi tekrar eden satırlar çıkarılır; kendi cümlesi kalmazsa "Model bu soru için kanıtı tekrarladı, yeni bir okuma yazmadı" yazılır. | `bist-r16-e2` verilen her satırı kopyalıyor (yeniden eğitim yok). Sayılar ve modelin çağrıları değişmez; yalnız hangi satırın hangi paragrafta gösterildiği. Yargı çıktısından satır çıkarmak modelin okumasını değiştirmez: çıkan satırlar zaten gösterilmiş kanıt cümleleridir. |
+| G-22 | Etiket ve kontrol bölümü (niyetin asgari kanıtı) ilk 3 atıflı satırı gösterir, kalanını etiketleriyle anar; harness notları (veri sonu, ön kayıtlı dönem) ve sorumluluk reddi aynen kalır. Kapı ve etiket aynı kanıtı kullanmaya devam eder. | Bu bölüm çoğu soruda ilgisiz (haftanın günü testi, standart backtest) ve cevabın sonunu dolduruyordu. |
+
+Ölçüm (`b11a718` öncesi ve sonrası; canlı soru, dev seti, set 2 planlı yol):
+
+| Koşu | Karakter | Aynen tekrar eden satır | Araç tanımı satırı | Yedek paragraf |
+|---|---|---|---|---|
+| Canlı soru | 18.875 → 8.763 | 45 → 0 | 20 → 3 | 0 |
+| Dev (11) | 67.430 → 48.932 | 117 → 4 | 29 → 22 | 0 |
+| Set 2 (12) | 80.157 → 47.695 | 165 → 1 | 41 → 20 | 0 |
+
+Set 2 puanı önce ve sonra aynı: 76/150 (%50,7). Kaybolan sayıların hepsi ya etiket bölümünden
+(beklenen, kayıtta) ya da modelin bu koşuda farklı plan veya çağrı yaptığı sorulardan geliyor:
+plan ve çağrıları iki koşuda aynı kalan 11 soruda etiket bölümü dışında kaybolan sayı yok.
+
+**Bulgu: model koşudan koşuya aynı değil.** Sıcaklık 0 ve tohum 42 ile, kod değişmeden, 23
+sorunun 12'sinde plan ya da araç çağrıları iki koşu arasında farklı çıktı (ör. D08'de
+`BB_LOWER <= CLOSE` yerine `LOW <= BB_LOWER`). Açıklama kodu çağrılardan sonra çalıştığı için bu
+fark G-21/G-22'den gelemez; uzaktaki Ollama sunucusunun deterministik olmamasından geliyor
+(olası neden: GPU üzerinde toplu işleme ya da önbellek). Önceki "deterministik" ifadeleri bu
+açıdan zayıf: tek koşuluk puanlar birkaç puan oynayabilir. Sunumda tekrar sorulan bir soru
+farklı bir plan çıkarabilir.
+
+Açık kalanlar: canlı soruda S4 hâlâ uzun (modelin çağırdığı gösterge araçlarının soruyla ilgisiz
+satırları); yargı soruları çoğunlukla okuma yazmıyor (artık açıkça görünüyor); pozitif/negatif
+kapanış ayrımı için günlük getiri serisi yok (öneri, onay bekliyor).

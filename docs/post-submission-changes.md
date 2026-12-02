@@ -51,6 +51,9 @@ Python araçları üretir, harness denetler ve doğrular.
 | `a22a951` | `seasonality`, `return_distribution` (VaR/CVaR, en iyi/kötü günler), `correlation`, kanal serileri, kural testinde çıkış koşulu (G-19). |
 | `b29b7de` | Tutulmuş set 2 (Antigravity'nin 16 sorusundan tohum 42 ile 12'si), sistem koşmadan önce. |
 | `598aad2` | Set 2'nin bağımsız referans cevapları (yalnız pandas), sistem koşmadan önce. |
+| `b11a718` | Cevapta her kanıt cümlesi bir kez; kısa etiket bölümü (G-21, G-22, K-169). |
+| `b171df4` | Göndermeler plan sırasıyla. |
+| `8bb7df5` | Puanlayıcı: `[E16]` gibi kanıt atıfları sayı sayılmaz; önceki oranlar düzeltildi. |
 
 Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
 koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
