@@ -361,6 +361,35 @@ def indicator_values(
 
 
 # --- scan_events ----------------------------------------------------------------------------
+def _horizon_stats(episodes: Sequence[dict], horizons: Sequence[int], success: str) -> list[dict]:
+    stats = []
+    for h in horizons:
+        values = [e["forward"][str(h)] for e in episodes if e["forward"][str(h)] is not None]
+        if values:
+            hits = [v > 0 for v in values] if success == "UP" else [v < 0 for v in values]
+            stats.append(
+                {
+                    "days": h,
+                    "count": len(values),
+                    "mean_pct": _r(np.mean(values)),
+                    "median_pct": _r(np.median(values)),
+                    "success_rate_pct": _r(np.mean(hits) * 100),
+                }
+            )
+        else:
+            stats.append({"days": h, "count": 0})
+    return stats
+
+
+def _split_value(split: pd.Series, ts) -> bool | None:
+    """The split condition on a day: the last known value on or before it (another series
+    may trade on other days); ``None`` when it is not defined (e.g. SMA200 too short)."""
+    known = split.loc[:ts]
+    if known.empty or pd.isna(known.iloc[-1]):
+        return None
+    return bool(known.iloc[-1])
+
+
 def scan_events(
     frame: pd.DataFrame,
     periods: Sequence[dict],
@@ -368,8 +397,15 @@ def scan_events(
     match: str,
     forward_days: Sequence[int],
     success: str = "UP",
+    *,
+    split: pd.Series | None = None,
+    split_rule: str | None = None,
 ) -> dict:
-    """Days on which the conditions hold, grouped into episodes, and what followed them."""
+    """Days on which the conditions hold, grouped into episodes, and what followed them.
+
+    With ``split`` (1 / 0 / NaN per day of another series, decision G-18) each episode is
+    put in the group of the split condition on its first day, and every group gets the same
+    statistics: events in two market regimes, for instance."""
     mask = condition_mask(frame, conditions, match)
     horizons = sorted(set(int(h) for h in forward_days))
     position = {ts: n for n, ts in enumerate(frame.index)}
@@ -383,53 +419,208 @@ def scan_events(
         for group in groups:
             first = group[0]
             row = frame.iloc[first]
-            episodes.append(
-                {
-                    "start": _d(frame.index[first]),
-                    "end": _d(frame.index[group[-1]]),
-                    "days": len(group),
-                    "close": _r(row["CLOSE"]),
-                    "rsi": _r(row["RSI_14"]),
-                    "percent_b": _r(row["BB_PERCENT_B"]),
-                    "forward": {str(h): _forward(frame, first, h) for h in horizons},
-                }
-            )
-        stats = []
-        for h in horizons:
-            values = [e["forward"][str(h)] for e in episodes if e["forward"][str(h)] is not None]
-            if values:
-                hits = [v > 0 for v in values] if success == "UP" else [v < 0 for v in values]
-                stats.append(
+            episode = {
+                "start": _d(frame.index[first]),
+                "end": _d(frame.index[group[-1]]),
+                "days": len(group),
+                "close": _r(row["CLOSE"]),
+                "rsi": _r(row["RSI_14"]),
+                "percent_b": _r(row["BB_PERCENT_B"]),
+                "forward": {str(h): _forward(frame, first, h) for h in horizons},
+            }
+            if split is not None:
+                episode["split"] = _split_value(split, frame.index[first])
+            episodes.append(episode)
+        result = {
+            **head,
+            "event_days": len(days),
+            "episode_count": len(episodes),
+            "episodes": episodes[:MAX_ROWS],
+            "horizons": _horizon_stats(episodes, horizons, success),
+        }
+        if split is not None:
+            result["groups"] = []
+            for holds in (True, False, None):
+                members = [e for e in episodes if e["split"] is holds]
+                if holds is None and not members:
+                    continue
+                result["groups"].append(
                     {
-                        "days": h,
-                        "count": len(values),
-                        "mean_pct": _r(np.mean(values)),
-                        "median_pct": _r(np.median(values)),
-                        "success_rate_pct": _r(np.mean(hits) * 100),
+                        "holds": holds,
+                        "episode_count": len(members),
+                        "first_days": [e["start"] for e in members][:MAX_ROWS],
+                        "horizons": _horizon_stats(members, horizons, success),
                     }
                 )
-            else:
-                stats.append({"days": h, "count": 0})
-        out.append(
-            {
-                **head,
-                "event_days": len(days),
-                "episode_count": len(episodes),
-                "episodes": episodes[:MAX_ROWS],
-                "horizons": stats,
-            }
-        )
+        out.append(result)
     rule = f" {match} ".join(describe_condition(c) for c in conditions)
+    definition = (
+        f"Event day = a trading day on which {rule}. Event days at most {EPISODE_GAP} "
+        "trading days apart form one episode; statistics use each episode's first day "
+        "(independent events). Forward return = close N trading days later / close of that "
+        f"day - 1 (may use days after the period's end). Success = forward return "
+        f"{'above' if success == 'UP' else 'below'} 0."
+    )
+    extra: dict = {}
+    if split is not None:
+        extra["split"] = split_rule
+        definition += (
+            f" Groups: whether {split_rule} held on the episode's first day (the last close on "
+            "or before it); undefined values form their own group."
+        )
     return {
         "conditions": rule,
         "success": success,
+        **extra,
         "periods": out,
+        "definition": definition,
+    }
+
+
+# --- laggard_catchup ------------------------------------------------------------------------
+MAX_DATES = 24
+
+
+def _month_ends(index: pd.DatetimeIndex) -> list[int]:
+    """Positions of the last trading day of each month; the last row only counts when a
+    later row shows the month changed (it never does), so it is left out."""
+    months = index.to_period("M")
+    return [n for n in range(len(index) - 1) if months[n] != months[n + 1]]
+
+
+def _change(series: pd.Series, a: int, b: int) -> float | None:
+    if a < 0 or b >= len(series):
+        return None
+    first, last = series.iloc[a], series.iloc[b]
+    if pd.isna(first) or pd.isna(last) or first == 0:
+        return None
+    return float(last / first - 1)
+
+
+def laggard_catchup(
+    closes: dict[str, pd.Series],
+    start: str,
+    end: str,
+    lookback_days: int,
+    forward_days: Sequence[int],
+    *,
+    benchmark: pd.Series | None = None,
+    benchmark_name: str = "SECTOR_MEDIAN",
+    market: pd.Series | None = None,
+    market_name: str | None = None,
+    reference: Sequence[str] = (),
+) -> dict:
+    """Sector laggards at month ends and their excess return over the next days.
+
+    At each month end in [start, end]: a member is a laggard when its return over the last
+    ``lookback_days`` is below the benchmark's (a sector index, or the members' median);
+    with ``market``, only month ends on which the benchmark's return beat the market's
+    count. Excess = member's forward return minus the benchmark's, in percentage points;
+    success = excess above 0 (the laggard caught up). Leaders (the other members) are the
+    control group."""
+    calendar = pd.DatetimeIndex(
+        (benchmark if benchmark is not None else next(iter(closes.values()))).index
+    )
+    aligned = {t: s.reindex(calendar, method="ffill") for t, s in closes.items()}
+    bench = benchmark.reindex(calendar) if benchmark is not None else None
+    mkt = market.reindex(calendar, method="ffill") if market is not None else None
+    horizons = sorted(set(int(h) for h in forward_days))
+    lo, hi = pd.Timestamp(start), pd.Timestamp(end)
+    dates, observations = [], {"LAGGARD": [], "LEADER": []}
+    checked = used = 0
+    for p in _month_ends(calendar):
+        if not lo <= calendar[p] <= hi:
+            continue
+        back = {t: _change(s, p - lookback_days, p) for t, s in aligned.items()}
+        known = [v for v in back.values() if v is not None]
+        if bench is not None:
+            bench_back = _change(bench, p - lookback_days, p)
+        else:
+            bench_back = float(np.median(known)) if known else None
+        if bench_back is None:
+            continue
+        checked += 1
+        row: dict = {"date": _d(calendar[p]), "benchmark_lookback_pct": _r(bench_back * 100)}
+        gate = True
+        if mkt is not None:
+            market_back = _change(mkt, p - lookback_days, p)
+            row["market_lookback_pct"] = _r(market_back * 100) if market_back is not None else None
+            gate = market_back is not None and bench_back > market_back
+        row["gate"] = gate
+        row["laggards"] = []
+        if gate:
+            used += 1
+            forward_members = {
+                h: {t: _change(s, p, p + h) for t, s in aligned.items()} for h in horizons
+            }
+            bench_forward = {}
+            for h in horizons:
+                if bench is not None:
+                    bench_forward[h] = _change(bench, p, p + h)
+                else:
+                    values = [v for v in forward_members[h].values() if v is not None]
+                    bench_forward[h] = float(np.median(values)) if values else None
+            for ticker, value in back.items():
+                if value is None:
+                    continue
+                group = "LAGGARD" if value < bench_back else "LEADER"
+                excess = {}
+                for h in horizons:
+                    mine, theirs = forward_members[h][ticker], bench_forward[h]
+                    excess[str(h)] = (
+                        _r((mine - theirs) * 100)
+                        if mine is not None and theirs is not None
+                        else None
+                    )
+                observations[group].append({"date": row["date"], "forward": excess})
+                if group == "LAGGARD":
+                    row["laggards"].append(
+                        {"ticker": ticker, "lookback_pct": _r(value * 100), "excess": excess}
+                    )
+        dates.append(row)
+    groups = []
+    for name, rows in observations.items():
+        stats = []
+        for h in horizons:
+            values = [r["forward"][str(h)] for r in rows if r["forward"][str(h)] is not None]
+            item: dict = {"days": h, "count": len(values)}
+            if values:
+                item.update(
+                    {
+                        "dates": len({r["date"] for r in rows if r["forward"][str(h)] is not None}),
+                        "mean_excess_pp": _r(np.mean(values)),
+                        "median_excess_pp": _r(np.median(values)),
+                        "success_rate_pct": _r(np.mean([v > 0 for v in values]) * 100),
+                    }
+                )
+            stats.append(item)
+        groups.append({"group": name, "horizons": stats})
+    gate_text = (
+        f" Only month ends on which the {benchmark_name} return over the same "
+        f"{lookback_days} days beat the {market_name} return count."
+        if market is not None
+        else ""
+    )
+    return {
+        "members": list(closes),
+        "reference_members": [t for t in closes if t in set(reference)],
+        "benchmark": benchmark_name,
+        "market": market_name,
+        "lookback_days": lookback_days,
+        "forward_days": horizons,
+        "dates_checked": checked,
+        "dates_used": used,
+        "dates": dates[:MAX_DATES],
+        "groups": groups,
         "definition": (
-            f"Event day = a trading day on which {rule}. Event days at most {EPISODE_GAP} "
-            "trading days apart form one episode; statistics use each episode's first day "
-            "(independent events). Forward return = close N trading days later / close of that "
-            f"day - 1 (may use days after the period's end). Success = forward return "
-            f"{'above' if success == 'UP' else 'below'} 0."
+            f"At each month end (last trading day of the month) from {start} to {end}: a "
+            f"member is a laggard when its return over the last {lookback_days} trading days "
+            f"is below the {benchmark_name} return over the same days; the other members are "
+            f"leaders (control group).{gate_text} Excess = member's return N trading days "
+            f"later minus the {benchmark_name} return, in percentage points (may use days "
+            "after the period's end); success = excess above 0 (caught up). Observations of "
+            "consecutive month ends overlap when N is longer than a month, so they are not "
+            "independent."
         ),
     }
 

@@ -29,10 +29,16 @@ LABEL_GROUP = "LABEL"
 
 # The tools that serve a sub-question's kind: their items lead its group (§6).
 KIND_TOOLS: dict[str, tuple[str, ...]] = {
-    "RETURN": ("window_stats",),
+    "RETURN": ("window_stats", "laggard_catchup"),
     "EXTREMES": ("window_stats",),
     "LEVEL": ("indicator_values", "find_support_resistance"),
-    "EVENTS": ("scan_events", "detect_reversal_events", "test_weekday_pattern", "indicator_values"),
+    "EVENTS": (
+        "scan_events",
+        "laggard_catchup",
+        "detect_reversal_events",
+        "test_weekday_pattern",
+        "indicator_values",
+    ),
     "BACKTEST": ("backtest_rule",),
     "PATTERN": ("find_squeezes", "find_divergences", "scan_events"),
     "LABEL": ("detect_reversal_events", "scan_events", "indicator_values", "run_backtest"),
@@ -345,6 +351,8 @@ def _scan_items(out: dict, lang: str) -> list[Item]:
                 f"{_pct(h['median_pct'], lang)}, success rate {_pct(h['success_rate_pct'], lang)}."
             )
             items.append((f"{key}.horizon[{h['days']}].mean_pct", h["mean_pct"], text))
+        for group in period.get("groups") or []:
+            items += _split_items(t, label, out.get("split"), group, key, lang)
         for ep in period.get("episodes") or []:
             forward = ", ".join(
                 f"{d} {'gün' if tr else 'days'} {_pct(v, lang)}"
@@ -362,6 +370,158 @@ def _scan_items(out: dict, lang: str) -> list[Item]:
                 f"{_num(ep['percent_b'], lang)}; forward return: {forward or 'no data'}."
             )
             items.append((f"{key}.episodes[{ep['start']}]", ep["close"], text))
+    return items
+
+
+_SPLIT_WORDS = {
+    True: ("sağlanırken", "held"),
+    False: ("sağlanmazken", "did not hold"),
+    None: ("tanımsızken", "was undefined"),
+}
+
+
+def _split_items(t, label, rule, group: dict, key: str, lang: str) -> list[Item]:
+    """One group of a split scan (G-18): its event count and its forward statistics."""
+    tr = lang == "tr"
+    holds = group.get("holds")
+    tr_word, en_word = _SPLIT_WORDS[holds]
+    gkey = f"{key}.groups[{holds}]"
+    days = ", ".join(group.get("first_days") or [])
+    count = group.get("episode_count", 0)
+    if tr:
+        listed = f" (ilk günler: {days})" if days else ""
+        text = f"{t}, {label} döneminde olayın ilk günü {rule} koşulu {tr_word} {count} olay oluştu{listed}."
+    else:
+        listed = f" (first days: {days})" if days else ""
+        text = f"{t}, period {label}: {count} events began on a day when {rule} {en_word}{listed}."
+    items: list[Item] = [(f"{gkey}.episode_count", count, text)]
+    for h in group.get("horizons") or []:
+        if not h.get("count"):
+            continue
+        text = (
+            f"{t}, {label} döneminde {rule} koşulu {tr_word} başlayan olaylardan {h['days']} "
+            f"işlem günü sonraki getiri ({h['count']} olay): ortalama "
+            f"{_pct(h['mean_pct'], lang)}, medyan {_pct(h['median_pct'], lang)}, başarı oranı "
+            f"{_pct(h['success_rate_pct'], lang)}."
+            if tr
+            else f"{t}, period {label}, events that began when {rule} {en_word}: return "
+            f"{h['days']} trading days later ({h['count']} events): mean "
+            f"{_pct(h['mean_pct'], lang)}, median {_pct(h['median_pct'], lang)}, success rate "
+            f"{_pct(h['success_rate_pct'], lang)}."
+        )
+        items.append((f"{gkey}.horizon[{h['days']}].mean_pct", h["mean_pct"], text))
+    return items
+
+
+# --- laggard_catchup ------------------------------------------------------------------------
+_GROUP_WORDS = {
+    "LAGGARD": ("Geride kalanların", "Laggards' "),
+    "LEADER": ("Öndekilerin (kontrol grubu)", "Leaders' (control group)"),
+}
+
+
+def _pp(value, lang: str) -> str:
+    return f"{_num(value, lang)} {'puan' if lang == 'tr' else 'pp'}"
+
+
+def _laggard_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    sector, bench, market = out.get("sector"), out.get("benchmark"), out.get("market")
+    lookback = out.get("lookback_days")
+    members = ", ".join(out.get("members") or [])
+    checked, used = out.get("dates_checked", 0), out.get("dates_used", 0)
+    if market:
+        text = (
+            f"{sector} sektöründe ({members}) {out['start']} – {out['end']} arasındaki "
+            f"{checked} ay sonunun {used} tanesinde {bench} son {lookback} işlem günü "
+            f"getirisinde {market} endeksini geçti; çalışma bu ay sonlarını kullanır."
+            if tr
+            else f"In the {sector} sector ({members}), {bench} beat {market} over the last "
+            f"{lookback} trading days on {used} of {checked} month ends from {out['start']} "
+            f"to {out['end']}; the study uses those month ends."
+        )
+    else:
+        text = (
+            f"{sector} sektöründe ({members}) {out['start']} – {out['end']} arasındaki "
+            f"{checked} ay sonu {bench} ile karşılaştırıldı (son {lookback} işlem günü)."
+            if tr
+            else f"In the {sector} sector ({members}), {checked} month ends from "
+            f"{out['start']} to {out['end']} were compared with {bench} (last {lookback} "
+            "trading days)."
+        )
+    items.append(("dates_used", used, text))
+    reference = out.get("reference_members") or []
+    if reference:
+        names = ", ".join(reference)
+        text = (
+            f"{names} sektörün referans hisseleridir (30 hisselik çalışma evreninin dışında); "
+            "yalnız sektör karşılaştırmasında kullanılır."
+            if tr
+            else f"{names} are the sector's reference stocks (outside the 30-stock study "
+            "universe), used only for the sector comparison."
+        )
+        items.append(("reference_members", names, text))
+    for group in out.get("groups") or []:
+        tr_word, en_word = _GROUP_WORDS[group["group"]]
+        en_word = en_word.strip()
+        for h in group.get("horizons") or []:
+            gkey = f"groups[{group['group']}].horizon[{h['days']}]"
+            if not h.get("count"):
+                text = (
+                    f"{tr_word} {h['days']} işlem günü sonraki fazla getirisi için gözlem yok."
+                    if tr
+                    else f"{en_word} excess return {h['days']} trading days later: no observations."
+                )
+                items.append((f"{gkey}.count", 0, text))
+                continue
+            text = (
+                f"{tr_word} {h['days']} işlem günü sonraki {bench} getirisine göre fazla "
+                f"getirisi ({h['count']} gözlem, {h['dates']} ay sonu): ortalama "
+                f"{_pp(h['mean_excess_pp'], lang)}, medyan {_pp(h['median_excess_pp'], lang)}, "
+                f"başarı oranı (fazla getiri sıfırın üzerinde) {_pct(h['success_rate_pct'], lang)}."
+                if tr
+                else f"{en_word} excess return over {bench} {h['days']} trading days later "
+                f"({h['count']} observations, {h['dates']} month ends): mean "
+                f"{_pp(h['mean_excess_pp'], lang)}, median {_pp(h['median_excess_pp'], lang)}, "
+                f"success rate (excess above zero) {_pct(h['success_rate_pct'], lang)}."
+            )
+            items.append((f"{gkey}.mean_excess_pp", h["mean_excess_pp"], text))
+    missed = [d["date"] for d in out.get("dates") or [] if not d.get("gate")]
+    if missed and market:
+        text = (
+            f"{bench} şu ay sonlarında {market} endeksini geçemediği için kullanılmadı: "
+            f"{', '.join(missed)}."
+            if tr
+            else f"Month ends not used because {bench} did not beat {market}: {', '.join(missed)}."
+        )
+        items.append(("dates[gate=false]", len(missed), text))
+    for row in out.get("dates") or []:
+        if not row.get("gate"):
+            continue
+        lags = []
+        for lag in row.get("laggards") or []:
+            excess = ", ".join(
+                f"{d} {'gün' if tr else 'days'} {_pp(v, lang)}"
+                for d, v in (lag.get("excess") or {}).items()
+                if v is not None
+            )
+            lags.append(f"{lag['ticker']} {_pct(lag['lookback_pct'], lang)} ({excess or '-'})")
+        market_part = f", {market} {_pct(row.get('market_lookback_pct'), lang)}" if market else ""
+        listed = "; ".join(lags)
+        if tr:
+            text = (
+                f"{row['date']} ay sonu: {bench} son {lookback} gün "
+                f"{_pct(row['benchmark_lookback_pct'], lang)}{market_part}; geride kalanlar ve "
+                f"sonraki fazla getirileri: {listed or 'yok'}."
+            )
+        else:
+            text = (
+                f"Month end {row['date']}: {bench} last {lookback} days "
+                f"{_pct(row['benchmark_lookback_pct'], lang)}{market_part}; laggards and their "
+                f"later excess returns: {listed or 'none'}."
+            )
+        items.append((f"dates[{row['date']}]", row["benchmark_lookback_pct"], text))
     return items
 
 
@@ -555,6 +715,7 @@ BUILDERS = {
     "window_stats": _window_items,
     "indicator_values": _indicator_items,
     "scan_events": _scan_items,
+    "laggard_catchup": _laggard_items,
     "backtest_rule": _rule_items,
     "find_squeezes": _squeeze_items,
     "find_divergences": _divergence_items,

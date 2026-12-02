@@ -3,7 +3,7 @@
 Tool definitions of the planned path (design 2026-12-02 §5 and §8).
 
 ``TOOL_SCHEMAS`` (the legacy table) is not changed: a legacy run's requests stay
-byte-identical. The planned path offers the six composable tools below and one overlay of an
+byte-identical. The planned path offers the composable tools below and one overlay of an
 existing tool (``detect_reversal_events`` with a 20-day horizon). ``semantic_problem`` adds the
 checks a JSON schema cannot express (a condition has exactly one comparison value, periods are
 ordered, ``hold_days`` is in range); the harness rejects such a call and the model retries.
@@ -63,6 +63,22 @@ _FORWARD = {
     "description": "Trading days after each event for the forward return.",
 }
 _TICKER = {"type": "string", "description": "Stock ticker of the study universe, or XU100."}
+_SPLIT = {
+    "type": "object",
+    "description": (
+        "Optional: group the events by a condition on another ticker on the event day, e.g. "
+        "XU100 CLOSE > SMA_200 (market regime above or below its 200-day average)."
+    ),
+    "properties": {
+        "ticker": {"type": "string", "description": "Ticker or index, e.g. XU100."},
+        "series": {"type": "string", "enum": list(SERIES)},
+        "op": {"type": "string", "enum": [o for o in OPS if not o.startswith("CROSSES")]},
+        "value": {"type": "number"},
+        "value_series": {"type": "string", "enum": list(SERIES)},
+    },
+    "required": ["ticker", "series", "op"],
+}
+MIN_LOOKBACK, MAX_LOOKBACK = 5, 250
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 _MATCH = {"type": "string", "enum": ["ALL", "ANY"], "description": "ALL: every condition holds."}
 
@@ -121,8 +137,43 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                 "match": _MATCH,
                 "forward_days": _FORWARD,
                 "success": {"type": "string", "enum": ["UP", "DOWN"]},
+                "split": _SPLIT,
             },
             ["ticker", "periods", "conditions", "match", "forward_days"],
+        ),
+    },
+    "laggard_catchup": {
+        "description": (
+            "Sector laggards at each month end and whether they caught up: a member stock is a "
+            "laggard when its return over the last lookback_days is below the sector "
+            "benchmark's (a sector index such as XBANK, or the members' median); with market "
+            "(e.g. XU100), only month ends on which the benchmark beat the market count. Per "
+            "horizon: excess return of laggards and of leaders versus the benchmark (mean, "
+            "median, success rate = caught up, count), and the laggards of each month end."
+        ),
+        "parameters": _obj(
+            {
+                "sector": {
+                    "type": "string",
+                    "description": "Sector name, e.g. Banking (optional with a sector index).",
+                },
+                "benchmark": {
+                    "type": "string",
+                    "description": "Sector index to measure the members against, e.g. XBANK.",
+                },
+                "market": {
+                    "type": "string",
+                    "description": "Index the benchmark must beat at the month end, e.g. XU100.",
+                },
+                "start": _DATE,
+                "end": _DATE,
+                "lookback_days": {
+                    "type": "integer",
+                    "description": "Trading days of the return that marks a laggard (default 60).",
+                },
+                "forward_days": _FORWARD,
+            },
+            ["start", "end", "forward_days"],
         ),
     },
     "backtest_rule": {
@@ -245,6 +296,16 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
                 f"condition {condition.get('series')} {condition.get('op')}: give exactly one "
                 "of value or value_series"
             )
+    split = arguments.get("split")
+    if isinstance(split, dict) and (split.get("value") is None) == (
+        split.get("value_series") is None
+    ):
+        return "split: give exactly one of value or value_series"
+    if name == "laggard_catchup" and not (arguments.get("sector") or arguments.get("benchmark")):
+        return "give a sector or benchmark (a sector index such as XBANK)"
+    lookback = arguments.get("lookback_days")
+    if lookback is not None and not MIN_LOOKBACK <= lookback <= MAX_LOOKBACK:
+        return f"lookback_days must be between {MIN_LOOKBACK} and {MAX_LOOKBACK}"
     hold = arguments.get("hold_days")
     if hold is not None and not 1 <= hold <= MAX_HOLD_DAYS:
         return f"hold_days must be between 1 and {MAX_HOLD_DAYS}"

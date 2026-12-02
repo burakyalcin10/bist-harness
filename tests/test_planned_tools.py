@@ -53,6 +53,29 @@ CALLS = [
         "find_divergences",
         {"ticker": "ASELS", "start": "2021-01-01", "end": "2022-06-30", "side": "BEARISH"},
     ),
+    (
+        "scan_events",
+        {
+            "ticker": "ASELS",
+            "periods": P,
+            "conditions": [RSI40],
+            "match": "ALL",
+            "forward_days": [5, 20],
+            "success": "DOWN",
+            "split": {"ticker": "XU100", "series": "CLOSE", "op": ">", "value_series": "SMA_200"},
+        },
+    ),
+    (
+        "laggard_catchup",
+        {
+            "benchmark": "XBANK",
+            "market": "XU100",
+            "start": "2021-01-01",
+            "end": "2022-06-30",
+            "lookback_days": 60,
+            "forward_days": [20, 60],
+        },
+    ),
 ]
 
 
@@ -96,3 +119,57 @@ def test_quality_check_reads_planned_tickers_and_periods():
         "XU100",
     ]
     assert srv._periods_end({"periods": TWO}) == "2022-06-30"
+
+
+def test_scan_events_split_reports_groups_and_rule():
+    out = srv.scan_events(
+        "ASELS",
+        P,
+        [RSI40],
+        "ALL",
+        [5],
+        split={"ticker": "XU100", "series": "CLOSE", "op": ">", "value_series": "SMA_200"},
+    )
+    assert "error" not in out, out
+    assert out["split"] == "XU100 CLOSE > SMA_200"
+    assert [g["holds"] for g in out["periods"][0]["groups"]][:2] == [True, False]
+
+
+def test_scan_events_split_errors():
+    bad = {"ticker": "NOPE", "series": "CLOSE", "op": ">", "value_series": "SMA_200"}
+    out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=bad)
+    assert out["error"]["code"] == "UNKNOWN_TICKER"
+    two = {"ticker": "XU100", "series": "CLOSE", "op": ">"}
+    out = srv.scan_events("ASELS", P, [RSI40], "ALL", [5], split=two)
+    assert "exactly one of value" in out["error"]["message"]
+
+
+def test_laggard_catchup_resolves_the_sector_from_its_index():
+    out = srv.laggard_catchup(
+        start="2021-01-01", end="2022-06-30", forward_days=[20], benchmark="XBANK"
+    )
+    assert "error" not in out, out
+    assert out["sector"] == "Banking"
+    assert out["members"][0] == "AKBNK"
+    assert set(out["reference_members"]) == {"GARAN", "ISCTR", "YKBNK", "HALKB", "VAKBN"}
+
+
+def test_laggard_catchup_by_sector_name_uses_the_member_median():
+    out = srv.laggard_catchup(
+        start="2021-01-01", end="2022-06-30", forward_days=[20], sector="bankacılık"
+    )
+    assert "error" not in out, out
+    assert out["benchmark"] == "SECTOR_MEDIAN"
+
+
+def test_laggard_catchup_errors():
+    out = srv.laggard_catchup(start="2021-01-01", end="2022-06-30", forward_days=[20])
+    assert out["error"]["code"] == "INVALID_ARGUMENT"
+    out = srv.laggard_catchup(
+        start="2021-01-01", end="2022-06-30", forward_days=[20], sector="uzay"
+    )
+    assert out["error"]["code"] == "UNKNOWN_SECTOR"
+    out = srv.laggard_catchup(
+        start="2021-01-01", end="2022-06-30", forward_days=[20], benchmark="ASELS"
+    )
+    assert out["error"]["code"] == "UNKNOWN_INDEX"

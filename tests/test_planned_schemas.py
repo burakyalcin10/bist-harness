@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from bist_harness.tools.planned_schemas import PLANNED_SCHEMAS, PLANNED_TOOLS
+from bist_harness.tools.planned_schemas import PLANNED_SCHEMAS, PLANNED_TOOLS, semantic_problem
 from bist_harness.tools.schemas import TOOL_SCHEMAS, to_ollama_tools, validate_tool_call
 
 P = [{"label": "a", "start": "2024-01-01", "end": "2024-12-31"}]
@@ -111,3 +111,17 @@ def test_dates_required_for_at_dates():
 
 def test_planned_table_is_legacy_plus_new():
     assert set(PLANNED_SCHEMAS) == set(TOOL_SCHEMAS) | set(PLANNED_TOOLS)
+
+
+def test_laggard_and_split_semantic_checks():
+    base = {"start": "2025-01-01", "end": "2026-06-30", "forward_days": [20, 60]}
+    assert "sector or benchmark" in semantic_problem("laggard_catchup", base)
+    assert semantic_problem("laggard_catchup", {**base, "benchmark": "XBANK"}) is None
+    assert "lookback_days" in semantic_problem(
+        "laggard_catchup", {**base, "benchmark": "XBANK", "lookback_days": 1}
+    )
+    split = {"ticker": "XU100", "series": "CLOSE", "op": ">", "value": 1, "value_series": "SMA_200"}
+    assert "split" in semantic_problem("scan_events", {**_scan(), "split": split})
+    assert (
+        validate_tool_call("laggard_catchup", {**base, "benchmark": "XBANK"}, planned=True) is None
+    )

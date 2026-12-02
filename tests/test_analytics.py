@@ -183,3 +183,131 @@ def test_short_period_no_crash():
     )
     assert out["periods"][0]["event_days"] == 0
     assert an.find_squeezes(frame, period[0]["start"], period[0]["end"])["squeezes"] == []
+
+
+def test_scan_events_split_groups_episodes_by_another_series():
+    """G-18: events grouped by a condition on another series (e.g. XU100 above SMA200)."""
+    close = [100] * 30 + [80] + [100] * 20 + [80] + [100] * 30
+    frame = an.series_frame(_flat_then(close))
+    split = pd.Series(np.nan, index=frame.index)
+    split.iloc[:40] = 1.0
+    split.iloc[40:] = 0.0
+    out = an.scan_events(
+        frame,
+        [_period(frame)],
+        [{"series": "CLOSE", "op": "<", "value": 95}],
+        "ALL",
+        [1, 5],
+        "DOWN",
+        split=split,
+        split_rule="XU100 CLOSE > SMA_200",
+    )
+    period = out["periods"][0]
+    assert out["split"] == "XU100 CLOSE > SMA_200"
+    assert [e["split"] for e in period["episodes"]] == [True, False]
+    groups = {g["holds"]: g for g in period["groups"]}
+    assert groups[True]["episode_count"] == 1
+    assert groups[False]["episode_count"] == 1
+    five = {h["days"]: h for h in groups[True]["horizons"]}[5]
+    assert five["count"] == 1
+    assert five["success_rate_pct"] == 0.0  # 80 -> 100 is a rise: not a DOWN success
+    assert "XU100 CLOSE > SMA_200" in out["definition"]
+
+
+def test_scan_events_split_unknown_value_is_its_own_group():
+    close = [100] * 30 + [80] + [100] * 30
+    frame = an.series_frame(_flat_then(close))
+    split = pd.Series(np.nan, index=frame.index)  # e.g. SMA200 not yet defined
+    out = an.scan_events(
+        frame,
+        [_period(frame)],
+        [{"series": "CLOSE", "op": "<", "value": 95}],
+        "ALL",
+        [1],
+        split=split,
+        split_rule="XU100 CLOSE > SMA_200",
+    )
+    period = out["periods"][0]
+    assert period["episodes"][0]["split"] is None
+    assert [g["holds"] for g in period["groups"]] == [True, False, None]
+    assert period["groups"][2]["episode_count"] == 1
+
+
+def test_scan_events_without_split_has_no_groups():
+    frame = an.series_frame(_flat_then([100] * 30 + [80] + [100] * 30))
+    out = an.scan_events(
+        frame, [_period(frame)], [{"series": "CLOSE", "op": "<", "value": 95}], "ALL", [1]
+    )
+    assert "split" not in out
+    assert "groups" not in out["periods"][0]
+
+
+def _growth(rate, n=120, start="2024-01-01"):
+    index = pd.bdate_range(start, periods=n)
+    return pd.Series(100 * (1 + rate) ** np.arange(n), index=index)
+
+
+def test_laggard_catchup_month_ends_gate_and_forward_excess():
+    bench = _growth(0.01)
+    out = an.laggard_catchup(
+        {"AAA": _growth(0.01), "BBB": _growth(0.005)},
+        "2024-01-01",
+        "2024-06-30",
+        20,
+        [5],
+        benchmark=bench,
+        benchmark_name="XBANK",
+        market=_growth(0.0),
+        market_name="XU100",
+        reference=("BBB",),
+    )
+    # month ends Jan..May (the last data row is not a known month end)
+    assert out["dates_checked"] == 5
+    assert out["dates_used"] == 5
+    assert out["reference_members"] == ["BBB"]
+    first = out["dates"][0]
+    assert first["date"] == "2024-01-31"
+    assert [lag["ticker"] for lag in first["laggards"]] == ["BBB"]
+    groups = {g["group"]: g for g in out["groups"]}
+    lag5 = groups["LAGGARD"]["horizons"][0]
+    assert lag5["count"] == 5
+    assert lag5["mean_excess_pp"] == pytest.approx((1.005**5 - 1.01**5) * 100, abs=0.01)
+    assert lag5["success_rate_pct"] == 0.0
+    lead5 = groups["LEADER"]["horizons"][0]
+    assert lead5["count"] == 5
+    assert lead5["mean_excess_pp"] == pytest.approx(0.0, abs=0.01)
+    assert "overlap" in out["definition"]
+
+
+def test_laggard_catchup_gate_skips_dates_the_benchmark_does_not_win():
+    out = an.laggard_catchup(
+        {"AAA": _growth(0.01), "BBB": _growth(0.005)},
+        "2024-01-01",
+        "2024-06-30",
+        20,
+        [5],
+        benchmark=_growth(0.01),
+        benchmark_name="XBANK",
+        market=_growth(0.02),
+        market_name="XU100",
+    )
+    assert out["dates_checked"] == 5
+    assert out["dates_used"] == 0
+    assert all(not d["gate"] for d in out["dates"])
+    assert {g["group"]: g["horizons"][0]["count"] for g in out["groups"]} == {
+        "LAGGARD": 0,
+        "LEADER": 0,
+    }
+
+
+def test_laggard_catchup_without_benchmark_uses_member_median():
+    out = an.laggard_catchup(
+        {"AAA": _growth(0.01), "BBB": _growth(0.005), "CCC": _growth(0.0)},
+        "2024-01-01",
+        "2024-06-30",
+        20,
+        [5],
+    )
+    assert out["benchmark"] == "SECTOR_MEDIAN"
+    # median = BBB's return: only CCC lags it
+    assert [lag["ticker"] for lag in out["dates"][0]["laggards"]] == ["CCC"]

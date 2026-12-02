@@ -39,10 +39,11 @@ PLANNED_SCENARIOS = (
     "FUNDAMENTAL_REACTION",
 )
 PLANNED_STATE_TOOLS: dict[str, tuple[str, ...]] = {
-    "LOAD_MARKET_DATA": ("window_stats",),
+    "LOAD_MARKET_DATA": ("window_stats", "laggard_catchup"),
     "CALCULATE_TECHNICALS": ("indicator_values", "find_support_resistance"),
     "RUN_PATTERN_AND_REVERSAL_ANALYSIS": (
         "scan_events",
+        "laggard_catchup",
         "find_squeezes",
         "find_divergences",
         "detect_reversal_events",

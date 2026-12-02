@@ -98,7 +98,7 @@ def test_planned_run_answers_each_subquestion():
     assert start.detail["harness_version"] == "2026-12-02-plan-first"
     assert analysis.outcome != machine.ANALYSIS_UNSAFE, analysis.answer
     turns = client.tool_turns()
-    assert [t["function"]["name"] for t in turns[0]["tools"]] == ["window_stats"]
+    assert [t["function"]["name"] for t in turns[0]["tools"]] == ["window_stats", "laggard_catchup"]
     by_tool = {c.tool: c for c in analysis.tool_calls if c.allowed}
     assert by_tool["window_stats"].source == "model"
     assert by_tool["get_stock_history"].source == "harness"

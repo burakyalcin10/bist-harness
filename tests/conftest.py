@@ -37,6 +37,7 @@ IMPLEMENTED_TOOLS = {
     "window_stats",
     "indicator_values",
     "scan_events",
+    "laggard_catchup",
     "backtest_rule",
     "find_squeezes",
     "find_divergences",

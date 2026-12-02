@@ -161,3 +161,36 @@ def test_each_sentence_is_one_sentence_for_the_validator(name, arguments, langua
     analysis = _analysis([(name, arguments)], language=language)
     for _, _, sentence in pe.planned_items(analysis.tool_calls[0], language):
         assert len(_sentences(f"{sentence} [E1]")) == 1, sentence
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_laggard_sentences_with_laggards_hold_only_output_numbers(monkeypatch, language):
+    from bist_harness.harness.validator import _sentences
+
+    seeds = {"XBANK": 1, "XU100": 2, "AKBNK": 3, "GARAN": 4, "ISCTR": 5}
+    monkeypatch.setattr(
+        srv, "load_history", lambda ticker: ohlcv(1200, seeds.get(ticker, 9), drift=0.001)
+    )
+    call = (
+        "laggard_catchup",
+        {
+            "benchmark": "XBANK",
+            "market": "XU100",
+            "start": "2021-01-01",
+            "end": "2022-06-30",
+            "lookback_days": 60,
+            "forward_days": [20, 60],
+        },
+    )
+    analysis = _analysis([call], language=language)
+    (record,) = analysis.tool_calls
+    assert any(d["laggards"] for d in record.output["dates"])
+    items = pe.planned_items(record, language)
+    allowed = collect_numbers(record.output) + [
+        n for s in _strings(record.output) for n in extract_numbers(s)
+    ]
+    allowed += list(CONSTANTS)
+    for _, _, sentence in items:
+        assert len(_sentences(f"{sentence} [E1]")) == 1, sentence
+        for number in extract_numbers(sentence):
+            assert any(numbers_match(number, a) for a in allowed), (number, sentence)

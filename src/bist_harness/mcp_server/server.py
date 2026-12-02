@@ -1175,6 +1175,7 @@ def scan_events(
     match: str,
     forward_days: list[int],
     success: str = "UP",
+    split: dict | None = None,
 ) -> dict:
     loaded = _planned_frame(ticker, *_span(periods))
     if isinstance(loaded, dict):
@@ -1188,8 +1189,90 @@ def scan_events(
         "forward_days": forward_days,
         "success": success,
     }
-    result = analytics.scan_events(frame, periods, conditions, match, forward_days, success)
+    extra: dict = {}
+    if split is not None:
+        other = _planned_frame(split["ticker"], *_span(periods))
+        if isinstance(other, dict):
+            return other
+        other_name, other_frame, _ = other
+        condition = {k: split.get(k) for k in ("series", "op", "value", "value_series")}
+        condition = {k: v for k, v in condition.items() if v is not None}
+        holds = analytics.condition_mask(other_frame, [condition], "ALL").astype(float)
+        defined = other_frame[condition["series"]].notna()
+        if condition.get("value_series") is not None:
+            defined &= other_frame[condition["value_series"]].notna()
+        args["split"] = {"ticker": other_name, **condition}
+        extra = {
+            "split": holds.where(defined),
+            "split_rule": f"{other_name} {analytics.describe_condition(condition)}",
+        }
+    result = analytics.scan_events(
+        frame, periods, conditions, match, forward_days, success, **extra
+    )
     return _planned_output("scan_events", args, result, meta)
+
+
+# The sector a sector index measures (the only sector index with a peer group).
+INDEX_SECTOR = {"XBANK": "Banking"}
+
+
+@_tool
+def laggard_catchup(
+    start: str,
+    end: str,
+    forward_days: list[int],
+    sector: str | None = None,
+    benchmark: str | None = None,
+    market: str | None = None,
+    lookback_days: int = 60,
+) -> dict:
+    """Sector laggards at month ends and their excess return afterwards (decision G-18).
+
+    The members are the sector's peer group: its study stocks and its reference stocks (a
+    sector study needs the whole sector; no label is given on a reference stock)."""
+    for code in (benchmark, market):
+        if code is not None and not snapshot.is_index(code):
+            known = ", ".join(snapshot.INDEX_SYMBOLS)
+            return _error("UNKNOWN_INDEX", f"{code!r} is not an index; indices: {known}.")
+    bench_name = normalize_ticker(benchmark) if benchmark else None
+    wanted = sector or INDEX_SECTOR.get(bench_name or "")
+    group_name = peers.sector_group(wanted) if wanted else None
+    if group_name is None:
+        return _error("UNKNOWN_SECTOR", f"{wanted!r} names no sector peer group.")
+    group = peers.resolve_sector(group_name)
+    loaded = _load_window(bench_name or group.universe[0], start, end, index=bool(bench_name))
+    if isinstance(loaded, dict):
+        return loaded
+    _, _, meta = loaded
+    try:
+        closes = {t: load_history(t)["Close"] for t in group.members}
+        bench = load_history(bench_name)["Close"] if bench_name else None
+        market_name = normalize_ticker(market) if market else None
+        mkt = load_history(market_name)["Close"] if market_name else None
+    except (DataUnavailableError, ValueError, KeyError) as exc:
+        return _error("DATA_UNAVAILABLE", str(exc))
+    args = {
+        "sector": group.name,
+        "benchmark": bench_name,
+        "market": market_name,
+        "start": start,
+        "end": end,
+        "lookback_days": lookback_days,
+        "forward_days": forward_days,
+    }
+    result = analytics.laggard_catchup(
+        closes,
+        start,
+        end,
+        lookback_days,
+        forward_days,
+        benchmark=bench,
+        benchmark_name=bench_name or "SECTOR_MEDIAN",
+        market=mkt,
+        market_name=market_name,
+        reference=group.reference,
+    )
+    return _planned_output("laggard_catchup", args, result, meta)
 
 
 @_tool
