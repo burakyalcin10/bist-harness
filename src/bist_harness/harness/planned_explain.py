@@ -15,6 +15,12 @@ The answer is assembled by the harness, one paragraph per sub-question in plan o
   else shown last under its own heading.
 
 A turn rejected twice shows its evidence sentences instead (marked as the fallback).
+
+A group longer than ``CHUNK_LINES`` is explained in several turns of at most that many
+lines (decision G-14): ``bist-r16-e2`` restates every line it is given and its reply is cut
+near 4300 characters (K-153), which breaks the JSON. A chunk the model says does not answer
+the question is dropped, unless every chunk says so. A judgement turn sees at most
+``CHUNK_LINES`` lines, taken in turn from each other sub-question's group.
 """
 
 from __future__ import annotations
@@ -37,7 +43,13 @@ FALLBACK_HEAD = {
     "tr": "(model açıklaması doğrulanamadı; kanıt cümleleri)",
     "en": "(the model's explanation did not validate; the evidence sentences)",
 }
-MAX_JUDGEMENT_LINES = 40
+CHUNK_LINES = 10
+# A sub-question whose evidence group is the same as an earlier one's (decision G-15): the
+# model restates every line, so a second turn would repeat that paragraph word for word.
+SAME_AS = {
+    "tr": "Bu alt sorunun kanıtı {sub} ile aynı; cevabı {sub} paragrafında.",
+    "en": "This sub-question has the same evidence as {sub}; its answer is in {sub}.",
+}
 
 
 def _sub_prompt(eligible: Sequence[str], language: str) -> str:
@@ -124,12 +136,25 @@ def _sentences(evidence: Sequence[Evidence], labels: Sequence[str]) -> list[str]
 
 
 def _judgement_labels(plan: Plan, groups: dict[str, list[str]], sub: SubQuestion) -> list[str]:
+    """The other groups' lines in turn (each group's first line, then each second line...),
+    at most ``CHUNK_LINES``: a group leads with its summary lines."""
+    queues = [
+        list(groups.get(other.id, []))
+        for other in plan.subquestions
+        if other.id != sub.id and other.kind != "JUDGEMENT"
+    ]
     labels: list[str] = []
-    for other in plan.subquestions:
-        if other.id == sub.id or other.kind == "JUDGEMENT":
-            continue
-        labels += [label for label in groups.get(other.id, []) if label not in labels]
-    return labels[:MAX_JUDGEMENT_LINES]
+    while any(queues) and len(labels) < CHUNK_LINES:
+        for queue in queues:
+            if queue and len(labels) < CHUNK_LINES:
+                label = queue.pop(0)
+                if label not in labels:
+                    labels.append(label)
+    return labels
+
+
+def _chunks(labels: Sequence[str]) -> list[list[str]]:
+    return [list(labels[i : i + CHUNK_LINES]) for i in range(0, len(labels), CHUNK_LINES)]
 
 
 def planned_explanation(
@@ -151,6 +176,7 @@ def planned_explanation(
     paragraphs: list[str] = []
     problems: list[list[str]] = []
     attempts = 0
+    explained: dict[frozenset[str], str] = {}
     label_subs = [s.id for s in plan.subquestions if s.kind == "LABEL" and not s.unanswerable]
     for sub in plan.subquestions:
         if sub.unanswerable:
@@ -166,23 +192,31 @@ def planned_explanation(
         if not labels:
             paragraphs.append(f"{sub.id}: {NOT_COMPUTED[language]}")
             continue
-        text, found = _turn(
-            client,
-            ask=sub.ask,
-            labels=labels,
-            evidence=evidence,
-            eligible=eligible,
-            language=language,
-            question=analysis.question,
-            scenario=scenario,
-        )
-        attempts += len(found) + (0 if text is None else 1)
-        problems += [[f"{sub.id}: {p}" for p in rejected] for rejected in found]
-        if text is None:
-            shown = "\n".join([FALLBACK_HEAD[language], *_sentences(evidence, labels)])
-            paragraphs.append(f"{sub.id}: {shown}")
-        else:
-            paragraphs.append(f"{sub.id}: {text}")
+        if sub.kind != "JUDGEMENT":  # a judgement asks for a reading, not the data again
+            earlier = explained.get(frozenset(labels))
+            if earlier is not None:
+                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=earlier))
+                continue
+            explained[frozenset(labels)] = sub.id
+        parts: list[str] = []
+        for chunk in _chunks(labels):
+            text, found = _turn(
+                client,
+                ask=sub.ask,
+                labels=chunk,
+                evidence=evidence,
+                eligible=eligible,
+                language=language,
+                question=analysis.question,
+                scenario=scenario,
+            )
+            attempts += len(found) + (0 if text is None else 1)
+            problems += [[f"{sub.id}: {p}" for p in rejected] for rejected in found]
+            if text is None:
+                parts.append("\n".join([FALLBACK_HEAD[language], *_sentences(evidence, chunk)]))
+            elif text != NOT_COMPUTED[language]:
+                parts.append(text)
+        paragraphs.append(f"{sub.id}: " + ("\n".join(parts) or NOT_COMPUTED[language]))
     label = v.generate_explanation(analysis, client, list(label_ev), gate)
     attempts += label.attempts
     problems += [[f"LABEL: {p}" for p in rejected] for rejected in label.problems]

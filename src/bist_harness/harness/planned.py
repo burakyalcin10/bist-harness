@@ -26,6 +26,7 @@ from bist_harness.data import peers, snapshot
 from bist_harness.harness import session
 from bist_harness.harness.plan import Plan, SubQuestion
 from bist_harness.harness.routes import STATES
+from bist_harness.tools.events import SINGLE_DIRECTION
 from bist_harness.tools.schemas import to_ollama_tools, validate_tool_call
 from bist_harness.universe import is_in_universe, normalize_ticker
 
@@ -93,6 +94,7 @@ def _sub_json(sub: SubQuestion) -> str:
             "kind": sub.kind,
             "tickers": list(sub.tickers),
             "periods": list(sub.periods),
+            **({"direction": sub.direction} if sub.direction else {}),
         },
         ensure_ascii=False,
     )
@@ -174,6 +176,51 @@ def plan_problem(
     return None
 
 
+# The side a plan direction asks for (decision G-17) and each one-sided family's mirror.
+SIDE = {"UP": "BULLISH", "DOWN": "BEARISH"}
+MIRROR = {
+    "RSI_LOCAL_TROUGH": "RSI_LOCAL_PEAK",
+    "RSI_LOCAL_PEAK": "RSI_LOCAL_TROUGH",
+    "BOLLINGER_LOWER_TOUCH": "BOLLINGER_UPPER_TOUCH",
+    "BOLLINGER_UPPER_TOUCH": "BOLLINGER_LOWER_TOUCH",
+}
+
+
+def _side(arguments: dict) -> str:
+    family = str(arguments.get("event_type"))
+    return SINGLE_DIRECTION.get(family, str(arguments.get("direction") or "BULLISH"))
+
+
+def direction_problem(name: str, arguments: dict, sub: SubQuestion | None) -> str | None:
+    """A reversal call on the other side than the sub-question's direction (G-17)."""
+    if name != "detect_reversal_events" or sub is None or sub.direction not in SIDE:
+        return None
+    wanted = SIDE[sub.direction]
+    if _side(arguments) == wanted:
+        return None
+    families = ", ".join(f for f, side in SINGLE_DIRECTION.items() if side == wanted)
+    return (
+        f"{sub.id} asks for the {sub.direction} side: use a {wanted} family ({families}) or a "
+        f"two-sided family with direction {wanted}"
+    )
+
+
+def directed_reversal(arguments: dict, direction: str | None) -> dict:
+    """The harness's reversal call on the side of the plan's direction: a one-sided family
+    of the other side becomes its mirror; a two-sided family takes the direction."""
+    if direction not in SIDE or _side(arguments) == SIDE[direction]:
+        return arguments
+    family = str(arguments.get("event_type"))
+    if family in MIRROR:
+        return {**arguments, "event_type": MIRROR[family]}
+    return {**arguments, "direction": SIDE[direction]}
+
+
+def plan_direction(plan: Plan) -> str | None:
+    """The direction of the plan's LABEL sub-question (the label evidence's side)."""
+    return next((s.direction for s in plan.subquestions if s.kind == "LABEL" and s.direction), None)
+
+
 def check_planned_call(
     state: str,
     name: str,
@@ -184,6 +231,7 @@ def check_planned_call(
     analysis_id: str,
     today: str,
     data_start: str | None = None,
+    sub: SubQuestion | None = None,
 ) -> tuple[str, str] | None:
     """``(code, message)`` of a rejected planned call, ``None`` for a valid one."""
     problem = validate_tool_call(name, arguments, planned=True)
@@ -195,6 +243,7 @@ def check_planned_call(
             f"{name} is not allowed in {state}; call one of: {', '.join(permitted)}."
         )
     problem = plan_problem(arguments, plan, intent, analysis_id, today=today, data_start=data_start)
+    problem = problem or direction_problem(name, arguments, sub)
     if problem is not None:
         return "PLAN_MISMATCH", f"{name}: {problem}."
     return None
@@ -316,6 +365,7 @@ def run_planned_state(
                     analysis_id=analysis.analysis_id,
                     today=today,
                     data_start=data_start,
+                    sub=sub,
                 )
                 if problem is not None:
                     code, message = problem

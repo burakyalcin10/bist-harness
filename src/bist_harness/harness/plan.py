@@ -25,6 +25,8 @@ from bist_harness.harness import session
 from bist_harness.universe import is_in_universe, normalize_ticker
 
 KINDS = ("RETURN", "EXTREMES", "LEVEL", "EVENTS", "BACKTEST", "PATTERN", "LABEL", "JUDGEMENT")
+DIRECTED_KINDS = ("EVENTS", "PATTERN", "LABEL")
+DIRECTIONS = ("UP", "DOWN")
 MAX_TOOL_SUBQ = 8  # sub-questions that get tool turns; the rest are answered as too long
 
 PLAN_PROMPT = """You plan the analysis step of an educational BIST 100 analysis harness. Split the user's question into the sub-questions it asks, in order. Do not answer them and do not compute anything.
@@ -35,6 +37,7 @@ Each sub-question has:
 - kind: one of RETURN (return over a period, a ranking, or a comparison with another stock or the index), EXTREMES (peak, trough, maximum drawdown, the size and length of a rise or fall), LEVEL (indicator values or position on a date), EVENTS (days or events that meet a condition and what followed them; also whether or when a condition happened in a period, such as RSI above 80 or a band touch), BACKTEST (a trading rule tested with entry and exit), PATTERN (Bollinger squeeze and breakout, or RSI divergence), LABEL (whether an analytical label such as TECHNICAL_REVERSAL_CANDIDATE can be given), JUDGEMENT (an interpretation that follows from the other sub-questions: is it the same, why, which indicator, is it validated).
 - tickers: the stock tickers or the index (XU100) it is about.
 - periods: the date ranges it is about, each {{"label", "start", "end"}} in YYYY-MM-DD. A named month runs from its first to its last day. A range "from X to Y" is one period from X to Y; a move from the low or peak of a month to a later date is one period from the first day of that month to that date (not two periods). A sub-question that continues an earlier one ("in this period") uses the same period. Give two or more periods when the question compares periods, regimes, or in-sample and out-of-sample.
+- direction (EVENTS, PATTERN or LABEL only, optional): UP when the sub-question asks about a rise or an upward reversal, DOWN when it asks about a fall or a downward reversal; leave it out when it names no side.
 Today is {today}; price data ends {data_end}."""
 
 PLAN_SCHEMA = {
@@ -49,6 +52,7 @@ PLAN_SCHEMA = {
                     "ask": {"type": "string"},
                     "kind": {"type": "string", "enum": list(KINDS)},
                     "tickers": {"type": "array", "items": {"type": "string"}},
+                    "direction": {"type": "string", "enum": ["UP", "DOWN"]},
                     "periods": {
                         "type": "array",
                         "items": {
@@ -110,6 +114,7 @@ class SubQuestion:
     periods: tuple[dict, ...]
     unanswerable: str | None = None  # a reason code of ``REASONS``
     detail: str | None = None  # e.g. the unknown symbol
+    direction: str | None = None  # UP / DOWN: the side an EVENTS, PATTERN or LABEL asks (G-17)
 
 
 @dataclass(frozen=True)
@@ -248,8 +253,10 @@ def _subquestion(raw: dict, n: int, intent, *, data_end, today) -> tuple[SubQues
     if unknown is not None and tickers:  # answered for the known symbols; the answer says so
         detail = unknown
         notes.append(f"S{n}: {unknown} is outside the universe; answered for {', '.join(tickers)}")
+    direction = raw.get("direction") if kind in DIRECTED_KINDS else None
+    direction = direction if direction in DIRECTIONS else None
     return (
-        SubQuestion(f"S{n}", ask, kind, tuple(tickers), tuple(periods), reason, detail),
+        SubQuestion(f"S{n}", ask, kind, tuple(tickers), tuple(periods), reason, detail, direction),
         notes,
     )
 
@@ -298,17 +305,67 @@ def data_end_date() -> str | None:
         return None
 
 
+def plan_feedback(plan: Plan) -> list[str]:
+    """What the model is told once about its plan (decision G-16): a one-day period of a
+    RETURN or EXTREMES sub-question measures nothing (its return, rise and drawdown are 0),
+    and a one-day LABEL period holds no events to judge a label on."""
+    found = []
+    for sub in plan.subquestions:
+        if sub.unanswerable is not None or sub.kind not in ("RETURN", "EXTREMES", "LABEL"):
+            continue
+        for period in sub.periods:
+            if period["start"] != period["end"]:
+                continue
+            head = f"{sub.id}: the period '{period['label']}' is one day ({period['start']}); "
+            if sub.kind == "LABEL":
+                found.append(
+                    head + "a label is judged on the events of a history window that ends on "
+                    "that date, so give that window (for example the question's period up to "
+                    "that date)."
+                )
+            else:
+                found.append(
+                    head + "a return, rise or drawdown over one day is 0. If the sub-question "
+                    "means a move up to that date, give one period that ends on that date."
+                )
+    return found
+
+
 def make_plan(question: str, client, intent, *, today: str, data_end: str | None = None) -> Plan:
-    """One model turn: the plan of the question (a model server error propagates)."""
+    """The plan turn (a model server error propagates). A plan with ``plan_feedback`` gets
+    one more turn with that feedback; the second plan stands, as the model gives it."""
     data_end = data_end or data_end_date()
     prompt = PLAN_PROMPT.format(today=today, data_end=data_end or today)
-    result = client.chat(
-        [{"role": "system", "content": prompt}, {"role": "user", "content": question}],
-        response_format=PLAN_SCHEMA,
-        temperature=session.TEMPERATURE,
-        seed=session.SEED,
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
+
+    def turn(messages):
+        result = client.chat(
+            messages,
+            response_format=PLAN_SCHEMA,
+            temperature=session.TEMPERATURE,
+            seed=session.SEED,
+        )
+        plan = read_plan(result.content, question, intent, today=today, data_end=data_end)
+        return result.content, plan
+
+    content, plan = turn(messages)
+    feedback = [] if plan.failed else plan_feedback(plan)
+    if not feedback:
+        return plan
+    _, plan2 = turn(
+        [
+            *messages,
+            {"role": "assistant", "content": content},
+            {
+                "role": "user",
+                "content": "Check your plan: " + " ".join(feedback) + " Answer again with the "
+                "whole plan JSON.",
+            },
+        ]
     )
-    return read_plan(result.content, question, intent, today=today, data_end=data_end)
+    if plan2.failed:
+        return dataclasses.replace(plan, notes=(*plan.notes, "replan unreadable; first plan kept"))
+    return dataclasses.replace(plan2, notes=(*plan2.notes, "replanned: " + " ".join(feedback)))
 
 
 def reason_text(sub: SubQuestion, language: str) -> str:

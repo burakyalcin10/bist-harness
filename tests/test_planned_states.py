@@ -166,3 +166,48 @@ def test_no_call_is_accepted_and_backtest_state_only_turns_backtest_subs():
     )
     (record,) = run.analysis.trail
     assert record.detail["no_call"] == ["S5"] and len(client.seen) == 1
+
+
+LBL = SubQuestion("S6", "aşağı yönlü etiket?", "LABEL", ("ASELS",), (P,), direction="DOWN")
+REV = {"ticker": "ASELS", "start": "2025-01-01", "end": "2025-06-30"}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "ok"),
+    [
+        ({**REV, "event_type": "RSI_LOCAL_TROUGH"}, False),
+        ({**REV, "event_type": "BOLLINGER_LOWER_TOUCH"}, False),
+        ({**REV, "event_type": "RSI_LOCAL_PEAK"}, True),
+        ({**REV, "event_type": "SUPERTREND_FLIP"}, False),  # two-sided, default BULLISH
+        ({**REV, "event_type": "SUPERTREND_FLIP", "direction": "BEARISH"}, True),
+    ],
+)
+def test_a_reversal_call_must_take_the_side_the_subquestion_asks(arguments, ok):
+    found = pd.check_planned_call(
+        "RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        "detect_reversal_events",
+        arguments,
+        Plan((LBL,)),
+        INTENT,
+        analysis_id="AN-1",
+        today=TODAY,
+        sub=LBL,
+    )
+    assert (found is None) == ok, found
+    if not ok:
+        assert found[0] == "PLAN_MISMATCH" and "BEARISH" in found[1]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ({"event_type": "RSI_LOCAL_TROUGH"}, {"event_type": "RSI_LOCAL_PEAK"}),
+        ({"event_type": "BOLLINGER_LOWER_TOUCH"}, {"event_type": "BOLLINGER_UPPER_TOUCH"}),
+        ({"event_type": "RSI_LOCAL_PEAK"}, {"event_type": "RSI_LOCAL_PEAK"}),
+        ({"event_type": "KAMA_TURN"}, {"event_type": "KAMA_TURN", "direction": "BEARISH"}),
+    ],
+)
+def test_the_harness_reversal_call_follows_the_plans_direction(arguments, expected):
+    out = pd.directed_reversal({**REV, **arguments, "forward_days": 5}, "DOWN")
+    assert out == {**REV, **expected, "forward_days": 5}
+    assert pd.directed_reversal({**REV, **arguments}, None) == {**REV, **arguments}

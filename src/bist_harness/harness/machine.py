@@ -780,7 +780,7 @@ def run_analysis(
                     max_attempts,
                     today=today,
                     data_end=data_end,
-                    harness_calls=_planned_harness_calls(analysis, state, intent, question),
+                    harness_calls=_planned_harness_calls(analysis, state, intent, question, plan),
                 )
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
@@ -883,7 +883,11 @@ def _data_end() -> str | None:
 
 
 def _planned_harness_calls(
-    analysis: session.Analysis, state: str, intent: Intent, question: str
+    analysis: session.Analysis,
+    state: str,
+    intent: Intent,
+    question: str,
+    plan: planning.Plan | None = None,
 ) -> Callable[[], list[tuple[str, dict]]]:
     """The harness's own calls of a planned state (design §3), computed after the model's
     turns: the subject's history and XU100; the scenario minimum's top-up; the canonical
@@ -897,7 +901,13 @@ def _planned_harness_calls(
             if ran or snapshot.is_index(intent.ticker):
                 return []
             return canonical_calls(state, intent, question=question)
-        return top_up_calls(analysis, state, intent, question=question)
+        direction = planned_states.plan_direction(plan) if plan is not None else None
+        return [
+            (name, planned_states.directed_reversal(arguments, direction))
+            if name == "detect_reversal_events"
+            else (name, arguments)
+            for name, arguments in top_up_calls(analysis, state, intent, question=question)
+        ]
 
     return calls
 
