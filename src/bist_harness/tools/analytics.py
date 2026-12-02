@@ -374,6 +374,7 @@ def _horizon_stats(episodes: Sequence[dict], horizons: Sequence[int], success: s
                     "mean_pct": _r(np.mean(values)),
                     "median_pct": _r(np.median(values)),
                     "success_rate_pct": _r(np.mean(hits) * 100),
+                    "negative_rate_pct": _r(np.mean([v < 0 for v in values]) * 100),
                 }
             )
         else:

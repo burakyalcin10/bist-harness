@@ -211,6 +211,7 @@ def test_scan_events_split_groups_episodes_by_another_series():
     five = {h["days"]: h for h in groups[True]["horizons"]}[5]
     assert five["count"] == 1
     assert five["success_rate_pct"] == 0.0  # 80 -> 100 is a rise: not a DOWN success
+    assert five["negative_rate_pct"] == 0.0  # reported whatever the success direction
     assert "XU100 CLOSE > SMA_200" in out["definition"]
 
 

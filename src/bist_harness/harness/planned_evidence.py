@@ -344,11 +344,13 @@ def _scan_items(out: dict, lang: str) -> list[Item]:
             text = (
                 f"{t}, {label} döneminde olaylardan {h['days']} işlem günü sonraki getiri "
                 f"({h['count']} olay): ortalama {_pct(h['mean_pct'], lang)}, medyan "
-                f"{_pct(h['median_pct'], lang)}, başarı oranı {_pct(h['success_rate_pct'], lang)}."
+                f"{_pct(h['median_pct'], lang)}, başarı oranı {_pct(h['success_rate_pct'], lang)}, "
+                f"negatif getiri oranı {_pct(h.get('negative_rate_pct'), lang)}."
                 if tr
                 else f"{t}, period {label}: return {h['days']} trading days after the events "
                 f"({h['count']} events): mean {_pct(h['mean_pct'], lang)}, median "
-                f"{_pct(h['median_pct'], lang)}, success rate {_pct(h['success_rate_pct'], lang)}."
+                f"{_pct(h['median_pct'], lang)}, success rate {_pct(h['success_rate_pct'], lang)}, "
+                f"negative-return rate {_pct(h.get('negative_rate_pct'), lang)}."
             )
             items.append((f"{key}.horizon[{h['days']}].mean_pct", h["mean_pct"], text))
         for group in period.get("groups") or []:
@@ -402,12 +404,14 @@ def _split_items(t, label, rule, group: dict, key: str, lang: str) -> list[Item]
             f"{t}, {label} döneminde {rule} koşulu {tr_word} başlayan olaylardan {h['days']} "
             f"işlem günü sonraki getiri ({h['count']} olay): ortalama "
             f"{_pct(h['mean_pct'], lang)}, medyan {_pct(h['median_pct'], lang)}, başarı oranı "
-            f"{_pct(h['success_rate_pct'], lang)}."
+            f"{_pct(h['success_rate_pct'], lang)}, negatif getiri oranı "
+            f"{_pct(h.get('negative_rate_pct'), lang)}."
             if tr
             else f"{t}, period {label}, events that began when {rule} {en_word}: return "
             f"{h['days']} trading days later ({h['count']} events): mean "
             f"{_pct(h['mean_pct'], lang)}, median {_pct(h['median_pct'], lang)}, success rate "
-            f"{_pct(h['success_rate_pct'], lang)}."
+            f"{_pct(h['success_rate_pct'], lang)}, negative-return rate "
+            f"{_pct(h.get('negative_rate_pct'), lang)}."
         )
         items.append((f"{gkey}.horizon[{h['days']}].mean_pct", h["mean_pct"], text))
     return items
