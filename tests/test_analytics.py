@@ -415,3 +415,87 @@ def test_return_1d_is_the_daily_close_change_in_percent():
     assert "RETURN_1D" in an.SERIES
     assert np.isnan(frame["RETURN_1D"].iloc[0])
     assert frame["RETURN_1D"].iloc[1:].round(6).tolist() == [10.0, -10.0]
+
+
+def _directions_frame(rsi, macd_up, close, bb_up):
+    """A frame with hand-set indicator directions: MACD above or below its signal, the close
+    above or below the middle band (None: on it)."""
+    index = pd.bdate_range("2024-01-01", periods=len(close))
+    close = pd.Series(close, index=index, dtype=float)
+    side = pd.Series([0 if b is None else (1 if b else -1) for b in bb_up], index=index)
+    return pd.DataFrame(
+        {
+            "CLOSE": close,
+            "RSI_14": rsi,
+            "MACD": [np.nan if m is None else (1.0 if m else -1.0) for m in macd_up],
+            "MACD_SIGNAL": 0.0,
+            "BB_MIDDLE": close - side,
+        },
+        index=index,
+    )
+
+
+# up-up-up, down-down-down, two (+,-,+) days, one (-,+,-) day, one unclear day
+AGREE = _directions_frame(
+    rsi=[60, 40, 60, 60, 40, 50],
+    macd_up=[True, False, False, False, True, True],
+    close=[100, 101, 99, 100, 102, 101],
+    bb_up=[True, False, True, True, False, None],
+)
+
+
+def _agree(frame, **kwargs):
+    start, end = str(frame.index[0].date()), str(frame.index[-1].date())
+    return an.indicator_agreement(frame, start, end, **kwargs)
+
+
+def test_indicator_agreement_classifies_days():
+    out = _agree(AGREE, forward_days=[1])
+    assert out["days"] == 6
+    assert out["counts"] == {
+        "disagreement": 3,
+        "agreement": 2,
+        "agreement_up": 1,
+        "agreement_down": 1,
+        "unclear": 1,
+    }
+    assert out["disagreement_episodes"] == 1
+    assert out["patterns"] == [
+        {"pattern": {"RSI": 1, "MACD": -1, "BB": 1}, "days": 2},
+        {"pattern": {"RSI": -1, "MACD": 1, "BB": -1}, "days": 1},
+    ]
+    assert "overlap" in out["definition"]
+
+
+def test_indicator_agreement_hit_rates_and_base_rate():
+    (h,) = _agree(AGREE, forward_days=[1])["horizons"]
+    assert h["days"] == 1 and h["observed"] == 5  # the last day has no next close
+    assert h["base_rate_pct"] == 60.0
+    by_name = {row["indicator"]: row for row in h["indicators"]}
+    assert (by_name["RSI"]["hit_pct"], by_name["RSI"]["days"]) == (100.0, 5)
+    assert (by_name["MACD"]["hit_pct"], by_name["MACD"]["hit_pct_disagreement"]) == (40.0, 0.0)
+    assert by_name["MACD"]["days_disagreement"] == 3
+    assert (h["majority_hit_pct"], h["majority_days"]) == (100.0, 3)
+    assert (h["agreement_hit_pct"], h["agreement_days"]) == (100.0, 2)
+    assert (h["agreement_up_mean_pct"], h["agreement_up_days"]) == (1.0, 1)
+    assert (h["agreement_down_mean_pct"], h["agreement_down_days"]) == (-1.98, 1)
+
+
+def test_indicator_agreement_extremes_tie_is_left_out():
+    frame = _directions_frame(
+        rsi=[50, 50], macd_up=[True, True], close=[100, 101], bb_up=[False, False]
+    )
+    out = _agree(frame, rsi_mode="EXTREMES", forward_days=[1])
+    assert out["counts"]["disagreement"] == 2  # RSI neutral, MACD up, BB down
+    (h,) = out["horizons"]
+    assert h["majority_days"] == 0 and h["majority_hit_pct"] is None
+
+
+def test_indicator_agreement_skips_undefined_days():
+    frame = AGREE.copy()
+    frame.iloc[0, frame.columns.get_loc("MACD")] = np.nan
+    out = _agree(frame, forward_days=[1])
+    assert out["days"] == 5
+    assert out["first_date"] == str(frame.index[0].date())
+    only_two = _agree(frame, indicators=["RSI", "BB"], forward_days=[1])
+    assert only_two["days"] == 6

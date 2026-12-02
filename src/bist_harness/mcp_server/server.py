@@ -1421,6 +1421,35 @@ def find_divergences(
     return _planned_output("find_divergences", args, result, meta)
 
 
+@_tool
+def indicator_agreement(
+    ticker: str,
+    start: str,
+    end: str,
+    indicators: list[str] | None = None,
+    rsi_mode: str = "TREND",
+    forward_days: list[int] | None = None,
+) -> dict:
+    loaded = _planned_frame(ticker, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    chosen = [
+        i for i in analytics.AGREEMENT_INDICATORS if i in (indicators or ["RSI", "MACD", "BB"])
+    ]
+    horizons = sorted(set(forward_days or [10, 20]))
+    args = {
+        "ticker": name,
+        "start": start,
+        "end": end,
+        "indicators": chosen,
+        "rsi_mode": rsi_mode,
+        "forward_days": horizons,
+    }
+    result = analytics.indicator_agreement(frame, start, end, chosen, rsi_mode, horizons)
+    return _planned_output("indicator_agreement", args, result, meta)
+
+
 def unwrap_tool_result(result) -> dict:
     """Turn an MCP ``CallToolResult`` back into the tool's own dictionary.
 

@@ -44,6 +44,7 @@ IMPLEMENTED_TOOLS = {
     "backtest_rule",
     "find_squeezes",
     "find_divergences",
+    "indicator_agreement",
 }
 
 

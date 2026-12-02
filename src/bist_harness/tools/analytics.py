@@ -1100,3 +1100,137 @@ def find_divergences(
             "from the candidate's close."
         ),
     }
+
+
+# --- indicator_agreement (decision G-24) ----------------------------------------------------
+AGREEMENT_INDICATORS = ("RSI", "MACD", "BB")
+RSI_MODES = ("TREND", "EXTREMES")
+AGREEMENT_PATTERNS = 5  # the most frequent disagreement patterns listed
+_AGREEMENT_SOURCES = {
+    "RSI": ("RSI_14",),
+    "MACD": ("MACD", "MACD_SIGNAL"),
+    "BB": ("CLOSE", "BB_MIDDLE"),
+}
+
+
+def _directions(rows: pd.DataFrame, indicators: Sequence[str], rsi_mode: str) -> pd.DataFrame:
+    """+1 up, -1 down, 0 neutral per indicator and day."""
+    out = pd.DataFrame(index=rows.index)
+    for name in indicators:
+        if name == "RSI" and rsi_mode == "EXTREMES":
+            rsi = rows["RSI_14"]
+            out[name] = np.where(rsi < 30, 1, np.where(rsi > 70, -1, 0))
+        elif name == "RSI":
+            out[name] = np.sign(rows["RSI_14"] - 50)
+        elif name == "MACD":
+            out[name] = np.sign(rows["MACD"] - rows["MACD_SIGNAL"])
+        else:
+            out[name] = np.sign(rows["CLOSE"] - rows["BB_MIDDLE"])
+    return out.astype(int)
+
+
+def _hit_pct(direction: pd.Series, forward: pd.Series) -> tuple[float | None, int]:
+    """Share of days whose direction has the sign of the forward return (neutral days and
+    days without a forward return are left out)."""
+    known = (direction != 0) & forward.notna()
+    n = int(known.sum())
+    if n == 0:
+        return None, 0
+    return _r(((direction[known] * forward[known]) > 0).mean() * 100), n
+
+
+def _mean_pct(values: pd.Series) -> tuple[float | None, int]:
+    values = values.dropna()
+    return (_r(values.mean()), int(len(values))) if len(values) else (None, 0)
+
+
+def indicator_agreement(
+    frame: pd.DataFrame,
+    start: str,
+    end: str,
+    indicators: Sequence[str] = AGREEMENT_INDICATORS,
+    rsi_mode: str = "TREND",
+    forward_days: Sequence[int] = (10, 20),
+) -> dict:
+    """Do RSI, MACD and the Bollinger middle band point the same way, and which one matched
+    the following returns? Descriptive statistics over the days of one period."""
+    indicators = [name for name in AGREEMENT_INDICATORS if name in indicators]
+    columns = sorted({c for name in indicators for c in _AGREEMENT_SOURCES[name]})
+    period = _in_period(frame, {"start": start, "end": end})
+    rows = period[period[columns].notna().all(axis=1)]
+    out: dict = {"start": start, "end": end, "indicators": indicators, "rsi_mode": rsi_mode}
+    if not period.empty:
+        out["first_date"], out["last_date"] = _d(period.index[0]), _d(period.index[-1])
+    out["days"] = int(len(rows))
+    directions = _directions(rows, indicators, rsi_mode)
+    up = (directions > 0).any(axis=1)
+    down = (directions < 0).any(axis=1)
+    disagreement = up & down
+    total = directions.sum(axis=1)
+    agreement = ~disagreement & ((directions != 0).sum(axis=1) >= 2)
+    out["counts"] = {
+        "disagreement": int(disagreement.sum()),
+        "agreement": int(agreement.sum()),
+        "agreement_up": int((agreement & up).sum()),
+        "agreement_down": int((agreement & down).sum()),
+        "unclear": int((~disagreement & ~agreement).sum()),
+    }
+    positions = [frame.index.get_loc(day) for day in rows.index[disagreement]]
+    out["disagreement_episodes"] = len(_episodes(positions, EPISODE_GAP))
+    patterns = directions[disagreement].value_counts(sort=False)
+    ordered = sorted(patterns.items(), key=lambda item: (-item[1], [-v for v in item[0]]))
+    out["patterns"] = [
+        {"pattern": dict(zip(indicators, (int(v) for v in key), strict=True)), "days": int(n)}
+        for key, n in ordered[:AGREEMENT_PATTERNS]
+    ]
+    horizons = []
+    for h in sorted(set(int(d) for d in forward_days)):
+        forward = pd.Series(
+            [_forward(frame, frame.index.get_loc(day), h) for day in rows.index],
+            index=rows.index,
+            dtype=float,
+        )
+        row: dict = {"days": h, "observed": int(forward.notna().sum())}
+        row["base_rate_pct"] = _hit_pct(pd.Series(1, index=rows.index), forward)[0]
+        row["indicators"] = []
+        for name in indicators:
+            hit, n = _hit_pct(directions[name], forward)
+            hit_dis, n_dis = _hit_pct(directions[name][disagreement], forward[disagreement])
+            row["indicators"].append(
+                {
+                    "indicator": name,
+                    "hit_pct": hit,
+                    "days": n,
+                    "hit_pct_disagreement": hit_dis,
+                    "days_disagreement": n_dis,
+                }
+            )
+        majority = np.sign(total[disagreement])
+        row["majority_hit_pct"], row["majority_days"] = _hit_pct(majority, forward[disagreement])
+        row["agreement_hit_pct"], row["agreement_days"] = _hit_pct(
+            np.sign(total[agreement]), forward[agreement]
+        )
+        row["agreement_up_mean_pct"], row["agreement_up_days"] = _mean_pct(forward[agreement & up])
+        row["agreement_down_mean_pct"], row["agreement_down_days"] = _mean_pct(
+            forward[agreement & down]
+        )
+        horizons.append(row)
+    out["horizons"] = horizons
+    rsi_rule = (
+        "RSI 14 below 30 up, above 70 down, otherwise neutral"
+        if rsi_mode == "EXTREMES"
+        else "RSI 14 above 50 up, below 50 down"
+    )
+    out["definition"] = (
+        f"Direction per day: {rsi_rule}; MACD above its signal line up, below down; close "
+        "above the Bollinger middle band (20-day average) up, below down. Disagreement = at "
+        "least one indicator up and one down; agreement = at least two non-neutral indicators, "
+        "all the same way; the rest unclear. Days on which an indicator is not yet defined are "
+        f"left out. Hit = the direction has the sign of the return over the next N trading "
+        "days (from the day's close; neutral days and days without N later closes are left "
+        "out); majority = the sign of the sum of the directions (ties left out); base rate = "
+        "share of days with a positive N-day return. Disagreement episodes: disagreement days "
+        f"at most {EPISODE_GAP} trading days apart. Daily observations overlap (consecutive "
+        "days share most of their forward window), so they are not independent."
+    )
+    return out

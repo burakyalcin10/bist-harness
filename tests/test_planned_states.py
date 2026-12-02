@@ -211,3 +211,14 @@ def test_the_harness_reversal_call_follows_the_plans_direction(arguments, expect
     out = pd.directed_reversal({**REV, **arguments, "forward_days": 5}, "DOWN")
     assert out == {**REV, **expected, "forward_days": 5}
     assert pd.directed_reversal({**REV, **arguments}, None) == {**REV, **arguments}
+
+
+def test_indicator_agreement_is_offered_for_technicals_and_patterns():
+    from bist_harness.harness.plan import PLAN_PROMPT
+    from bist_harness.harness.planned_evidence import KIND_TOOLS
+
+    assert "indicator_agreement" in pd.PLANNED_STATE_TOOLS["CALCULATE_TECHNICALS"]
+    assert "indicator_agreement" in pd.PLANNED_STATE_TOOLS["RUN_PATTERN_AND_REVERSAL_ANALYSIS"]
+    assert "indicator_agreement" in KIND_TOOLS["EVENTS"]
+    assert "indicator_agreement" in KIND_TOOLS["PATTERN"]
+    assert "agree" in PLAN_PROMPT

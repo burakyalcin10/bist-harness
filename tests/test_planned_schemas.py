@@ -148,3 +148,25 @@ def test_g19_semantic_checks():
     assert "two tickers" in validate_tool_call("correlation", one, planned=True)
     dist = {"ticker": "PGSUS", "start": "2024-01-01", "end": "2024-12-31", "exclude_days": [50]}
     assert "exclude_days" in validate_tool_call("return_distribution", dist, planned=True)
+
+
+AGREE = {"ticker": "ASELS", "start": "2024-11-28", "end": "2026-11-16"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({}, None),
+        ({"indicators": ["RSI", "MACD"], "rsi_mode": "EXTREMES", "forward_days": [10]}, None),
+        ({"indicators": []}, "indicators must not be empty"),
+        ({"indicators": ["RSI"]}, "at least two indicators"),
+        ({"indicators": ["RSI", "STOCH"]}, "must be one of"),
+        ({"rsi_mode": "LEVEL"}, "must be one of"),
+    ],
+)
+def test_indicator_agreement_checks(overrides, fragment):
+    problem = validate_tool_call("indicator_agreement", {**AGREE, **overrides}, planned=True)
+    if fragment is None:
+        assert problem is None
+    else:
+        assert problem is not None and fragment in problem

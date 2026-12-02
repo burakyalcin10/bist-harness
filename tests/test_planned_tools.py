@@ -76,6 +76,18 @@ CALLS = [
             "forward_days": [20, 60],
         },
     ),
+    ("indicator_agreement", {"ticker": "ASELS", "start": "2021-01-01", "end": "2022-06-30"}),
+    (
+        "indicator_agreement",
+        {
+            "ticker": "ASELS",
+            "start": "2021-01-01",
+            "end": "2022-06-30",
+            "indicators": ["RSI", "BB"],
+            "rsi_mode": "EXTREMES",
+            "forward_days": [5],
+        },
+    ),
 ]
 
 

@@ -44,9 +44,10 @@ KIND_TOOLS: dict[str, tuple[str, ...]] = {
         "detect_reversal_events",
         "test_weekday_pattern",
         "indicator_values",
+        "indicator_agreement",
     ),
     "BACKTEST": ("backtest_rule",),
-    "PATTERN": ("find_squeezes", "find_divergences", "scan_events"),
+    "PATTERN": ("find_squeezes", "find_divergences", "scan_events", "indicator_agreement"),
     "LABEL": ("detect_reversal_events", "scan_events", "indicator_values", "run_backtest"),
     "JUDGEMENT": (),
 }
@@ -909,6 +910,106 @@ def _divergence_items(out: dict, lang: str) -> list[Item]:
     return items
 
 
+# --- indicator_agreement ---------------------------------------------------------------------
+_SIDE = {"tr": {1: "yukarı", -1: "aşağı", 0: "nötr"}, "en": {1: "up", -1: "down", 0: "neutral"}}
+
+
+def _rate(value, days: int, lang: str) -> str:
+    unit = "gün" if lang == "tr" else "days"
+    if value is None:
+        return f"yok (0 {unit})" if lang == "tr" else f"none (0 {unit})"
+    return f"{_pct(value, lang)} ({days} {unit})"
+
+
+def _agreement_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t, c = out.get("ticker"), out.get("counts") or {}
+    if not out.get("days"):
+        text = (
+            f"{t} için {out['start']} – {out['end']} döneminde göstergelerin tanımlı olduğu gün yok."
+            if tr
+            else f"{t} has no day with the indicators defined from {out['start']} to {out['end']}."
+        )
+        return [("days", 0, text)]
+    names = ", ".join(out.get("indicators") or [])
+    text = (
+        f"{t}, {out['start']} – {out['end']} döneminde {names} yönlerine göre {out['days']} "
+        f"günün {c['disagreement']} gününde göstergeler çelişti (en az biri yukarı, biri "
+        f"aşağı), {c['agreement']} gününde aynı yöndeydi ({c['agreement_up']} gün yukarı, "
+        f"{c['agreement_down']} gün aşağı), {c['unclear']} gün belirsizdi."
+        if tr
+        else f"{t}, {out['start']} to {out['end']}, directions of {names}: the indicators "
+        f"disagreed (at least one up and one down) on {c['disagreement']} of {out['days']} "
+        f"days, agreed on {c['agreement']} days ({c['agreement_up']} up, "
+        f"{c['agreement_down']} down) and were unclear on {c['unclear']} days."
+    )
+    items.append(("counts.disagreement", c["disagreement"], text))
+    n = out.get("disagreement_episodes")
+    if c["disagreement"]:
+        text = (
+            f"{t} çelişki günleri {n} ayrı dönem oluşturdu."
+            if tr
+            else f"{t}'s disagreement days form {n} separate episodes."
+        )
+        items.append(("disagreement_episodes", n, text))
+    patterns = out.get("patterns") or []
+    if patterns:
+        side = _SIDE[lang]
+        parts = [
+            ", ".join(f"{k} {side[v]}" for k, v in row["pattern"].items())
+            + (f" ({row['days']} gün)" if tr else f" ({row['days']} days)")
+            for row in patterns
+        ]
+        text = (
+            f"{t} için en sık çelişki desenleri: {'; '.join(parts)}."
+            if tr
+            else f"{t}'s most frequent disagreement patterns: {'; '.join(parts)}."
+        )
+        items.append(("patterns", patterns[0]["days"], text))
+    for h in out.get("horizons") or []:
+        d, key = h["days"], f"horizons[{h['days']}]"
+        rows = h.get("indicators") or []
+        dis = ", ".join(
+            f"{r['indicator']} {_rate(r['hit_pct_disagreement'], r['days_disagreement'], lang)}"
+            for r in rows
+        )
+        majority = _rate(h["majority_hit_pct"], h["majority_days"], lang)
+        if c["disagreement"]:
+            text = (
+                f"{t} çelişki günlerinde göstergenin yönü ile sonraki {d} işlem günü getirisinin "
+                f"işaretinin aynı olma oranı: {dis}; çoğunluk oyu {majority}."
+                if tr
+                else f"{t} on disagreement days, share of days whose direction had the sign of "
+                f"the next {d} trading days' return: {dis}; majority vote {majority}."
+            )
+            items.append((f"{key}.disagreement", h["majority_hit_pct"], text))
+        every = ", ".join(f"{r['indicator']} {_rate(r['hit_pct'], r['days'], lang)}" for r in rows)
+        agreement = _rate(h["agreement_hit_pct"], h["agreement_days"], lang)
+        base = _rate(h["base_rate_pct"], h["observed"], lang)
+        text = (
+            f"{t} tüm günlerde {d} günlük isabet: {every}; uyum günlerinde {agreement}; taban "
+            f"oran (sonraki {d} işlem günü getirisi pozitif olan günlerin payı) {base}."
+            if tr
+            else f"{t} on all days, {d}-day hit rate: {every}; on agreement days {agreement}; "
+            f"base rate (share of days with a positive {d}-day return) {base}."
+        )
+        items.append((f"{key}.all", h["base_rate_pct"], text))
+        if h["agreement_up_days"] or h["agreement_down_days"]:
+            up = _num(h["agreement_up_mean_pct"], lang)
+            down = _num(h["agreement_down_mean_pct"], lang)
+            text = (
+                f"{t} yukarı uyumlu {h['agreement_up_days']} günde sonraki {d} işlem günü "
+                f"ortalama getirisi %{up}, aşağı uyumlu {h['agreement_down_days']} günde %{down}."
+                if tr
+                else f"{t}'s mean next {d}-trading-day return: {up}% after "
+                f"{h['agreement_up_days']} up-agreement days, {down}% after "
+                f"{h['agreement_down_days']} down-agreement days."
+            )
+            items.append((f"{key}.agreement_means", h["agreement_up_mean_pct"], text))
+    return items
+
+
 BUILDERS = {
     "window_stats": _window_items,
     "indicator_values": _indicator_items,
@@ -920,6 +1021,7 @@ BUILDERS = {
     "backtest_rule": _rule_items,
     "find_squeezes": _squeeze_items,
     "find_divergences": _divergence_items,
+    "indicator_agreement": _agreement_items,
 }
 
 

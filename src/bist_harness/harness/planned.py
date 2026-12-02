@@ -46,7 +46,11 @@ PLANNED_STATE_TOOLS: dict[str, tuple[str, ...]] = {
         "return_distribution",
         "correlation",
     ),
-    "CALCULATE_TECHNICALS": ("indicator_values", "find_support_resistance"),
+    "CALCULATE_TECHNICALS": (
+        "indicator_values",
+        "find_support_resistance",
+        "indicator_agreement",
+    ),
     "RUN_PATTERN_AND_REVERSAL_ANALYSIS": (
         "scan_events",
         "laggard_catchup",
@@ -55,6 +59,7 @@ PLANNED_STATE_TOOLS: dict[str, tuple[str, ...]] = {
         "find_divergences",
         "detect_reversal_events",
         "test_weekday_pattern",
+        "indicator_agreement",
     ),
     "RUN_BACKTEST": ("backtest_rule",),
 }

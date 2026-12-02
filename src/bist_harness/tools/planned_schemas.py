@@ -14,7 +14,15 @@ from __future__ import annotations
 import copy
 import re
 
-from bist_harness.tools.analytics import AT, HORIZONS, MEASURES, OPS, SERIES
+from bist_harness.tools.analytics import (
+    AGREEMENT_INDICATORS,
+    AT,
+    HORIZONS,
+    MEASURES,
+    OPS,
+    RSI_MODES,
+    SERIES,
+)
 from bist_harness.tools.schemas import TOOL_SCHEMAS, _obj
 
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -319,6 +327,40 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
             ["ticker", "start", "end", "side"],
         ),
     },
+    "indicator_agreement": {
+        "description": (
+            "Whether RSI, MACD and the Bollinger middle band point the same way day by day in "
+            "a period of one stock: days of agreement and disagreement, the most frequent "
+            "disagreement patterns, and which indicator's direction matched the return over "
+            "the next N trading days (hit rate on disagreement days and on all days), the "
+            "majority vote, the agreement days and the base rate. Returns the definition used."
+        ),
+        "parameters": _obj(
+            {
+                "ticker": _TICKER,
+                "start": _DATE,
+                "end": _DATE,
+                "indicators": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(AGREEMENT_INDICATORS)},
+                    "description": "At least two; all three when left out.",
+                },
+                "rsi_mode": {
+                    "type": "string",
+                    "enum": list(RSI_MODES),
+                    "description": (
+                        "TREND (default): RSI above 50 up, below 50 down; EXTREMES: below 30 "
+                        "up (oversold), above 70 down (overbought), otherwise neutral."
+                    ),
+                },
+                "forward_days": {
+                    **_FORWARD,
+                    "description": "Horizons; 10 and 20 trading days when left out.",
+                },
+            },
+            ["ticker", "start", "end"],
+        ),
+    },
 }
 PLANNED_TOOLS: tuple[str, ...] = tuple(NEW_TOOL_SCHEMAS)
 
@@ -347,7 +389,15 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     """What the schema cannot say: ranges, non-empty lists, one comparison value."""
     if name not in NEW_TOOL_SCHEMAS:
         return None
-    for key in ("tickers", "periods", "measures", "conditions", "forward_days", "exit_conditions"):
+    for key in (
+        "tickers",
+        "periods",
+        "measures",
+        "conditions",
+        "forward_days",
+        "exit_conditions",
+        "indicators",
+    ):
         if key in arguments and not arguments[key]:
             return f"{key} must not be empty"
     for period in arguments.get("periods") or []:
@@ -383,6 +433,9 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
                 f"exit condition {condition.get('series')} {condition.get('op')}: give exactly "
                 "one of value or value_series"
             )
+    chosen = arguments.get("indicators")
+    if name == "indicator_agreement" and chosen is not None and len(set(chosen)) < 2:
+        return "give at least two indicators (RSI, MACD, BB)"
     if name == "correlation" and len(arguments.get("tickers") or []) < 2:
         return "correlation needs at least two tickers"
     for n in arguments.get("exclude_days") or []:

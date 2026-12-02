@@ -194,3 +194,16 @@ def test_laggard_sentences_with_laggards_hold_only_output_numbers(monkeypatch, l
         assert len(_sentences(f"{sentence} [E1]")) == 1, sentence
         for number in extract_numbers(sentence):
             assert any(numbers_match(number, a) for a in allowed), (number, sentence)
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_agreement_sentences_name_the_counts_and_the_hit_rates(language):
+    arguments = {"ticker": "ASELS", "start": "2021-01-01", "end": "2022-06-30"}
+    analysis = _analysis([("indicator_agreement", arguments)], language=language)
+    (call,) = analysis.tool_calls
+    text = " ".join(sentence for _, _, sentence in pe.planned_items(call, language))
+    out = call.output
+    assert f"{out['counts']['disagreement']} " in text
+    rsi20 = next(r for r in out["horizons"][-1]["indicators"] if r["indicator"] == "RSI")
+    assert pe._pct(rsi20["hit_pct_disagreement"], language) in text
+    assert pe._pct(out["horizons"][-1]["base_rate_pct"], language) in text
