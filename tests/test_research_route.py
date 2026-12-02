@@ -77,7 +77,7 @@ def test_missing_results_file_still_completes(monkeypatch, tmp_path):
 
 def test_harness_version_in_start(monkeypatch, tmp_path):
     _results(tmp_path, monkeypatch)
-    assert machine.HARNESS_VERSION == "2026-12-01-model-first"
+    assert machine.HARNESS_VERSION == "2026-12-02-plan-first"
     informational = run(QUESTION, _client())
     plain = run(
         "ASELS price summary",

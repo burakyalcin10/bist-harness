@@ -42,6 +42,8 @@ from bist_harness.harness import (
     trace,
 )
 from bist_harness.harness import memory as episodic
+from bist_harness.harness import plan as planning
+from bist_harness.harness import planned as planned_states
 from bist_harness.harness.constrain import (
     JSON_DIRECTIVE,
     intent_group,
@@ -59,6 +61,8 @@ from bist_harness.harness.intent import (
     parse_intent,
     reversal_grounding,
 )
+from bist_harness.harness.planned_evidence import label_evidence, planned_evidence
+from bist_harness.harness.planned_explain import planned_explanation
 from bist_harness.harness.roles import RoleClient, role_instruction
 from bist_harness.harness.routes import (
     GUARDED_ROUTE,
@@ -114,7 +118,7 @@ HARNESS_STATES = ("CHECK_DATA_QUALITY", "BUILD_EVIDENCE", "RISK_GATE")
 # pre-registered questions: the model's intent, the study file, the model's interpretation;
 # 2026-12-01: the capability map, system questions and natural index wording (K-162);
 # model first: the system-wording detector never cancels a runnable model reading (K-163)
-HARNESS_VERSION = "2026-12-01-model-first"
+HARNESS_VERSION = "2026-12-02-plan-first"
 # The data states a research (informational) run executes itself, without a model tool turn.
 RESEARCH_DATA_STATES = (
     "LOAD_MARKET_DATA",
@@ -475,6 +479,7 @@ def run_analysis(
     observer: Callable[[str, object], None] | None = None,
     period_horizon: bool = True,
     inform_refusals: bool = True,
+    planned: bool = False,
 ) -> session.Analysis:
     """Run one question through its route and return the recorded analysis.
 
@@ -500,6 +505,12 @@ def run_analysis(
     ``roles=True`` (EC-046) adds the instruction of the state's agent role (``harness.roles``)
     to the intent turn, every tool-state prompt and the explanation turn; the tools offered
     and allowed do not change, and off the requests are unchanged.
+
+    ``planned=True`` (design 2026-12-02) runs an analysis scenario with a stock, sector or
+    index subject on the plan-first path: a plan turn after the intent, one tool turn per
+    sub-question in the computing states, grouped evidence and one answer paragraph per
+    sub-question (``harness.planned``). Off (the default: the fine-tuning teacher, the
+    recorded experiments, every legacy test), every model request is unchanged.
 
     ``observer(kind, record)`` (optional, for the local UI) is called with
     ``("state", StateRecord)`` after every state mark and ``("call", ToolCallRecord)`` after
@@ -611,6 +622,23 @@ def run_analysis(
         )
         return analysis
     problem = None if informational else check_intent(intent, today=today, question=question)
+    plan: planning.Plan | None = None
+    plan_extra: dict = {}
+    if (
+        planned
+        and problem == "MISSING_TICKER"
+        and intent.scenario in planned_states.PLANNED_SCENARIOS
+        and not _sector_overview(intent)
+    ):
+        # design §1: a stock the plan names fills the intent's missing ticker
+        plan, plan_extra = _plan_turn(question, client, intent, today)
+        symbols = [t for s in plan.subquestions if s.unanswerable is None for t in s.tickers]
+        if symbols:
+            grounded = {**intent.grounded, "ticker": [intent.ticker, "plan"]}
+            intent = dataclasses.replace(intent, ticker=symbols[0], grounded=grounded)
+            analysis.intent = dataclasses.asdict(intent)
+            problem = check_intent(intent, today=today, question=question)
+            plan = _replan(plan, question, intent, today)
     if problem is not None:
         run.mark(
             "START",
@@ -634,6 +662,17 @@ def run_analysis(
         if informational
         else route_for(intent.scenario, intent.ticker, sector_overview=sector_overview)
     )
+    use_plan = planned and planned_states.is_planned_run(
+        intent, informational=informational, sector_overview=sector_overview
+    )
+    if use_plan:
+        if plan is None:
+            plan, plan_extra = _plan_turn(question, client, intent, today)
+        route = planned_states.planned_route(
+            route, plan, index_subject=snapshot.is_index(intent.ticker)
+        )
+        plan_extra = {"planned": True, "plan": plan.to_dict(), **plan_extra}
+    data_end = _data_end() if use_plan else None
     index_without_backtest = not informational and _index_without_backtest(intent)
     if index_without_backtest:  # the trace says why the backtest states did not run
         run.skip_reasons.update(dict.fromkeys(INDEX_SKIPPED_STATES, NO_BACKTEST_ON_INDEX))
@@ -648,6 +687,7 @@ def run_analysis(
             scenario=intent.scenario,
             harness_version=HARNESS_VERSION,
             **index_note,
+            **(plan_extra if use_plan else {}),
         )
     run.save()
     own_id = {"analysis_id": analysis.analysis_id}
@@ -657,6 +697,8 @@ def run_analysis(
     answer: str | None = None
     failure: dict | None = None  # set when the model server fails; no model turn after it
     fallback_shown = False
+    groups: dict[str, list[str]] = {}
+    label_ev: Any = ()
     for state in route[1:-1]:  # START is done; LOG_AND_CLOSE closes the run
         if state == "SELECT_UNIVERSE":
             run.mark(state, "RAN", ticker=intent.ticker, sector=intent.sector)
@@ -679,8 +721,15 @@ def run_analysis(
             run.execute(call_tool, state, "check_data_quality", dict(own_id), "harness")
             # BUILD_EVIDENCE comes before RUN_BACKTEST, so the backtest items are only
             # there now: rebuild from every call so far; gate and eligibility use this set.
-            evidence = evidence_fn(analysis, language=language)
-            gate = gate_fn(analysis, evidence)
+            if use_plan and plan is not None:
+                # the label and the gate judge the minimum on the intent's subject (§6); the
+                # explanation sees every sub-question's evidence, grouped
+                label_ev = label_evidence(analysis, language=language)
+                gate = gate_fn(analysis, label_ev)
+                evidence, groups = planned_evidence(analysis, plan, language=language)
+            else:
+                evidence = evidence_fn(analysis, language=language)
+                gate = gate_fn(analysis, evidence)
             analysis.gate_status = gate.status
             run.mark(state, "RAN", status=gate.status)
         elif state == "GENERATE_EXPLANATION":
@@ -694,7 +743,12 @@ def run_analysis(
                 explainer = (
                     RoleClient(client, role_instruction(state, language)) if roles else client
                 )
-                explanation = explain_fn(analysis, explainer, evidence, gate)
+                if use_plan and plan is not None:
+                    explanation = planned_explanation(
+                        analysis, explainer, evidence, groups, plan, gate, label_ev
+                    )
+                else:
+                    explanation = explain_fn(analysis, explainer, evidence, gate)
             except MODEL_ERRORS as exc:
                 failure = _failure(exc)
                 run.mark(state, "FAILED", **failure)
@@ -706,11 +760,31 @@ def run_analysis(
                     explanation, evidence, language, interpreted=informational
                 )
                 fallback_shown = detail.get("fallback") is True
+                if use_plan:
+                    detail["groups"] = groups
                 run.mark(state, "RAN", action=action, **detail)
         elif state == "HUMAN_REVIEW":
             run.mark(state, "RAN", pending=True)  # the review command arrives with Task 8
         elif failure is not None:
             run.mark(state, "SKIPPED", reason=MODEL_UNAVAILABLE)
+        elif use_plan and plan is not None and state in planned_states.PLANNED_STATE_TOOLS:
+            try:
+                planned_states.run_planned_state(
+                    run,
+                    client,
+                    call_tool,
+                    state,
+                    intent,
+                    plan,
+                    question,
+                    max_attempts,
+                    today=today,
+                    data_end=data_end,
+                    harness_calls=_planned_harness_calls(analysis, state, intent, question),
+                )
+            except MODEL_ERRORS as exc:
+                failure = _failure(exc)
+                run.mark(state, "FAILED", **failure)
         elif informational and state in RESEARCH_DATA_STATES:
             # the research run: the harness makes every data call itself
             for name, arguments in canonical_calls(state, intent, question=question):
@@ -784,6 +858,48 @@ def run_analysis(
                 answer = f"{answer}\n\n{capabilities.system_note(language)}"
         run.close(route, action or COMPLETED, answer)
     return analysis
+
+
+def _plan_turn(question: str, client, intent: Intent, today: str) -> tuple[planning.Plan, dict]:
+    """The plan turn (design §1); a model server error gives the whole-question plan."""
+    try:
+        return planning.make_plan(question, client, intent, today=today, data_end=_data_end()), {}
+    except MODEL_ERRORS as exc:
+        return planning.fallback_plan(question, intent), {"plan_error": _failure(exc)}
+
+
+def _replan(plan: planning.Plan, question: str, intent: Intent, today: str) -> planning.Plan:
+    """The same model reply read again with the intent's ticker filled from the plan."""
+    if plan.failed:
+        return planning.fallback_plan(question, intent, plan.raw)
+    return planning.read_plan(plan.raw, question, intent, today=today, data_end=_data_end())
+
+
+def _data_end() -> str | None:
+    try:
+        return planning.data_end_date()
+    except (DataUnavailableError, ValueError, OSError, KeyError):
+        return None
+
+
+def _planned_harness_calls(
+    analysis: session.Analysis, state: str, intent: Intent, question: str
+) -> Callable[[], list[tuple[str, dict]]]:
+    """The harness's own calls of a planned state (design §3), computed after the model's
+    turns: the subject's history and XU100; the scenario minimum's top-up; the canonical
+    strategy backtest of a stock or sector subject."""
+
+    def calls() -> list[tuple[str, dict]]:
+        if state == "LOAD_MARKET_DATA":
+            return canonical_calls(state, intent, question=question)
+        if state == "RUN_BACKTEST":
+            ran = any(c.tool == "run_backtest" and c.allowed for c in analysis.tool_calls)
+            if ran or snapshot.is_index(intent.ticker):
+                return []
+            return canonical_calls(state, intent, question=question)
+        return top_up_calls(analysis, state, intent, question=question)
+
+    return calls
 
 
 def _explanation_record(
