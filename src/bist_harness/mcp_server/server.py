@@ -45,7 +45,7 @@ from bist_harness.speech import features as speech_features
 from bist_harness.speech import sources as speech_sources
 from bist_harness.speech import verify as speech_verify
 from bist_harness.speech.quality import LOW_QUALITY_WER
-from bist_harness.tools import calendar_patterns, events, support_resistance
+from bist_harness.tools import analytics, calendar_patterns, events, support_resistance
 from bist_harness.tools.disclosure import quarter_reactions, summarize_reactions
 from bist_harness.tools.fundamentals import fundamental_change, fundamental_metrics
 from bist_harness.tools.indicators import add_all_indicators, indicator_state
@@ -56,15 +56,17 @@ from bist_harness.tools.schemas import (
     INDICATORS,
     REVERSAL_EVENT_TYPES,
     STRATEGY_VARIANTS,
-    TOOL_SCHEMAS,
     WEEKDAY_PATTERNS,
+    schema_table,
     validate_tool_call,
 )
 from bist_harness.tools.sector import rank_sector_relative_strength as rank_sector
 from bist_harness.tools.sector import rank_sectors_vs_index as rank_sectors
 from bist_harness.universe import REPO_ROOT, is_in_universe, load_universe, normalize_ticker
 
-FORWARD_DAYS = (1, 3, 5, 10)
+# 20 is offered only on the planned path (design 2026-12-02 §5); a legacy call never sends it
+# (the harness rejects it there), so the outputs of existing calls are unchanged
+FORWARD_DAYS = (1, 3, 5, 10, 20)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SECTOR_HORIZONS = (5, 10, 20, 60)
 BENCHMARK = "XU100"
@@ -139,13 +141,16 @@ def _tool(fn):
     """
     name = fn.__name__
     signature = inspect.signature(fn)
-
-    required = TOOL_SCHEMAS[name]["parameters"]["required"]
+    # The server checks every call against the planned table: the legacy table plus the
+    # planned path's overlays and tools (design 2026-12-02 §8). The model-facing legacy
+    # definitions are not this table: a legacy run never sends what only it accepts.
+    schemas = schema_table(planned=True)
+    required = schemas[name]["parameters"]["required"]
 
     def refusal(given: dict) -> dict | None:
         # An optional argument sent as null is an argument left out.
         given = {k: v for k, v in given.items() if v is not None or k in required}
-        problem = validate_tool_call(name, given)
+        problem = validate_tool_call(name, given, planned=True)
         return _error("INVALID_ARGUMENT", problem) if problem else None
 
     @functools.wraps(fn)
@@ -168,9 +173,9 @@ def _tool(fn):
         parameters=[p.replace(annotation=Any) for p in signature.parameters.values()],
         return_annotation=dict,
     )
-    server.tool(description=TOOL_SCHEMAS[name]["description"])(entry)
+    server.tool(description=schemas[name]["description"])(entry)
     registered = server._tool_manager.get_tool(name)
-    registered.parameters = TOOL_SCHEMAS[name]["parameters"]
+    registered.parameters = schemas[name]["parameters"]
     # Keep the arguments as the model sent them: no JSON pre-parsing of strings.
     object.__setattr__(registered.fn_metadata, "pre_parse_json", lambda data: data)
     return checked
@@ -1001,9 +1006,21 @@ def _tool_tickers(arguments: dict) -> list[str]:
     tickers = []
     if isinstance(arguments.get("ticker"), str):
         tickers.append(arguments["ticker"])
-    if isinstance(arguments.get("universe"), list):
-        tickers.extend(t for t in arguments["universe"] if isinstance(t, str))
+    # ``tickers`` and ``compare_with``: the planned path's window_stats (no legacy tool has them)
+    for key in ("universe", "tickers", "compare_with"):
+        if isinstance(arguments.get(key), list):
+            tickers.extend(t for t in arguments[key] if isinstance(t, str))
     return tickers
+
+
+def _periods_end(arguments: dict) -> str | None:
+    """The last end date of a planned call's ``periods`` (no legacy tool has them)."""
+    ends = [
+        p.get("end")
+        for p in arguments.get("periods") or []
+        if isinstance(p, dict) and isinstance(p.get("end"), str)
+    ]
+    return max(ends) if ends else None
 
 
 def _finding(code: str, severity: str, message: str, count: int, source: str) -> dict:
@@ -1028,7 +1045,9 @@ def _quality_findings(analysis: session.Analysis) -> tuple[list[dict], list[dict
     for call in analysis.tool_calls:
         if not call.allowed or (isinstance(call.output, dict) and "error" in call.output):
             continue
-        end = call.arguments.get("end") or call.arguments.get("as_of")
+        end = (
+            call.arguments.get("end") or call.arguments.get("as_of") or _periods_end(call.arguments)
+        )
         if isinstance(end, str):
             for ticker in _tool_tickers(call.arguments):
                 # an index used as the subject is checked like a stock (Part A)
@@ -1078,6 +1097,184 @@ def check_data_quality(analysis_id: str) -> dict:
     args = {"analysis_id": analysis_id}
     output = {**args, "status": status, "findings": findings, "checked": checked, **versions}
     return _with_result_id("check_data_quality", args, output)
+
+
+# --- planned path: composable tools over one engine (design 2026-12-02 §5) ----------------
+def _planned_frame(symbol: str, start: str, end: str):
+    """``(name, series frame over the whole history, metadata)`` or an error.
+
+    The frame keeps the days after ``end``: forward returns of an event near a period's end
+    read them (history, not a forecast; every definition says so)."""
+    loaded = _load_window(symbol, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, _, meta = loaded
+    try:
+        frame = analytics.series_frame(load_history(name))
+    except (DataUnavailableError, ValueError) as exc:
+        return _error("DATA_UNAVAILABLE", str(exc))
+    return name, frame, meta
+
+
+def _span(periods: list[dict]) -> tuple[str, str]:
+    return min(p["start"] for p in periods), max(p["end"] for p in periods)
+
+
+def _planned_output(tool: str, args: dict, result: dict, meta: dict) -> dict:
+    return _with_result_id(tool, args, {**args, **result, **meta})
+
+
+@_tool
+def window_stats(
+    tickers: list[str],
+    periods: list[dict],
+    measures: list[str],
+    compare_with: list[str] | None = None,
+) -> dict:
+    start, end = _span(periods)
+    frames, meta = {}, {}
+    for symbol in [*tickers, *(compare_with or [])]:
+        loaded = _planned_frame(symbol, start, end)
+        if isinstance(loaded, dict):
+            return loaded
+        name, frame, meta = loaded
+        frames.setdefault(name, frame)
+    others = [normalize_ticker(t) for t in compare_with or []]
+    args = {
+        "tickers": [normalize_ticker(t) for t in tickers],
+        "periods": periods,
+        "measures": measures,
+        "compare_with": others,
+    }
+    result = analytics.window_stats(frames, periods, measures, others)
+    return _planned_output("window_stats", args, result, meta)
+
+
+@_tool
+def indicator_values(
+    ticker: str,
+    periods: list[dict],
+    at: str,
+    fields: list[str],
+    dates: list[str] | None = None,
+) -> dict:
+    loaded = _planned_frame(ticker, *_span(periods))
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {"ticker": name, "periods": periods, "at": at, "fields": fields, "dates": dates or []}
+    result = analytics.indicator_values(frame, periods, at, dates, fields)
+    return _planned_output("indicator_values", args, result, meta)
+
+
+@_tool
+def scan_events(
+    ticker: str,
+    periods: list[dict],
+    conditions: list[dict],
+    match: str,
+    forward_days: list[int],
+    success: str = "UP",
+) -> dict:
+    loaded = _planned_frame(ticker, *_span(periods))
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {
+        "ticker": name,
+        "periods": periods,
+        "conditions": conditions,
+        "match": match,
+        "forward_days": forward_days,
+        "success": success,
+    }
+    result = analytics.scan_events(frame, periods, conditions, match, forward_days, success)
+    return _planned_output("scan_events", args, result, meta)
+
+
+@_tool
+def backtest_rule(
+    ticker: str,
+    periods: list[dict],
+    conditions: list[dict],
+    match: str,
+    entry: str,
+    hold_days: int,
+) -> dict:
+    loaded = _planned_frame(ticker, *_span(periods))
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {
+        "ticker": name,
+        "periods": periods,
+        "conditions": conditions,
+        "match": match,
+        "entry": entry,
+        "hold_days": hold_days,
+    }
+    result = analytics.backtest_rule(frame, periods, conditions, match, entry, hold_days)
+    return _planned_output("backtest_rule", args, result, meta)
+
+
+@_tool
+def find_squeezes(
+    ticker: str,
+    start: str,
+    end: str,
+    width_percentile: float = 15,
+    forward_days: int = 20,
+) -> dict:
+    loaded = _planned_frame(ticker, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {
+        "ticker": name,
+        "start": start,
+        "end": end,
+        "width_percentile": width_percentile,
+        "forward_days": forward_days,
+    }
+    result = analytics.find_squeezes(
+        frame, start, end, width_percentile=width_percentile, forward_days=forward_days
+    )
+    return _planned_output("find_squeezes", args, result, meta)
+
+
+@_tool
+def find_divergences(
+    ticker: str,
+    start: str,
+    end: str,
+    side: str,
+    pivot_window: int = 5,
+    min_rsi_gap: float = 3,
+    forward_days: int = 20,
+) -> dict:
+    loaded = _planned_frame(ticker, start, end)
+    if isinstance(loaded, dict):
+        return loaded
+    name, frame, meta = loaded
+    args = {
+        "ticker": name,
+        "start": start,
+        "end": end,
+        "side": side,
+        "pivot_window": pivot_window,
+        "min_rsi_gap": min_rsi_gap,
+        "forward_days": forward_days,
+    }
+    result = analytics.find_divergences(
+        frame,
+        start,
+        end,
+        side,
+        pivot_window=pivot_window,
+        min_rsi_gap=min_rsi_gap,
+        forward_days=forward_days,
+    )
+    return _planned_output("find_divergences", args, result, meta)
 
 
 def unwrap_tool_result(result) -> dict:

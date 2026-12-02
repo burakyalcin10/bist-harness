@@ -8,7 +8,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 
 from bist_harness.mcp_server import server as srv
-from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES, TOOL_SCHEMAS
+from bist_harness.tools.schemas import REVERSAL_EVENT_TYPES, schema_table
 
 from .conftest import IMPLEMENTED_TOOLS as IMPLEMENTED
 from .synth import ohlcv
@@ -160,7 +160,7 @@ def test_mcp_surface_lists_the_tools_with_schema_parameter_names():
     tools, output = asyncio.run(scenario())
     assert {t.name for t in tools} == IMPLEMENTED
     for tool in tools:
-        ours = TOOL_SCHEMAS[tool.name]
+        ours = schema_table(planned=True)[tool.name]  # the server's table (legacy + planned)
         assert set(tool.input_schema["properties"]) == set(ours["parameters"]["properties"])
         assert tool.description == ours["description"]
     assert output == srv.get_stock_history("ASELS", "2021-01-01", "2021-12-31")

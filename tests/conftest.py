@@ -33,6 +33,13 @@ IMPLEMENTED_TOOLS = {
     "build_evidence_bundle",
     "get_speech_features",
     "rank_sectors_vs_index",
+    # the planned path's composable tools (design 2026-12-02 §5)
+    "window_stats",
+    "indicator_values",
+    "scan_events",
+    "backtest_rule",
+    "find_squeezes",
+    "find_divergences",
 }
 
 
