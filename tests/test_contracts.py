@@ -235,9 +235,30 @@ def _lists(value, path="$"):
 
 
 def test_the_sixteen_tools_are_the_registered_tools():
+    from bist_harness.tools.planned_schemas import PLANNED_TOOLS
+
     registered = {tool.name for tool in srv.server._tool_manager.list_tools()}
     assert len(TOOLS) == 16
-    assert registered == set(TOOLS) == set(CASES)
+    assert set(TOOLS) == set(CASES)
+    # the planned path's tools (design 2026-12-02) are registered next to the sixteen
+    assert registered == set(TOOLS) | set(PLANNED_TOOLS)
+
+
+def test_planned_schemas_match_the_function_signatures():
+    from bist_harness.tools.planned_schemas import NEW_TOOL_SCHEMAS
+
+    for tool, spec in NEW_TOOL_SCHEMAS.items():
+        parameters = inspect.signature(getattr(srv, tool)).parameters
+        schema = spec["parameters"]
+        assert schema["type"] == "object" and schema.get("additionalProperties") is False
+        assert set(schema["properties"]) == set(parameters), tool
+        required = {n for n, p in parameters.items() if p.default is inspect.Parameter.empty}
+        assert set(schema["required"]) == required, tool
+        for name, prop in schema["properties"].items():
+            described = re.search(r"default ([\w.]+)", prop.get("description", ""))
+            default = parameters[name].default
+            if described and default is not inspect.Parameter.empty:
+                assert described.group(1).rstrip(".") == str(default), (tool, name)
 
 
 @pytest.mark.parametrize("tool", TOOLS)
