@@ -675,6 +675,12 @@ def _items_of_call(
 ) -> list[tuple[str, object, str]]:
     """(field path, value, sentence) for each template of the call's tool, in template order;
     a SCENARIO_ONLY template only in its own scenario."""
+    # The planned path's composable tools have their own sentences (design 2026-12-02 §6);
+    # imported here because that module builds on this one.
+    from bist_harness.harness import planned_evidence
+
+    if call.tool in planned_evidence.BUILDERS:
+        return planned_evidence.planned_items(call, language)
     output = call.output
     top = {k: v for k, v in output.items() if not isinstance(v, dict | list)}
     found = []

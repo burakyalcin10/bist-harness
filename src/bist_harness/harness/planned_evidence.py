@@ -1,0 +1,671 @@
+# ruff: noqa: E501
+"""CSE-481 Engineering Economics — Educational use only. Not investment advice.
+
+Evidence of the planned path (design 2026-12-02 §6).
+
+* ``planned_items``: templated sentences (TR/EN) for the six composable tools. Like every
+  evidence sentence, a sentence holds only numbers and dates copied from the tool output;
+  the tool's ``definition`` is an item of its own, so a definition difference can be cited.
+* ``planned_evidence``: the run's evidence with the committed set = the scenario's minimum
+  (the label's evidence, PDF §25) plus every item of a call linked to a sub-question; and the
+  groups the explanation sees: one per sub-question (items of the tools that serve its
+  ``kind`` first), then the label evidence. Lines beyond ``MAX_LINES`` are dropped, the
+  secondary rows first; one summary line per call always stays.
+* ``label_evidence``: what the action label and the gate judge — the legacy committed rule
+  over the calls on the intent's subject (a peer's or another period's sub-question call
+  never moves the label).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Sequence
+
+from bist_harness.harness.evidence import Evidence, _Formatter, build_evidence
+from bist_harness.harness.plan import Plan
+
+MAX_LINES = 80
+LABEL_GROUP = "LABEL"
+
+# The tools that serve a sub-question's kind: their items lead its group (§6).
+KIND_TOOLS: dict[str, tuple[str, ...]] = {
+    "RETURN": ("window_stats",),
+    "EXTREMES": ("window_stats",),
+    "LEVEL": ("indicator_values", "find_support_resistance"),
+    "EVENTS": ("scan_events", "detect_reversal_events", "test_weekday_pattern", "indicator_values"),
+    "BACKTEST": ("backtest_rule",),
+    "PATTERN": ("find_squeezes", "find_divergences", "scan_events"),
+    "LABEL": ("detect_reversal_events", "scan_events", "indicator_values", "run_backtest"),
+    "JUDGEMENT": (),
+}
+
+_WORDS = {
+    "tr": {
+        "UP": "yukarı",
+        "DOWN": "aşağı",
+        "BEARISH": "negatif (düşüş yönlü)",
+        "BULLISH": "pozitif (yükseliş yönlü)",
+        "yes": "evet",
+        "no": "hayır",
+        "NO_EARLIER_PIVOT": "karşılaştırılacak önceki pivot yok",
+        "PIVOTS_TOO_FAR_APART": "önceki pivot çok uzakta",
+        "PRICE_NOT_HIGHER": "fiyat önceki tepeden düşük",
+        "PRICE_NOT_LOWER": "fiyat önceki dipten yüksek",
+        "RSI_NOT_LOWER": "RSI önceki tepedekinden düşük değil",
+        "RSI_NOT_HIGHER": "RSI önceki dipteki değerden yüksek değil",
+    },
+    "en": {
+        "UP": "up",
+        "DOWN": "down",
+        "BEARISH": "bearish",
+        "BULLISH": "bullish",
+        "yes": "yes",
+        "no": "no",
+        "NO_EARLIER_PIVOT": "no earlier pivot to compare",
+        "PIVOTS_TOO_FAR_APART": "the earlier pivot is too far away",
+        "PRICE_NOT_HIGHER": "the price is below the earlier peak",
+        "PRICE_NOT_LOWER": "the price is above the earlier trough",
+        "RSI_NOT_LOWER": "RSI is not lower than at the earlier peak",
+        "RSI_NOT_HIGHER": "RSI is not higher than at the earlier trough",
+    },
+}
+
+
+def _num(value, language: str) -> str:
+    return _Formatter(language).format_field(value, "") if value is not None else "-"
+
+
+def _pct(value, language: str) -> str:
+    text = _num(value, language)
+    return f"%{text}" if language == "tr" else f"{text}%"
+
+
+def _w(key: str, language: str) -> str:
+    return _WORDS[language].get(key, key)
+
+
+def _has(*values) -> bool:
+    return all(v is not None for v in values)
+
+
+Item = tuple[str, object, str]
+
+
+# --- window_stats ---------------------------------------------------------------------------
+def _window_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    for row in out.get("results") or []:
+        t, label = row.get("ticker"), row.get("label")
+        key = f"results[{t}|{label}]"
+        if _has(row.get("return_pct"), row.get("first_date")):
+            text = (
+                f"{t}, {label} döneminde ({row['first_date']} – {row['last_date']}) kapanıştan "
+                f"kapanışa {_pct(row['return_pct'], lang)} getiri sağladı "
+                f"({_num(row['first_close'], lang)} → {_num(row['last_close'], lang)})."
+                if tr
+                else f"{t} returned {_pct(row['return_pct'], lang)} close to close in period "
+                f"{label} ({row['first_date']} – {row['last_date']}; "
+                f"{_num(row['first_close'], lang)} → {_num(row['last_close'], lang)})."
+            )
+            items.append((f"{key}.return_pct", row["return_pct"], text))
+        elif row.get("rows") == 0:
+            text = (
+                f"{t} için {label} döneminde ({row['start']} – {row['end']}) fiyat verisi yok."
+                if tr
+                else f"{t} has no price data in period {label} ({row['start']} – {row['end']})."
+            )
+            items.append((f"{key}.rows", 0, text))
+        for name, tr_word, en_word in (
+            ("peak", "en yüksek", "highest"),
+            ("trough", "en düşük", "lowest"),
+        ):
+            point = row.get(name)
+            if point:
+                text = (
+                    f"{t}, {label} döneminin {tr_word} kapanışı {point['date']} tarihinde "
+                    f"{_num(point['close'], lang)}."
+                    if tr
+                    else f"{t}'s {en_word} close of period {label} was "
+                    f"{_num(point['close'], lang)} on {point['date']}."
+                )
+                items.append((f"{key}.{name}", point["close"], text))
+        dd = row.get("max_drawdown")
+        if dd:
+            text = (
+                f"{t}, {label} döneminde en büyük düşüş (maksimum düşüş) {_pct(dd['pct'], lang)}: "
+                f"{dd['peak_date']} zirvesinden ({_num(dd['peak_close'], lang)}) "
+                f"{dd['trough_date']} dibine ({_num(dd['trough_close'], lang)})."
+                if tr
+                else f"{t}'s maximum drawdown in period {label} was {_pct(dd['pct'], lang)}, "
+                f"from the {dd['peak_date']} peak ({_num(dd['peak_close'], lang)}) to the "
+                f"{dd['trough_date']} trough ({_num(dd['trough_close'], lang)})."
+            )
+            items.append((f"{key}.max_drawdown", dd["pct"], text))
+        for name in ("rise_from_low", "fall_from_high"):
+            move = row.get(name)
+            if not move:
+                continue
+            rise = name == "rise_from_low"
+            a_date, a_close = (
+                (move["low_date"], move["low_close"])
+                if rise
+                else (move["high_date"], move["high_close"])
+            )
+            b_date, b_close = (
+                (move["high_date"], move["high_close"])
+                if rise
+                else (move["low_date"], move["low_close"])
+            )
+            if tr:
+                what = (
+                    "dibinden sonraki en yüksek kapanışa yükseliş"
+                    if rise
+                    else ("zirvesinden sonraki en düşük kapanışa düşüş")
+                )
+                text = (
+                    f"{t}, {label} döneminin {what}: {a_date} ({_num(a_close, lang)}) → {b_date} "
+                    f"({_num(b_close, lang)}), {_pct(move['pct'], lang)}, "
+                    f"{move['trading_days']} işlem günü."
+                )
+            else:
+                what = (
+                    "rise from the period low to the highest close after it"
+                    if rise
+                    else ("fall from the period high to the lowest close after it")
+                )
+                text = (
+                    f"{t}'s {what} in period {label}: {a_date} ({_num(a_close, lang)}) → "
+                    f"{b_date} ({_num(b_close, lang)}), {_pct(move['pct'], lang)}, "
+                    f"{move['trading_days']} trading days."
+                )
+            items.append((f"{key}.{name}", move["pct"], text))
+    for rank in out.get("ranking") or []:
+        order = rank.get("order") or []
+        listed = ", ".join(
+            f"{r['rank']}. {r['ticker']} ({_pct(r['return_pct'], lang)})" for r in order
+        )
+        text = (
+            f"{rank['period']} döneminde getiri sıralaması (en iyiden en kötüye): {listed}."
+            if tr
+            else f"Return ranking in period {rank['period']} (best to worst): {listed}."
+        )
+        items.append(
+            (f"ranking[{rank['period']}]", order[0]["return_pct"] if order else None, text)
+        )
+    for row in out.get("excess") or []:
+        text = (
+            f"{row['period']} döneminde {row['ticker']} getirisi eksi {row['versus']} getirisi "
+            f"= {_num(row['excess_pp'], lang)} puan (fazla getiri)."
+            if tr
+            else f"In period {row['period']}, {row['ticker']}'s return minus {row['versus']}'s "
+            f"= {_num(row['excess_pp'], lang)} percentage points (excess return)."
+        )
+        items.append((f"excess[{row['period']}|{row['versus']}]", row["excess_pp"], text))
+    return items
+
+
+# --- indicator_values -----------------------------------------------------------------------
+def _indicator_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t = out.get("ticker")
+    for period in out.get("periods") or []:
+        label = period.get("label")
+        key = f"periods[{label}]"
+        if period.get("rows") == 0:
+            text = (
+                f"{t} için {label} döneminde fiyat verisi yok."
+                if tr
+                else f"{t} has no price data in period {label}."
+            )
+            items.append((f"{key}.rows", 0, text))
+            continue
+        for row in period.get("values") or []:
+            shown = ", ".join(
+                f"{name} {_num(value, lang)}"
+                for name, value in row.items()
+                if name != "date" and value is not None
+            )
+            if not shown:
+                continue
+            text = (
+                f"{t}, {row['date']} tarihinde: {shown}."
+                if tr
+                else f"{t} on {row['date']}: {shown}."
+            )
+            first = next((v for k, v in row.items() if k != "date" and v is not None), None)
+            items.append((f"{key}.values[{row['date']}]", first, text))
+        s = period.get("summary") or {}
+        if s.get("rsi_max"):
+            mx, mn = s["rsi_max"], s["rsi_min"]
+            text = (
+                f"{t}, {label} döneminde ({period['first_date']} – {period['last_date']}) RSI(14) "
+                f"en yüksek {_num(mx['value'], lang)} ({mx['date']}), en düşük "
+                f"{_num(mn['value'], lang)} ({mn['date']})."
+                if tr
+                else f"{t}'s RSI(14) in period {label} ({period['first_date']} – "
+                f"{period['last_date']}) peaked at {_num(mx['value'], lang)} ({mx['date']}) "
+                f"and bottomed at {_num(mn['value'], lang)} ({mn['date']})."
+            )
+            items.append((f"{key}.rsi_max", mx["value"], text))
+        text = (
+            f"{t}, {label} döneminde RSI(14) 70'in üzerinde {s.get('days_rsi_above_70', 0)} gün, "
+            f"80'in üzerinde {s.get('days_rsi_above_80', 0)} gün, 30'un altında "
+            f"{s.get('days_rsi_below_30', 0)} gün, 20'nin altında {s.get('days_rsi_below_20', 0)} "
+            f"gün; kapanış üst bandın üzerinde {s.get('days_close_above_upper_band', 0)} gün, alt "
+            f"bandın altında {s.get('days_close_below_lower_band', 0)} gün."
+            if tr
+            else f"In period {label}, {t}'s RSI(14) was above 70 on {s.get('days_rsi_above_70', 0)} "
+            f"days, above 80 on {s.get('days_rsi_above_80', 0)}, below 30 on "
+            f"{s.get('days_rsi_below_30', 0)} and below 20 on {s.get('days_rsi_below_20', 0)}; "
+            f"the close was above the upper band on {s.get('days_close_above_upper_band', 0)} "
+            f"days and below the lower band on {s.get('days_close_below_lower_band', 0)}."
+        )
+        items.append((f"{key}.day_counts", s.get("days_rsi_above_70", 0), text))
+        for name, tr_text, en_text in (
+            ("rsi_above_80", "RSI(14) 80'in üzerinde olduğu günler", "Days with RSI(14) above 80"),
+            ("rsi_above_70", "RSI(14) 70'in üzerinde olduğu günler", "Days with RSI(14) above 70"),
+            ("rsi_below_30", "RSI(14) 30'un altında olduğu günler", "Days with RSI(14) below 30"),
+            (
+                "close_above_upper_band",
+                "Kapanışın üst bandın üzerinde olduğu günler",
+                "Days closing above the upper band",
+            ),
+            (
+                "close_below_lower_band",
+                "Kapanışın alt bandın altında olduğu günler",
+                "Days closing below the lower band",
+            ),
+        ):
+            dates = s.get(f"dates_{name}") or []
+            if not dates:
+                continue
+            count = s.get(f"days_{name}", len(dates))
+            more = (
+                (f" (ilk {len(dates)} / {count})" if tr else f" (first {len(dates)} of {count})")
+                if count > len(dates)
+                else ""
+            )
+            text = (
+                f"{t}, {label}: {tr_text}{more}: {', '.join(dates)}."
+                if tr
+                else f"{t}, {label}: {en_text}{more}: {', '.join(dates)}."
+            )
+            items.append((f"{key}.dates_{name}", count, text))
+        if s.get("share_close_above_sma200_pct") is not None:
+            a, b = s["share_close_above_sma200_pct"], s["share_sma50_above_sma200_pct"]
+            text = (
+                f"{t}, {label} döneminde kapanış günlerin {_pct(a, lang)}'inde SMA200'ün "
+                f"üzerinde; SMA50 günlerin {_pct(b, lang)}'inde SMA200'ün üzerinde (rejim tanımı)."
+                if tr
+                else f"In period {label}, {t} closed above its SMA200 on {_pct(a, lang)} of the "
+                f"days and its SMA50 was above the SMA200 on {_pct(b, lang)} (a regime measure)."
+            )
+            items.append((f"{key}.share_close_above_sma200_pct", a, text))
+        if s.get("volume_ratio_max"):
+            v = s["volume_ratio_max"]
+            text = (
+                f"{t}, {label} döneminde hacmin 20 günlük ortalamasına oranı en yüksek "
+                f"{_num(v['value'], lang)} ({v['date']})."
+                if tr
+                else f"{t}'s highest volume / 20-day average volume in period {label} was "
+                f"{_num(v['value'], lang)} ({v['date']})."
+            )
+            items.append((f"{key}.volume_ratio_max", v["value"], text))
+    return items
+
+
+# --- scan_events ----------------------------------------------------------------------------
+def _scan_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t, rule = out.get("ticker"), out.get("conditions")
+    for period in out.get("periods") or []:
+        label = period.get("label")
+        key = f"periods[{label}]"
+        text = (
+            f"{t}, {label} döneminde ({period['start']} – {period['end']}) koşul ({rule}) "
+            f"{period.get('event_days', 0)} işlem gününde sağlandı; bu günler "
+            f"{period.get('episode_count', 0)} olay oluşturdu."
+            if tr
+            else f"In period {label} ({period['start']} – {period['end']}), {t} met the "
+            f"condition ({rule}) on {period.get('event_days', 0)} trading days, forming "
+            f"{period.get('episode_count', 0)} events."
+        )
+        items.append((f"{key}.event_days", period.get("event_days", 0), text))
+        for h in period.get("horizons") or []:
+            if not h.get("count"):
+                continue
+            text = (
+                f"{t}, {label} döneminde olaylardan {h['days']} işlem günü sonraki getiri "
+                f"({h['count']} olay): ortalama {_pct(h['mean_pct'], lang)}, medyan "
+                f"{_pct(h['median_pct'], lang)}, başarı oranı {_pct(h['success_rate_pct'], lang)}."
+                if tr
+                else f"{t}, period {label}: return {h['days']} trading days after the events "
+                f"({h['count']} events): mean {_pct(h['mean_pct'], lang)}, median "
+                f"{_pct(h['median_pct'], lang)}, success rate {_pct(h['success_rate_pct'], lang)}."
+            )
+            items.append((f"{key}.horizon[{h['days']}].mean_pct", h["mean_pct"], text))
+        for ep in period.get("episodes") or []:
+            forward = ", ".join(
+                f"{d} {'gün' if tr else 'days'} {_pct(v, lang)}"
+                for d, v in (ep.get("forward") or {}).items()
+                if v is not None
+            )
+            span = ep["start"] if ep["start"] == ep["end"] else f"{ep['start']} – {ep['end']}"
+            text = (
+                f"{t} olay {span} ({ep['days']} gün): ilk gün kapanış {_num(ep['close'], lang)}, "
+                f"RSI {_num(ep['rsi'], lang)}, %B {_num(ep['percent_b'], lang)}; sonraki getiri: "
+                f"{forward or 'veri yok'}."
+                if tr
+                else f"{t} event {span} ({ep['days']} days): first-day close "
+                f"{_num(ep['close'], lang)}, RSI {_num(ep['rsi'], lang)}, %B "
+                f"{_num(ep['percent_b'], lang)}; forward return: {forward or 'no data'}."
+            )
+            items.append((f"{key}.episodes[{ep['start']}]", ep["close"], text))
+    return items
+
+
+# --- backtest_rule --------------------------------------------------------------------------
+def _rule_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t, rule = out.get("ticker"), out.get("conditions")
+    for period in out.get("periods") or []:
+        label = period.get("label")
+        key = f"periods[{label}]"
+        bh = _pct(period.get("buy_and_hold_pct"), lang)
+        if period.get("trade_count"):
+            text = (
+                f"{t} kuralı ({rule}; giriş {out.get('entry')}, {out.get('hold_days')} gün tut), "
+                f"{label} döneminde ({period['start']} – {period['end']}): "
+                f"{period['trade_count']} işlem, kazanma oranı {_pct(period['win_rate_pct'], lang)}, "
+                f"maliyet sonrası toplam getiri {_pct(period['total_net_return_pct'], lang)}, "
+                f"işlem başı ortalama {_pct(period['average_trade_pct'], lang)}; aynı dönemde al-tut "
+                f"getirisi {bh}; fark {_num(period['excess_vs_buy_and_hold_pp'], lang)} puan."
+                if tr
+                else f"{t} rule ({rule}; entry {out.get('entry')}, hold {out.get('hold_days')} "
+                f"days), period {label} ({period['start']} – {period['end']}): "
+                f"{period['trade_count']} trades, win rate {_pct(period['win_rate_pct'], lang)}, "
+                f"total return after costs {_pct(period['total_net_return_pct'], lang)}, average "
+                f"trade {_pct(period['average_trade_pct'], lang)}; buy-and-hold {bh}; difference "
+                f"{_num(period['excess_vs_buy_and_hold_pp'], lang)} percentage points."
+            )
+            items.append((f"{key}.total_net_return_pct", period["total_net_return_pct"], text))
+        else:
+            text = (
+                f"{t} kuralı ({rule}) {label} döneminde ({period['start']} – {period['end']}) "
+                f"hiç işlem üretmedi (0 işlem); aynı dönemde al-tut getirisi {bh}."
+                if tr
+                else f"{t} rule ({rule}) made no trade (0 trades) in period {label} "
+                f"({period['start']} – {period['end']}); buy-and-hold {bh}."
+            )
+            items.append((f"{key}.trade_count", 0, text))
+        for trade in period.get("trades") or []:
+            text = (
+                f"{t} işlem: sinyal {trade['signal_date']}, giriş {trade['entry_date']} "
+                f"({_num(trade['entry_price'], lang)}), çıkış {trade['exit_date']} "
+                f"({_num(trade['exit_price'], lang)}), net {_pct(trade['net_return_pct'], lang)}."
+                if tr
+                else f"{t} trade: signal {trade['signal_date']}, entry {trade['entry_date']} "
+                f"({_num(trade['entry_price'], lang)}), exit {trade['exit_date']} "
+                f"({_num(trade['exit_price'], lang)}), net {_pct(trade['net_return_pct'], lang)}."
+            )
+            items.append((f"{key}.trades[{trade['signal_date']}]", trade["net_return_pct"], text))
+        if period.get("signals_not_traded"):
+            n = period["signals_not_traded"]
+            text = (
+                f"{label} döneminde çıkışı dönem sonundan sonraya düşen {n} sinyal işleme "
+                "dönüştürülmedi."
+                if tr
+                else f"In period {label}, {n} signals whose exit fell after the period end "
+                "were not traded."
+            )
+            items.append((f"{key}.signals_not_traded", n, text))
+    return items
+
+
+# --- find_squeezes --------------------------------------------------------------------------
+def _squeeze_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t = out.get("ticker")
+    if out.get("narrowest_date"):
+        text = (
+            f"{t}, {out['start']} – {out['end']} döneminde en dar Bollinger bant genişliği "
+            f"{out['narrowest_date']} tarihinde {_pct(out['narrowest_width_pct'], lang)}; "
+            f"daralma eşiği (dönemin {_num(out['width_percentile'], lang)}. yüzdeliği) "
+            f"{_pct(out['width_threshold_pct'], lang)}; {out['squeeze_count']} daralma bulundu."
+            if tr
+            else f"{t}'s narrowest Bollinger band width in {out['start']} – {out['end']} was "
+            f"{_pct(out['narrowest_width_pct'], lang)} on {out['narrowest_date']}; the squeeze "
+            f"threshold (the period's {_num(out['width_percentile'], lang)}th percentile) was "
+            f"{_pct(out['width_threshold_pct'], lang)}; {out['squeeze_count']} squeezes found."
+        )
+        items.append(("narrowest_width_pct", out["narrowest_width_pct"], text))
+    fd = out.get("forward_days")
+    for sq in out.get("squeezes") or []:
+        head = (
+            f"{t} daralma {sq['start']} – {sq['end']} (en dar {sq['narrowest_date']}, "
+            f"{_pct(sq['narrowest_width'], lang)})"
+            if tr
+            else f"{t} squeeze {sq['start']} – {sq['end']} (narrowest {sq['narrowest_date']}, "
+            f"{_pct(sq['narrowest_width'], lang)})"
+        )
+        b = sq.get("breakout")
+        if b:
+            fake = _w("yes" if b["fake"] else "no", lang)
+            fwd = _pct(b["forward_pct"], lang) if b.get("forward_pct") is not None else "-"
+            text = (
+                f"{head}: ilk kırılım {b['date']} tarihinde {_w(b['direction'], lang)} yönlü "
+                f"(kapanış {_num(b['close'], lang)}); sahte kırılım (5 gün içinde orta banda "
+                f"dönüş): {fake}; kırılımdan sonraki {fd} işlem günü getirisi {fwd}."
+                if tr
+                else f"{head}: first breakout {_w(b['direction'], lang)} on {b['date']} (close "
+                f"{_num(b['close'], lang)}); fake (back through the middle band within 5 days): "
+                f"{fake}; return {fd} trading days after the breakout {fwd}."
+            )
+            value = b.get("forward_pct")
+        else:
+            text = (
+                f"{head}: sonraki 40 işlem gününde bant dışına kapanış yok."
+                if tr
+                else f"{head}: no close outside the bands in the next 40 trading days."
+            )
+            value = sq["narrowest_width"]
+        items.append((f"squeezes[{sq['start']}]", value, text))
+    if not out.get("squeezes") and not out.get("narrowest_date"):
+        text = (
+            f"{t} için {out.get('start')} – {out.get('end')} döneminde bant genişliği hesaplanamadı."
+            if tr
+            else f"No band width could be computed for {t} in {out.get('start')} – {out.get('end')}."
+        )
+        items.append(("squeeze_count", 0, text))
+    return items
+
+
+# --- find_divergences -----------------------------------------------------------------------
+def _divergence_items(out: dict, lang: str) -> list[Item]:
+    items: list[Item] = []
+    tr = lang == "tr"
+    t, side, fd = out.get("ticker"), out.get("side"), out.get("forward_days")
+    stats = ""
+    if out.get("forward_mean_pct") is not None:
+        stats = (
+            f"; adaylardan {fd} işlem günü sonra ortalama {_pct(out['forward_mean_pct'], lang)}, "
+            f"medyan {_pct(out['forward_median_pct'], lang)}"
+            if tr
+            else f"; {fd} trading days after the candidates: mean "
+            f"{_pct(out['forward_mean_pct'], lang)}, median {_pct(out['forward_median_pct'], lang)}"
+        )
+    text = (
+        f"{t}, {out['start']} – {out['end']} döneminde {_w(str(side), lang)} RSI uyumsuzluğu aday "
+        f"sayısı {out['candidate_count']} ({out['checked_count']} pivot incelendi){stats}."
+        if tr
+        else f"{t} had {out['candidate_count']} {_w(str(side), lang)} RSI divergence candidates in "
+        f"{out['start']} – {out['end']} ({out['checked_count']} pivots checked){stats}."
+    )
+    items.append(("candidate_count", out["candidate_count"], text))
+    for row in out.get("checked") or []:
+        prev = row.get("previous")
+        prev_text = (
+            (
+                f"önceki pivot {prev['date']} (fiyat {_num(prev['price'], lang)}, RSI "
+                f"{_num(prev['rsi'], lang)})"
+                if tr
+                else f"earlier pivot {prev['date']} (price {_num(prev['price'], lang)}, RSI "
+                f"{_num(prev['rsi'], lang)})"
+            )
+            if prev
+            else ""
+        )
+        if row["reason"] == "CANDIDATE":
+            cand = next((c for c in out.get("candidates") or [] if c["date"] == row["date"]), {})
+            fwd = cand.get("forward_pct")
+            fwd_text = (
+                (
+                    f"; sonraki {fd} gün getirisi {_pct(fwd, lang)}"
+                    if tr
+                    else f"; {fd}-day return {_pct(fwd, lang)}"
+                )
+                if fwd is not None
+                else ""
+            )
+            text = (
+                f"{t} aday {row['date']}: fiyat {_num(row['price'], lang)}, RSI "
+                f"{_num(row['rsi'], lang)}; {prev_text}{fwd_text}."
+                if tr
+                else f"{t} candidate {row['date']}: price {_num(row['price'], lang)}, RSI "
+                f"{_num(row['rsi'], lang)}; {prev_text}{fwd_text}."
+            )
+        else:
+            reason = _w(row["reason"], lang)
+            tail = f"; {prev_text}" if prev_text else ""
+            text = (
+                f"{t} pivot {row['date']} (fiyat {_num(row['price'], lang)}, RSI "
+                f"{_num(row['rsi'], lang)}) aday değil: {reason}{tail}."
+                if tr
+                else f"{t} pivot {row['date']} (price {_num(row['price'], lang)}, RSI "
+                f"{_num(row['rsi'], lang)}) is not a candidate: {reason}{tail}."
+            )
+        items.append((f"checked[{row['date']}]", row["price"], text))
+    return items
+
+
+BUILDERS = {
+    "window_stats": _window_items,
+    "indicator_values": _indicator_items,
+    "scan_events": _scan_items,
+    "backtest_rule": _rule_items,
+    "find_squeezes": _squeeze_items,
+    "find_divergences": _divergence_items,
+}
+
+
+def planned_items(call, language: str) -> list[Item]:
+    """(field path, value, sentence) of a planned tool's output, the definition first."""
+    out = call.output
+    items = BUILDERS[call.tool](out, language)
+    definition = out.get("definition")
+    if definition:
+        lead = "Aracın tanımı" if language == "tr" else "Tool definition"
+        items.insert(0, ("definition", call.tool, f"{lead} ({call.tool}): {definition}"))
+    return items
+
+
+# --- grouping -------------------------------------------------------------------------------
+def subquestion_links(analysis) -> dict[str, list[int]]:
+    """``{sub_id: [call seq, ...]}`` from the planned states' trail records."""
+    links: dict[str, list[int]] = {}
+    for record in analysis.trail:
+        for sub_id, seqs in (record.detail.get("subquestion_calls") or {}).items():
+            for seq in seqs:
+                links.setdefault(sub_id, [])
+                if seq not in links[sub_id]:
+                    links[sub_id].append(seq)
+    return links
+
+
+def _result_ids(analysis, seqs: Sequence[int]) -> list[str]:
+    by_seq = {c.seq: c for c in analysis.tool_calls}
+    found = []
+    for seq in seqs:
+        call = by_seq.get(seq)
+        output = call.output if call is not None else None
+        if isinstance(output, dict) and isinstance(output.get("result_id"), str):
+            found.append(output["result_id"])
+    return found
+
+
+def _ordered(items: list[Evidence], kind: str) -> list[Evidence]:
+    primary = KIND_TOOLS.get(kind, ())
+    return sorted(items, key=lambda e: primary.index(e.tool) if e.tool in primary else len(primary))
+
+
+def _capped(groups: dict[str, list[Evidence]], plan: Plan) -> dict[str, list[Evidence]]:
+    """Drop rows beyond ``MAX_LINES``: secondary rows first, then primary ones; the first
+    item of every call (its summary or definition) always stays."""
+    total = sum(len(v) for v in groups.values())
+    if total <= MAX_LINES:
+        return groups
+    kinds = {s.id: s.kind for s in plan.subquestions}
+    keep = {k: list(v) for k, v in groups.items()}
+    first_of_call: set[str] = set()
+    seen: set[str] = set()
+    for items in groups.values():
+        for e in items:
+            if e.result_id not in seen:
+                seen.add(e.result_id)
+                first_of_call.add(e.label)
+            elif e.field == "definition":
+                first_of_call.add(e.label)
+    for primary_pass in (False, True):
+        for sub_id, items in keep.items():
+            primary = KIND_TOOLS.get(kinds.get(sub_id, ""), ())
+            for e in reversed(list(items)):
+                if total <= MAX_LINES:
+                    return keep
+                if e.label in first_of_call or (e.tool in primary) != primary_pass:
+                    continue
+                items.remove(e)
+                total -= 1
+    return keep
+
+
+def planned_evidence(
+    analysis, plan: Plan, *, language: str
+) -> tuple[list[Evidence], dict[str, list[str]]]:
+    """The run's evidence (committed = label minimum + sub-question calls) and the groups
+    ``{sub_id: [labels]}`` plus ``LABEL`` for the label evidence not in a group."""
+    evidence = build_evidence(analysis, language=language)
+    links = subquestion_links(analysis)
+    groups: dict[str, list[Evidence]] = {}
+    grouped: set[str] = set()
+    for sub in plan.subquestions:
+        ids = set(_result_ids(analysis, links.get(sub.id, [])))
+        items = [e for e in evidence if e.result_id in ids]
+        groups[sub.id] = _ordered(items, sub.kind)
+        grouped |= {e.label for e in items}
+    groups[LABEL_GROUP] = [e for e in evidence if e.committed and e.label not in grouped]
+    groups = _capped(groups, plan)
+    shown = {e.label for items in groups.values() for e in items}
+    committed = [dataclasses.replace(e, committed=e.label in shown) for e in evidence]
+    return committed, {k: [e.label for e in v] for k, v in groups.items()}
+
+
+def label_evidence(analysis, *, language: str) -> list[Evidence]:
+    """The legacy committed rule, over the calls on the intent's subject only."""
+    evidence = build_evidence(analysis, language=language)
+    subject = (analysis.intent or {}).get("ticker")
+    if subject is None:
+        return evidence
+    other = set()
+    for call in analysis.tool_calls:
+        output = call.output if isinstance(call.output, dict) else {}
+        ticker = call.arguments.get("ticker") if isinstance(call.arguments, dict) else None
+        if isinstance(ticker, str) and ticker.upper() != subject and output.get("result_id"):
+            other.add(output["result_id"])
+    return [
+        dataclasses.replace(e, committed=False) if e.result_id in other else e for e in evidence
+    ]

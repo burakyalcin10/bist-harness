@@ -1,0 +1,152 @@
+"""Evidence of the planned path (design 2026-12-02 §6)."""
+
+import pytest
+
+from bist_harness.eval.number_check import collect_numbers, extract_numbers, numbers_match
+from bist_harness.harness import planned_evidence as pe
+from bist_harness.harness import session
+from bist_harness.harness.evidence import build_evidence
+from bist_harness.harness.plan import Plan, SubQuestion
+from bist_harness.mcp_server import server as srv
+
+from .synth import ohlcv
+from .test_planned_tools import CALLS
+
+# Fixed words of the sentences (RSI(14), SMA200, the 70/80/30/20 day counts, the 5-day fake
+# breakout, the 40-day breakout window): numbers a sentence may hold besides the output's.
+CONSTANTS = {14.0, 70.0, 80.0, 30.0, 20.0, 5.0, 40.0, 200.0, 50.0}
+
+
+@pytest.fixture(autouse=True)
+def offline_history(monkeypatch):
+    frame = ohlcv(1200, 4)
+    monkeypatch.setattr(srv, "load_history", lambda ticker: frame)
+
+
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _analysis(calls, *, ticker="ASELS", scenario="TECHNICAL_REVERSAL", language="tr"):
+    analysis = session.Analysis(
+        analysis_id="AN-test00000002",
+        question="soru",
+        created_at="2026-12-02T00:00:00+00:00",
+        model="fake",
+        snapshot_id="test-snapshot",
+        adjustments_id="adj00000",
+        intent={"scenario": scenario, "language": language, "ticker": ticker},
+    )
+    for name, arguments in calls:
+        output = getattr(srv, name)(**arguments)
+        session.record_call(analysis, state="X", tool=name, arguments=arguments, output=output)
+    return analysis
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+@pytest.mark.parametrize(("name", "arguments"), CALLS)
+def test_sentences_hold_only_numbers_of_the_output(name, arguments, language):
+    analysis = _analysis([(name, arguments)], language=language)
+    (call,) = analysis.tool_calls
+    items = pe.planned_items(call, language)
+    assert items[0][0] == "definition"
+    allowed = collect_numbers(call.output) + [
+        n for s in _strings(call.output) for n in extract_numbers(s)
+    ]
+    allowed += list(CONSTANTS)
+    for _, _, sentence in items:
+        assert sentence.strip()
+        for number in extract_numbers(sentence):
+            assert any(numbers_match(number, a) for a in allowed), (number, sentence)
+
+
+def test_turkish_uses_decimal_comma():
+    analysis = _analysis([CALLS[0]], language="tr")
+    sentences = " ".join(s for _, _, s in pe.planned_items(analysis.tool_calls[0], "tr"))
+    assert "%" in sentences and "," in sentences
+
+
+def test_build_evidence_includes_planned_tools():
+    analysis = _analysis(CALLS[:2])
+    tools = {e.tool for e in build_evidence(analysis, language="tr")}
+    assert {"window_stats", "indicator_values"} <= tools
+
+
+def _plan(*subs):
+    return Plan(subquestions=tuple(subs))
+
+
+def _link(analysis, mapping):
+    analysis.trail.append(
+        session.StateRecord("CALCULATE_TECHNICALS", "RAN", {"subquestion_calls": mapping})
+    )
+
+
+def test_groups_follow_the_subquestions_and_are_committed():
+    analysis = _analysis(CALLS[:3])
+    _link(analysis, {"S1": [1], "S2": [2, 3]})
+    plan = _plan(
+        SubQuestion("S1", "getiri?", "RETURN", ("ASELS",), ()),
+        SubQuestion("S2", "olaylar?", "EVENTS", ("ASELS",), ()),
+    )
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    by_label = {e.label: e for e in evidence}
+    assert {by_label[label].tool for label in groups["S1"]} == {"window_stats"}
+    s2_tools = [by_label[label].tool for label in groups["S2"]]
+    assert s2_tools[0] == "scan_events"  # the kind's own tool leads
+    assert set(s2_tools) == {"scan_events", "indicator_values"}
+    shown = {label for labels in groups.values() for label in labels}
+    assert {e.label for e in evidence if e.committed} == shown
+
+
+def test_cap_keeps_one_line_per_call():
+    calls = [
+        (
+            "scan_events",
+            {
+                "ticker": "ASELS",
+                "periods": [{"label": f"y{y}", "start": f"{y}-01-01", "end": f"{y}-12-31"}],
+                "conditions": [{"series": "RSI_14", "op": "<", "value": 55}],
+                "match": "ALL",
+                "forward_days": [5, 20],
+            },
+        )
+        for y in (2021, 2022, 2023)
+    ] + [CALLS[1], CALLS[4], CALLS[5]]
+    analysis = _analysis(calls)
+    _link(analysis, {"S1": [1, 2, 3], "S2": [4, 5, 6]})
+    plan = _plan(
+        SubQuestion("S1", "olaylar?", "EVENTS", ("ASELS",), ()),
+        SubQuestion("S2", "örüntü?", "PATTERN", ("ASELS",), ()),
+    )
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    assert sum(len(v) for v in groups.values()) <= pe.MAX_LINES
+    by_label = {e.label: e for e in evidence}
+    kept_ids = {by_label[label].result_id for labels in groups.values() for label in labels}
+    assert kept_ids == {c.result_id for c in analysis.tool_calls}
+
+
+def test_label_evidence_ignores_other_tickers():
+    other = dict(CALLS[1][1], ticker="THYAO")
+    analysis = _analysis(
+        [
+            (
+                "detect_reversal_events",
+                {
+                    "ticker": "THYAO",
+                    "start": "2021-01-01",
+                    "end": "2021-12-31",
+                    "event_type": "BOLLINGER_LOWER_TOUCH",
+                },
+            ),
+            ("indicator_values", other),
+        ]
+    )
+    labelled = pe.label_evidence(analysis, language="tr")
+    assert not any(e.committed for e in labelled)
