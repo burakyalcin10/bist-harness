@@ -102,6 +102,8 @@ def _sub_json(sub: SubQuestion) -> str:
 _TICKER_KEYS = ("ticker", "index")
 _TICKER_LISTS = ("tickers", "compare_with", "universe")
 _DATE_KEYS = ("start", "end", "as_of")
+# Lists whose order does not change the output's content: compared as sets.
+_UNORDERED = ("measures", "fields", "forward_days")
 
 
 def _peers_of(ticker: str) -> tuple[str, ...]:
@@ -220,15 +222,31 @@ def call_key(tool: str, arguments: dict) -> str:
     for key in _TICKER_LISTS:
         if isinstance(args.get(key), list):
             args[key] = [normalize_ticker(t) if isinstance(t, str) else t for t in args[key]]
+    for key in _UNORDERED:
+        if isinstance(args.get(key), list):
+            args[key] = sorted(args[key], key=str)
     return tool + json.dumps(args, sort_keys=True, ensure_ascii=False)
 
 
 # --- the state --------------------------------------------------------------------------
+# The states in which a sub-question of each kind gets a model turn (decision G-11, the
+# design's tuning option, set on the dev set): a turn in a state whose tools cannot compute
+# the sub-question only adds noise calls and wrong calls (dev D09: four empty event scans
+# for a return question). Every other state still runs its harness calls.
+KIND_STATES: dict[str, tuple[str, ...]] = {
+    "RETURN": ("LOAD_MARKET_DATA",),
+    "EXTREMES": ("LOAD_MARKET_DATA",),
+    "LEVEL": ("CALCULATE_TECHNICALS",),
+    "EVENTS": ("CALCULATE_TECHNICALS", "RUN_PATTERN_AND_REVERSAL_ANALYSIS"),
+    "PATTERN": ("RUN_PATTERN_AND_REVERSAL_ANALYSIS",),
+    "BACKTEST": ("RUN_BACKTEST",),
+    "LABEL": ("CALCULATE_TECHNICALS", "RUN_PATTERN_AND_REVERSAL_ANALYSIS"),
+}
+
+
 def turn_subquestions(state: str, plan: Plan) -> list[SubQuestion]:
-    subs = plan.tool_subquestions()
-    if state == "RUN_BACKTEST":
-        return [s for s in subs if s.kind == "BACKTEST"]
-    return list(subs)
+    """The sub-questions that get a model turn in ``state``."""
+    return [s for s in plan.tool_subquestions() if state in KIND_STATES.get(s.kind, ())]
 
 
 def run_planned_state(

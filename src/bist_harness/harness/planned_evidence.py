@@ -182,9 +182,7 @@ def _window_items(out: dict, lang: str) -> list[Item]:
             items.append((f"{key}.{name}", move["pct"], text))
     for rank in out.get("ranking") or []:
         order = rank.get("order") or []
-        listed = ", ".join(
-            f"{r['rank']}. {r['ticker']} ({_pct(r['return_pct'], lang)})" for r in order
-        )
+        listed = " > ".join(f"{r['ticker']} {_pct(r['return_pct'], lang)}" for r in order)
         text = (
             f"{rank['period']} döneminde getiri sıralaması (en iyiden en kötüye): {listed}."
             if tr
@@ -435,7 +433,7 @@ def _squeeze_items(out: dict, lang: str) -> list[Item]:
         text = (
             f"{t}, {out['start']} – {out['end']} döneminde en dar Bollinger bant genişliği "
             f"{out['narrowest_date']} tarihinde {_pct(out['narrowest_width_pct'], lang)}; "
-            f"daralma eşiği (dönemin {_num(out['width_percentile'], lang)}. yüzdeliği) "
+            f"daralma eşiği (dönemin yüzdelik {_num(out['width_percentile'], lang)} değeri) "
             f"{_pct(out['width_threshold_pct'], lang)}; {out['squeeze_count']} daralma bulundu."
             if tr
             else f"{t}'s narrowest Bollinger band width in {out['start']} – {out['end']} was "
@@ -563,14 +561,21 @@ BUILDERS = {
 }
 
 
+def _one_sentence(text: str) -> str:
+    """A definition as one sentence (the validator reads ". " as a sentence end, and every
+    sentence of an answer must cite an item)."""
+    return text.strip().rstrip(".").replace(". ", "; ") + "."
+
+
 def planned_items(call, language: str) -> list[Item]:
-    """(field path, value, sentence) of a planned tool's output, the definition first."""
+    """(field path, value, sentence) of a planned tool's output, the definition last."""
     out = call.output
     items = BUILDERS[call.tool](out, language)
     definition = out.get("definition")
     if definition:
         lead = "Aracın tanımı" if language == "tr" else "Tool definition"
-        items.insert(0, ("definition", call.tool, f"{lead} ({call.tool}): {definition}"))
+        sentence = _one_sentence(f"{lead} ({call.tool}): {definition}")
+        items.append(("definition", call.tool, sentence))
     return items
 
 
@@ -599,8 +604,13 @@ def _result_ids(analysis, seqs: Sequence[int]) -> list[str]:
 
 
 def _ordered(items: list[Evidence], kind: str) -> list[Evidence]:
+    """The group of a sub-question: the items of the tools that serve its kind, in that
+    tool order; the other calls' items only when none of those tools ran (decision G-12:
+    the per-state turns add calls a sub-question does not need, and the explanation turn
+    copies every line it is given)."""
     primary = KIND_TOOLS.get(kind, ())
-    return sorted(items, key=lambda e: primary.index(e.tool) if e.tool in primary else len(primary))
+    own = [e for e in items if e.tool in primary]
+    return sorted(own or items, key=lambda e: primary.index(e.tool) if e.tool in primary else 99)
 
 
 def _capped(groups: dict[str, list[Evidence]], plan: Plan) -> dict[str, list[Evidence]]:

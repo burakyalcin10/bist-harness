@@ -55,7 +55,7 @@ def test_sentences_hold_only_numbers_of_the_output(name, arguments, language):
     analysis = _analysis([(name, arguments)], language=language)
     (call,) = analysis.tool_calls
     items = pe.planned_items(call, language)
-    assert items[0][0] == "definition"
+    assert items[-1][0] == "definition"
     allowed = collect_numbers(call.output) + [
         n for s in _strings(call.output) for n in extract_numbers(s)
     ]
@@ -120,7 +120,7 @@ def test_cap_keeps_one_line_per_call():
         for y in (2021, 2022, 2023)
     ] + [CALLS[1], CALLS[4], CALLS[5]]
     analysis = _analysis(calls)
-    _link(analysis, {"S1": [1, 2, 3], "S2": [4, 5, 6]})
+    _link(analysis, {"S1": [1, 2, 3, 4], "S2": [5, 6]})
     plan = _plan(
         SubQuestion("S1", "olaylar?", "EVENTS", ("ASELS",), ()),
         SubQuestion("S2", "örüntü?", "PATTERN", ("ASELS",), ()),
@@ -150,3 +150,14 @@ def test_label_evidence_ignores_other_tickers():
     )
     labelled = pe.label_evidence(analysis, language="tr")
     assert not any(e.committed for e in labelled)
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+@pytest.mark.parametrize(("name", "arguments"), CALLS)
+def test_each_sentence_is_one_sentence_for_the_validator(name, arguments, language):
+    """A copied evidence sentence with its citation must read as one cited sentence."""
+    from bist_harness.harness.validator import _sentences
+
+    analysis = _analysis([(name, arguments)], language=language)
+    for _, _, sentence in pe.planned_items(analysis.tool_calls[0], language):
+        assert len(_sentences(f"{sentence} [E1]")) == 1, sentence

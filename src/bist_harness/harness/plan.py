@@ -34,7 +34,7 @@ Each sub-question has:
 - ask: the sub-question, short, in the question's language.
 - kind: one of RETURN (return over a period, a ranking, or a comparison with another stock or the index), EXTREMES (peak, trough, maximum drawdown, the size and length of a rise or fall), LEVEL (indicator values or position on a date), EVENTS (days or events that meet a condition and what followed them; also whether or when a condition happened in a period, such as RSI above 80 or a band touch), BACKTEST (a trading rule tested with entry and exit), PATTERN (Bollinger squeeze and breakout, or RSI divergence), LABEL (whether an analytical label such as TECHNICAL_REVERSAL_CANDIDATE can be given), JUDGEMENT (an interpretation that follows from the other sub-questions: is it the same, why, which indicator, is it validated).
 - tickers: the stock tickers or the index (XU100) it is about.
-- periods: the date ranges it is about, each {{"label", "start", "end"}} in YYYY-MM-DD. A named month runs from its first to its last day. A range "from X to Y" is one period from X to Y. Give two or more periods when the question compares periods, regimes, or in-sample and out-of-sample.
+- periods: the date ranges it is about, each {{"label", "start", "end"}} in YYYY-MM-DD. A named month runs from its first to its last day. A range "from X to Y" is one period from X to Y; a move from the low or peak of a month to a later date is one period from the first day of that month to that date (not two periods). A sub-question that continues an earlier one ("in this period") uses the same period. Give two or more periods when the question compares periods, regimes, or in-sample and out-of-sample.
 Today is {today}; price data ends {data_end}."""
 
 PLAN_SCHEMA = {
