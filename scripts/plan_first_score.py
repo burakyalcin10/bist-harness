@@ -30,6 +30,7 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 def numbers_in(text: str) -> list[float]:
     """Every number in the text, read both as Turkish and as English decimals."""
     text = re.sub(r"\d{4}-\d{2}-\d{2}", " ", text)  # dates are matched separately
+    text = re.sub(r"\[E\d+\]", " ", text)  # evidence citations are labels, not numbers
     found: list[float] = []
     for raw in re.findall(r"-?\d[\d.,]*", text):
         raw = raw.rstrip(".,")

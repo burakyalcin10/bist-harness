@@ -31,3 +31,10 @@ def test_score_group_counts_scalars_dates_and_lists():
     assert (out["dates_hit"], out["dates"]) == (1, 2)
     out = score.score_group("16 olay", {"events": 15})
     assert out["hit"] == 0 and out["missed"] == ["events=15"]
+
+
+def test_evidence_citations_are_not_numbers():
+    found = score.numbers_in("AKBNK getirisi %132,00. [E16] [E101]")
+    assert 132.0 in found
+    assert 16 not in found and 101 not in found
+    assert score.score_group("bkz. [E16]", {"excess": 16.01})["hit"] == 0
