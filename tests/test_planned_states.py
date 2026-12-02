@@ -34,6 +34,20 @@ def test_route_adds_computing_states_and_tails():
     assert "RUN_SECTOR_RELATIVE_ANALYSIS" in full and full[-1] == "LOG_AND_CLOSE"
 
 
+def test_plan_problem_outside_universe_names_the_allowed_tickers():
+    found = pd.plan_problem({"tickers": ["GARAN"]}, Plan((S1,)), INTENT, "AN-1", today=TODAY)
+    assert "GARAN is outside the study universe" in found
+    assert "ASELS, XU100" in found
+    assert "sector peer" not in found
+
+
+def test_plan_problem_in_universe_lists_allowed_tickers():
+    found = pd.plan_problem({"tickers": ["THYAO"]}, Plan((S1,)), INTENT, "AN-1", today=TODAY)
+    assert "THYAO is not in the plan" in found
+    assert "ASELS, XU100" in found
+    assert "sector peer" not in found
+
+
 @pytest.mark.parametrize(
     ("arguments", "problem"),
     [

@@ -41,6 +41,7 @@ SERIES = (
     "BB_WIDTH",
     "SMA_20",
     "SMA_50",
+    "SMA_100",
     "SMA_200",
     "MACD",
     "MACD_SIGNAL",
@@ -109,7 +110,7 @@ def series_frame(history: pd.DataFrame) -> pd.DataFrame:
     span = df["BB_Upper"] - df["BB_Lower"]
     frame["BB_PERCENT_B"] = (close - df["BB_Lower"]) / span.replace(0, np.nan)
     frame["BB_WIDTH"] = span / df["BB_Middle"]
-    for window in (20, 50, 200):
+    for window in (20, 50, 100, 200):
         frame[f"SMA_{window}"] = close.rolling(window).mean()
     frame["MACD"] = df["MACD"]
     frame["MACD_SIGNAL"] = df["MACD_Signal"]

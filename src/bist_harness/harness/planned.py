@@ -175,8 +175,10 @@ def plan_problem(
     for name in names:
         symbol = normalize_ticker(name)
         if symbol not in allowed:
-            listed = ", ".join(sorted(t for t in allowed if t in plan.tickers() or t == BENCHMARK))
-            return f"ticker {symbol} is not in the plan (use {listed} or a sector peer)"
+            listed = ", ".join(sorted(allowed))
+            if not is_in_universe(symbol) and not snapshot.is_index(symbol):
+                return f"ticker {symbol} is outside the study universe (use {listed})"
+            return f"ticker {symbol} is not in the plan (use {listed})"
     for text in _dates_of(arguments):
         try:
             day = date.fromisoformat(text)

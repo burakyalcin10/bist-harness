@@ -78,7 +78,7 @@ _FORWARD = {
     ),
 }
 _TICKER = {"type": "string", "description": "Stock ticker of the study universe, or XU100."}
-SPLIT_LEVELS = ("SMA_20", "SMA_50", "SMA_200", "BB_MIDDLE")
+SPLIT_LEVELS = ("SMA_20", "SMA_50", "SMA_100", "SMA_200", "BB_MIDDLE")
 _SPLIT = {
     "type": "object",
     "description": (

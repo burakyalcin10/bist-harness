@@ -124,6 +124,8 @@ def test_laggard_and_split_semantic_checks():
     )
     split = {"ticker": "XU100", "close_above": "SMA_200"}
     assert validate_tool_call("scan_events", {**_scan(), "split": split}, planned=True) is None
+    split_100 = {"ticker": "XU100", "close_above": "SMA_100"}
+    assert validate_tool_call("scan_events", {**_scan(), "split": split_100}, planned=True) is None
     old_shape = {"ticker": "XU100", "series": "SMA_200", "op": "<"}
     assert validate_tool_call("scan_events", {**_scan(), "split": old_shape}, planned=True)
     assert (

@@ -560,3 +560,12 @@ def test_backtest_rule_next_open_exit_on_last_row():
     assert trade["exit_date"] == str(frame.index[28].date())
     assert trade["exit_price"] == 90.0
     assert trade["exit_note"] == "NO_NEXT_DAY"
+
+
+def test_sma_100_series():
+    history = ohlcv(130, seed=5)
+    frame = an.series_frame(history)
+    assert "SMA_100" in an.SERIES
+    assert np.isnan(frame["SMA_100"].iloc[98])
+    expected = history["Close"].iloc[30:130].mean()
+    assert frame["SMA_100"].iloc[129] == pytest.approx(expected)
