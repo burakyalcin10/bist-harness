@@ -232,6 +232,7 @@ def _main(argv: Sequence[str] | None) -> int:
                 constrained_tools=constrained,
                 observer=observer,
                 surface="cli",
+                **({"planned": True} if demo.live_planned() else {}),
             )
         finally:
             conn.close()

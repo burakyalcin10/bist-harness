@@ -70,6 +70,9 @@ def isolated_data(request, monkeypatch, tmp_path_factory):
 
     data_dir = tmp_path_factory.mktemp("bist-data")
     monkeypatch.setenv("BIST_DATA_DIR", str(data_dir))
+    # the scripted CLI, UI and demo runs answer the legacy path's model turns; the planned
+    # path's tests pass ``planned=True`` themselves (design 2026-12-02 §8)
+    monkeypatch.setenv("BIST_PLANNED_PATH", "0")
     monkeypatch.setattr(session, "_store_path", lambda: data_dir / db.DEFAULT_FILE)
     monkeypatch.setattr(server, "current_snapshot_id", lambda: TEST_SNAPSHOT_ID, raising=False)
     monkeypatch.setattr(server, "current_adjustments_id", lambda: TEST_ADJUSTMENTS_ID)

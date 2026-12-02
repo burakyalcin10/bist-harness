@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -238,6 +239,15 @@ def render_record(record: dict) -> list[str]:
 
 
 # --- running one question --------------------------------------------------------------------
+# The live surfaces (CLI, UI, the demo prompt) run the plan-first path (design 2026-12-02 §8);
+# ``BIST_PLANNED_PATH=0`` keeps the legacy path (the test suite's scripted CLI and UI runs).
+PLANNED_PATH_ENV = "BIST_PLANNED_PATH"
+
+
+def live_planned() -> bool:
+    return os.environ.get(PLANNED_PATH_ENV, "1") != "0"
+
+
 def run_question(
     question: str,
     *,
@@ -249,8 +259,13 @@ def run_question(
     observer: Callable[[str, object], None] | None = None,
     trace: bool = True,
     surface: str | None = None,
+    planned: bool = False,
 ) -> session.Analysis:
     """Run one question through the harness; the analysis is saved in ``conn``.
+
+    ``planned`` (the live CLI, UI and demo prompt pass it, design 2026-12-02 §8) runs the
+    plan-first path; ``constrained_tools`` keeps the legacy path (its schema fixes the
+    intent's single period and ticker and cannot express a plan).
 
     With ``trace`` (default) the client and the observer are wrapped so a trace row (exact
     messages, parameters, timestamps) is stored next to the analysis; prompts and decisions
@@ -269,6 +284,7 @@ def run_question(
         conn=conn,
         constrained_tools=constrained_tools,
         observer=observer,
+        planned=planned and not constrained_tools,
     )
     if recorder is not None:
         recorder.save(analysis.analysis_id, conn)
@@ -362,6 +378,7 @@ def _ask(
             call_tool=run_eval._server_call_tool,
             today=today,
             constrained_tools=constrained_tools,
+            planned=live_planned(),
         )
         for line in render(analysis):
             write(line)

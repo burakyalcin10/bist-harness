@@ -112,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                 constrained_tools=constrained,
                 observer=observer,
                 surface="ui",
+                **({"planned": True} if demo.live_planned() else {}),
             )
         finally:
             conn.close()

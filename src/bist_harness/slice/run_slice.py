@@ -29,7 +29,7 @@ from bist_harness.eval.number_check import (
 )
 from bist_harness.llm.client import OllamaClient
 from bist_harness.mcp_server.server import unwrap_tool_result
-from bist_harness.tools.schemas import to_ollama_tools, validate_tool_call
+from bist_harness.tools.schemas import TOOL_SCHEMAS, to_ollama_tools, validate_tool_call
 from bist_harness.universe import load_universe
 
 NUM_CTX = 8192
@@ -68,7 +68,9 @@ async def _run(question: str, client, max_turns: int, server) -> dict:
     malformed = False
 
     async with Client(server if server is not None else _stdio_server()) as mcp:
-        allowed = [tool.name for tool in (await mcp.list_tools()).tools]
+        # the legacy tools only: the planned path's tools (design 2026-12-02) are not part of
+        # the Sprint 1 slice, whose requests stay as recorded
+        allowed = [t.name for t in (await mcp.list_tools()).tools if t.name in TOOL_SCHEMAS]
         tools = to_ollama_tools(allowed)
         messages = [
             {"role": "system", "content": system_prompt()},

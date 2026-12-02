@@ -7,6 +7,7 @@ import pytest
 from bist_harness.llm.client import ChatResult, ToolCall
 from bist_harness.mcp_server import server as srv
 from bist_harness.slice.run_slice import run_slice
+from bist_harness.tools.planned_schemas import PLANNED_TOOLS
 
 from .conftest import IMPLEMENTED_TOOLS
 
@@ -86,7 +87,9 @@ def test_model_sees_only_implemented_tools_and_then_the_tool_result():
     run_slice(QUESTION, client, server=srv.server)
 
     first, second = client.requests
-    assert {t["function"]["name"] for t in first["tools"]} == IMPLEMENTED_TOOLS
+    # the Sprint 1 slice offers the legacy tools; the planned path's tools are not in it
+    legacy = IMPLEMENTED_TOOLS - set(PLANNED_TOOLS)
+    assert {t["function"]["name"] for t in first["tools"]} == legacy
     assert [m["role"] for m in first["messages"]] == ["system", "user"]
     assert [m["role"] for m in second["messages"]] == ["system", "user", "assistant", "tool"]
     assert second["messages"][2]["tool_calls"][0]["function"]["name"] == "detect_reversal_events"

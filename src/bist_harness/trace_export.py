@@ -82,6 +82,13 @@ def _stored_trace(conn: sqlite3.Connection, analysis_id: str) -> dict | None:
     return stored if isinstance(stored, dict) else None
 
 
+def _plan_of(analysis) -> dict:
+    """``{"plan": ...}`` of a planned run (design 2026-12-02 §8), else nothing."""
+    start = next((r for r in analysis.trail if r.state == "START"), None)
+    plan = start.detail.get("plan") if start is not None else None
+    return {"plan": plan} if plan else {}
+
+
 def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
     """The export dict for one stored analysis; ``KeyError`` if it is unknown or untraced."""
     analysis = session._read(analysis_id, conn)
@@ -114,6 +121,7 @@ def export_analysis(conn: sqlite3.Connection, analysis_id: str) -> dict:
         "intent": analysis.intent,
         "question_scenario": machine.question_scenario(analysis),
         "harness_version": _harness_version(analysis),
+        **_plan_of(analysis),
         **(
             {
                 "informational": True,

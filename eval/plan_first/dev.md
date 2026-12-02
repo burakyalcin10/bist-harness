@@ -1,0 +1,15 @@
+# Plan-first dev set: the instructor's 11 questions (asked live, 1 Dec 2026)
+
+Reference answers: an independent pandas script (scratch, 2 Dec night); the planned path is tuned on this set only.
+
+D01 PGSUS'ta alt Bollinger bandına dokunuş veya altında kapanış olaylarını iki rejime ayır: (a) Ocak 2024 – Mart 2025 (yükseliş rejimi), (b) Eylül 2025 – 10.09.2026 (düşüş rejimi). Her rejim için olay sayısını, 5 ve 10 işlem günü sonraki ortalama ve medyan getiriyi, başarı oranını ver. Aynı sinyal iki rejimde aynı şekilde mi çalışıyor? Rejimi hangi göstergeyle tanımlarsın?
+D02 KRDMD'nin Nisan–Mayıs 2026'daki sert yükselişini analiz et: yükseliş oranı, süresi, RSI seviyesi, Bollinger bandına göre konum ve hacmin 20 günlük ortalamaya oranı. Bu hareket sektörel mi yoksa şirkete özgü mü? Aynı dönemde EREGL ve XU100 ile karşılaştır ve KRDMD'nin sektöre ve endekse göre anormal getirisini hesapla.
+D03 TUPRS'ta Bollinger bant genişliğinin (üst bant − alt bant) / orta bant olarak hesaplandığı en dar dönemleri (bant daralması / squeeze) 01.09.2025 – 10.09.2026 arasında bul. Her daralmadan sonra kırılım hangi yöne oldu? İlk kırılım yanıltıcı (sahte kırılım) mıydı? Kırılımdan sonraki 20 işlem günü getirisi nedir?
+D04 PGSUS'ta 01.01.2024 – 10.09.2026 döneminde negatif RSI uyumsuzluğu (fiyat aynı veya daha yüksek tepe yaparken RSI'ın daha düşük tepe yapması) adaylarını algoritmik olarak tespit et. Uyumsuzluğu nasıl tanımladığını (pivot penceresi, eşikler) açıkla. Mart 2025 zirvesi bir uyumsuzluk muydu? Her aday olaydan sonraki 20 işlem günü getirisi nedir?
+D05 KRDMD için şu kuralı test et: Kapanış alt Bollinger bandının altında VE RSI(14) < 30 ise ertesi gün açılışta al, 10 işlem günü sonra sat. 01.01.2024 – 31.12.2025 dönemini örneklem içi, 01.01.2026 – 10.09.2026 dönemini örneklem dışı kabul et. Her iki dönem için işlem sayısını, kazanma oranını, maliyet sonrası toplam getiriyi ve al-tut (buy-and-hold) getirisini ver. Bu kural doğrulanmış sayılabilir mi?
+D06 KRDMD, PGSUS ve TUPRS'un 01.01.2024 – 10.09.2026 dönemindeki toplam getirilerini hesapla ve en iyiden en kötüye sırala.
+D07 TUPRS'ta Temmuz 2026 dibinden 10.09.2026'ya kadar yükseliş oranı nedir? Bu dönemde RSI(14) 80'in üzerine çıktı mı? 10.09.2026 itibarıyla TUPRS için aşağı yönlü TECHNICAL_REVERSAL_CANDIDATE etiketi verilebilir mi?
+D08 PGSUS'ta Eylül 2025 ve Mart 2026'da RSI(14) 30'un altına düştü ve fiyat alt Bollinger bandına dokundu. Bu iki olayın sonraki 20 işlem günündeki sonuçlarını karşılaştır. Hangisi başarılı dönüş, hangisi başarısız sinyaldi ve neden?
+D09 PGSUS'un 01.01.2024 – 10.09.2026 dönemindeki toplam getirisi ve bu dönemdeki maksimum düşüşü (maximum drawdown) nedir? Zirve hangi tarihte oluştu?
+D10 KRDMD'de 01.01.2024 – 10.09.2026 döneminde RSI(14)'ün 30'a indiği ya da altına düştüğü ve fiyatın alt Bollinger bandına dokunduğu olayları listele. Bu olaylardan sonra 10 ve 20 işlem gününde yukarı dönüş oldu mu?
+D11 KRDMD'de 01.01.2024 – 10.09.2026 döneminde RSI(14) hangi tarihlerde 80'in üzerine çıktı? O sırada fiyat üst Bollinger bandının dışına çıktı mı ve sonraki 20 işlem gününde fiyat ne yaptı?
