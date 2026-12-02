@@ -698,12 +698,14 @@ def backtest_rule(
     *,
     exit_conditions: Sequence[dict] | None = None,
     exit_match: str = "ANY",
+    exit_timing: str = "SAME_CLOSE",
 ) -> dict:
     """A user rule: enter when the conditions hold, exit after ``hold_days`` trading days.
 
     With ``exit_conditions`` (G-19) the trade closes at the first close after entry on which
     they hold, at the latest after ``hold_days``; a trade still open at the period's end
-    closes at its last close."""
+    closes at its last close. With ``exit_timing`` NEXT_OPEN (G-27) an exit condition sells at
+    the next day's open instead (at the close when the data has no next day)."""
     mask = condition_mask(frame, conditions, match)
     exits = condition_mask(frame, exit_conditions, exit_match) if exit_conditions else None
     position = {ts: n for n, ts in enumerate(frame.index)}
@@ -741,6 +743,13 @@ def backtest_rule(
                 frame["OPEN"].iloc[start] if entry == "NEXT_OPEN" else frame["CLOSE"].iloc[start]
             )
             price_out = frame["CLOSE"].iloc[stop]
+            note: dict = {}
+            if reason == "EXIT_CONDITION" and exit_timing == "NEXT_OPEN":
+                if stop + 1 < len(frame):
+                    stop += 1
+                    price_out = frame["OPEN"].iloc[stop]
+                else:
+                    note = {"exit_note": "NO_NEXT_DAY"}
             gross = price_out / price_in
             net = gross * (1 - COST) ** 2 - 1
             trades.append(
@@ -752,6 +761,7 @@ def backtest_rule(
                     "exit_price": _r(price_out),
                     "net_return_pct": _r(net * 100),
                     **({"exit_reason": reason} if exits is not None else {}),
+                    **note,
                 }
             )
             free_from = stop + (1 if entry == "SAME_CLOSE" else 0)
@@ -784,8 +794,14 @@ def backtest_rule(
     if exits is not None:
         exit_rule = f" {exit_match} ".join(describe_condition(c) for c in exit_conditions or [])
         extra["exit_conditions"] = exit_rule
+        when = (
+            f"exit at the next day's open after the first close after entry on which "
+            f"{exit_rule} (at that close when the data has no next day)"
+            if exit_timing == "NEXT_OPEN"
+            else f"exit at the first close after entry on which {exit_rule}"
+        )
         exit_text = (
-            f"exit at the first close after entry on which {exit_rule}, at the latest at the "
+            f"{when}, at the latest at the "
             f"close of the {hold_days}th trading day after entry (a trade open at the period's "
             "end closes at its last close)"
         )

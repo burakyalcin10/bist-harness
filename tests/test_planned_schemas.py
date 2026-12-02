@@ -189,3 +189,22 @@ def test_forward_days_are_free_between_1_and_120():
     assert validate_tool_call("find_squeezes", squeeze, planned=True) is None
     problem = validate_tool_call("find_squeezes", {**squeeze, "forward_days": 121}, planned=True)
     assert problem is not None and "between 1 and 120" in problem
+
+
+def test_exit_timing_needs_exit_conditions():
+    rule = {
+        "ticker": "ASELS",
+        "periods": P,
+        "conditions": [RSI30],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 10,
+        "exit_timing": "NEXT_OPEN",
+    }
+    problem = validate_tool_call("backtest_rule", rule, planned=True)
+    assert problem is not None and "only with exit_conditions" in problem
+    exit_rsi = [{"series": "RSI_14", "op": ">", "value": 70}]
+    assert (
+        validate_tool_call("backtest_rule", {**rule, "exit_conditions": exit_rsi}, planned=True)
+        is None
+    )

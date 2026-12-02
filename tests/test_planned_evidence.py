@@ -224,3 +224,31 @@ def test_window_sentences_name_the_best_window(language):
     assert best["start_date"] in text and best["end_date"] in text
     assert pe._pct(best["pct"], language) in text
     assert pe._pct(call.output["results"][0]["worst_window"]["pct"], language) in text
+
+
+@pytest.mark.parametrize(
+    ("language", "word"),
+    [
+        ("tr", "çıkış koşulu, ertesi gün açılışında"),
+        ("en", "exit condition, at the next day's open"),
+    ],
+)
+def test_next_open_exits_are_named_in_the_trade_sentence(language, word):
+    arguments = {
+        "ticker": "ASELS",
+        "periods": [{"label": "a", "start": "2021-01-01", "end": "2022-06-30"}],
+        "conditions": [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 100,
+        "exit_conditions": [{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}],
+        "exit_timing": "NEXT_OPEN",
+    }
+    analysis = _analysis([("backtest_rule", arguments)], language=language)
+    (call,) = analysis.tool_calls
+    trades = [
+        t for t in call.output["periods"][0]["trades"] if t["exit_reason"] == "EXIT_CONDITION"
+    ]
+    assert trades
+    text = " ".join(sentence for _, _, sentence in pe.planned_items(call, language))
+    assert word in text

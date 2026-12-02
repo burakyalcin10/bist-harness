@@ -1288,6 +1288,7 @@ def backtest_rule(
     hold_days: int,
     exit_conditions: list[dict] | None = None,
     exit_match: str | None = None,
+    exit_timing: str | None = None,
 ) -> dict:
     loaded = _planned_frame(ticker, *_span(periods))
     if isinstance(loaded, dict):
@@ -1304,6 +1305,8 @@ def backtest_rule(
     if exit_conditions:  # only then: a rule without them keeps its result id
         args["exit_conditions"] = exit_conditions
         args["exit_match"] = exit_match or "ANY"
+    if exit_timing is not None:  # only then: a rule without it keeps its result id
+        args["exit_timing"] = exit_timing
     result = analytics.backtest_rule(
         frame,
         periods,
@@ -1313,6 +1316,7 @@ def backtest_rule(
         hold_days,
         exit_conditions=exit_conditions,
         exit_match=exit_match or "ANY",
+        exit_timing=exit_timing or "SAME_CLOSE",
     )
     return _planned_output("backtest_rule", args, result, meta)
 

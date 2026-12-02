@@ -523,3 +523,40 @@ def test_window_stats_window_longer_than_period_gives_none():
     frame = an.series_frame(_flat_then([100.0, 101.0, 102.0]))
     out = an.window_stats({"X": frame}, [_period(frame)], ["BEST_WINDOW"], window_days=3)
     assert "best_window" not in out["results"][0]
+
+
+def _breakout(close, **kwargs):
+    frame = an.series_frame(_flat_then(close))
+    frame.iloc[-1 if len(close) == 29 else 29, frame.columns.get_loc("OPEN")] = 93.0
+    out = an.backtest_rule(
+        frame,
+        [_period(frame, label="all")],
+        [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+        "ALL",
+        "SAME_CLOSE",
+        100,
+        exit_conditions=[{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}],
+        **kwargs,
+    )
+    return frame, out
+
+
+def test_backtest_rule_exit_at_next_open():
+    frame, out = _breakout(
+        [100.0] * 25 + [120.0, 125.0, 130.0, 90.0] + [95.0] * 30, exit_timing="NEXT_OPEN"
+    )
+    trade = out["periods"][0]["trades"][0]
+    assert trade["exit_date"] == str(frame.index[29].date())  # the day after the exit signal
+    assert trade["exit_price"] == 93.0
+    assert trade["exit_reason"] == "EXIT_CONDITION"
+    assert "next day's open" in out["definition"]
+    _, same = _breakout([100.0] * 25 + [120.0, 125.0, 130.0, 90.0] + [95.0] * 30)
+    assert same["periods"][0]["trades"][0]["exit_price"] == 90.0  # default unchanged
+
+
+def test_backtest_rule_next_open_exit_on_last_row():
+    frame, out = _breakout([100.0] * 25 + [120.0, 125.0, 130.0, 90.0], exit_timing="NEXT_OPEN")
+    trade = out["periods"][0]["trades"][0]
+    assert trade["exit_date"] == str(frame.index[28].date())
+    assert trade["exit_price"] == 90.0
+    assert trade["exit_note"] == "NO_NEXT_DAY"

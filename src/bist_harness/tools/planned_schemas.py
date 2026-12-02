@@ -228,6 +228,14 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
                     "enum": ["ALL", "ANY"],
                     "description": "ANY (default): one exit condition is enough.",
                 },
+                "exit_timing": {
+                    "type": "string",
+                    "enum": ["SAME_CLOSE", "NEXT_OPEN"],
+                    "description": (
+                        "With exit_conditions: sell at the close on which they hold "
+                        "(SAME_CLOSE, used when left out) or at the next day's open (NEXT_OPEN)."
+                    ),
+                },
             },
             ["ticker", "periods", "conditions", "match", "entry", "hold_days"],
         ),
@@ -449,6 +457,8 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
     chosen = arguments.get("indicators")
     if name == "indicator_agreement" and chosen is not None and len(set(chosen)) < 2:
         return "give at least two indicators (RSI, MACD, BB)"
+    if arguments.get("exit_timing") is not None and not arguments.get("exit_conditions"):
+        return "exit_timing applies only with exit_conditions"
     if name == "correlation" and len(arguments.get("tickers") or []) < 2:
         return "correlation needs at least two tickers"
     for n in arguments.get("exclude_days") or []:

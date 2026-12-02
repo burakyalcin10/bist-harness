@@ -264,3 +264,21 @@ def test_scan_events_free_horizons_and_none_past_the_data():
     episode = out["periods"][0]["episodes"][-1]
     assert set(episode["forward"]) == {"40", "120"}
     assert episode["forward"]["120"] is None
+
+
+def test_backtest_rule_exit_timing_enters_the_id_only_when_given():
+    rule = {
+        "ticker": "ASELS",
+        "periods": TWO,
+        "conditions": [{"series": "CLOSE", "op": ">", "value_series": "CHANNEL_HIGH_20"}],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 100,
+        "exit_conditions": [{"series": "CLOSE", "op": "<", "value_series": "CHANNEL_LOW_10"}],
+    }
+    plain = srv.backtest_rule(**rule)
+    assert "exit_timing" not in plain
+    late = srv.backtest_rule(**rule, exit_timing="NEXT_OPEN")
+    assert "error" not in late, late
+    assert late["exit_timing"] == "NEXT_OPEN"
+    assert late["result_id"] != plain["result_id"]

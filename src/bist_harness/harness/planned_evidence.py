@@ -69,6 +69,8 @@ _WORDS = {
         "EXIT_CONDITION": "çıkış koşulu",
         "HOLD_DAYS": "en uzun tutma süresi doldu",
         "PERIOD_END": "dönem sonu",
+        "NEXT_OPEN_EXIT": "ertesi gün açılışında",
+        "NO_NEXT_DAY": "veride ertesi gün yok, kapanışta",
     },
     "en": {
         "UP": "up",
@@ -86,6 +88,8 @@ _WORDS = {
         "EXIT_CONDITION": "exit condition",
         "HOLD_DAYS": "longest hold reached",
         "PERIOD_END": "period end",
+        "NEXT_OPEN_EXIT": "at the next day's open",
+        "NO_NEXT_DAY": "no next day in the data, at the close",
     },
 }
 
@@ -604,6 +608,13 @@ def _rule_items(out: dict, lang: str) -> list[Item]:
             items.append((f"{key}.trade_count", 0, text))
         for trade in period.get("trades") or []:
             why = _w(trade.get("exit_reason", ""), lang) if trade.get("exit_reason") else ""
+            if trade.get("exit_note"):
+                why = f"{why}, {_w(trade['exit_note'], lang)}"
+            elif (
+                trade.get("exit_reason") == "EXIT_CONDITION"
+                and out.get("exit_timing") == "NEXT_OPEN"
+            ):
+                why = f"{why}, {_w('NEXT_OPEN_EXIT', lang)}"
             why_text = f" ({why})" if why else ""
             text = (
                 f"{t} işlem: sinyal {trade['signal_date']}, giriş {trade['entry_date']} "
