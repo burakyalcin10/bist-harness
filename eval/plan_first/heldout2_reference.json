@@ -1,0 +1,346 @@
+{
+ "N01": {
+  "stocks": {
+   "BIMAS": {
+    "return": 273.46,
+    "volatility_annual": 40.85,
+    "excess_vs_xu100": 186.55
+   },
+   "MPARK": {
+    "return": 346.7,
+    "volatility_annual": 44.51,
+    "excess_vs_xu100": 259.79
+   },
+   "TURSG": {
+    "return": 639.43,
+    "volatility_annual": 44.74,
+    "excess_vs_xu100": 552.53
+   },
+   "ISMEN": {
+    "return": 259.2,
+    "volatility_annual": 51.53,
+    "excess_vs_xu100": 172.29
+   }
+  },
+  "ranking": [
+   "TURSG",
+   "MPARK",
+   "BIMAS",
+   "ISMEN"
+  ],
+  "xu100_return": 86.91
+ },
+ "N02": {
+  "total_return": 11.28,
+  "max_drawdown": {
+   "pct": -85.5,
+   "peak": "2022-11-16",
+   "trough": "2026-10-30",
+   "recovered": null
+  }
+ },
+ "N03": {
+  "a": {
+   "events": 17,
+   "dates": [
+    "2022-01-10",
+    "2022-02-09",
+    "2022-03-29",
+    "2022-05-27",
+    "2022-08-03",
+    "2022-08-16",
+    "2022-10-03",
+    "2022-10-17",
+    "2022-11-08",
+    "2022-11-29",
+    "2023-04-13",
+    "2023-05-26",
+    "2023-06-05",
+    "2023-07-03",
+    "2023-07-28",
+    "2023-08-04",
+    "2023-11-16"
+   ],
+   "h5": {
+    "count": 17,
+    "mean": 5.21,
+    "median": 5.92,
+    "up_rate": 76.47
+   },
+   "h15": {
+    "count": 17,
+    "mean": 10.49,
+    "median": 7.57,
+    "up_rate": 82.35
+   },
+   "share_close_above_sma200": 100.0
+  },
+  "b": {
+   "events": 14,
+   "dates": [
+    "2024-01-29",
+    "2024-03-22",
+    "2024-03-28",
+    "2024-04-29",
+    "2024-11-08",
+    "2024-11-25",
+    "2025-01-17",
+    "2025-03-06",
+    "2025-08-06",
+    "2026-01-06",
+    "2026-02-03",
+    "2026-02-13",
+    "2026-04-08",
+    "2026-06-15"
+   ],
+   "h5": {
+    "count": 14,
+    "mean": 0.47,
+    "median": 0.62,
+    "up_rate": 57.14
+   },
+   "h15": {
+    "count": 14,
+    "mean": -0.33,
+    "median": 0.69,
+    "up_rate": 50.0
+   },
+   "share_close_above_sma200": 63.41
+  }
+ },
+ "N04": {
+  "start": "2025-07-29",
+  "end": "2025-08-26",
+  "rise": 29.29,
+  "max_rsi": 83.54,
+  "percent_b_end": 0.95,
+  "volume_ratio_window_vs_prior_20": 0.88,
+  "toaso_return": 18.34,
+  "xu100_return": 9.94,
+  "abnormal_vs_toaso": 10.95,
+  "abnormal_vs_xu100": 19.35
+ },
+ "N05": {
+  "narrowest": {
+   "date": "2025-12-10",
+   "width_pct": 3.03
+  },
+  "first_breakout": {
+   "date": "2025-12-12",
+   "direction": "UP",
+   "volume_ratio": 1.15,
+   "fake": false,
+   "f15": -0.16
+  }
+ },
+ "N06": {
+  "events": 2,
+  "dates": [
+   "2023-02-08",
+   "2024-04-02"
+  ],
+  "h5": {
+   "count": 2,
+   "mean": 20.32,
+   "median": 20.32,
+   "up_rate": 100.0
+  },
+  "h10": {
+   "count": 2,
+   "mean": 19.8,
+   "median": 19.8,
+   "up_rate": 100.0
+  },
+  "h20": {
+   "count": 2,
+   "mean": 15.21,
+   "median": 15.21,
+   "up_rate": 100.0
+  }
+ },
+ "N07": {
+  "events": 2,
+  "best": {
+   "date": "2025-03-21",
+   "f20": 5.38,
+   "close_above_sma50": false,
+   "close_above_sma200": false,
+   "sma50_above_sma200": true,
+   "volume_ratio": 1.76
+  },
+  "worst": {
+   "date": "2024-10-04",
+   "f20": 0.36,
+   "close_above_sma50": false,
+   "close_above_sma200": true,
+   "sma50_above_sma200": true,
+   "volume_ratio": 1.94
+  }
+ },
+ "N08": {
+  "in_sample": {
+   "trades": 23,
+   "average_hold_days": 12.52,
+   "win_rate": 39.13,
+   "total_net": 99.34,
+   "buy_and_hold": 591.76
+  },
+  "out_of_sample": {
+   "trades": 20,
+   "average_hold_days": 12.35,
+   "win_rate": 45.0,
+   "total_net": 59.8,
+   "buy_and_hold": 499.96
+  }
+ },
+ "N09": {
+  "returns": {
+   "AKBNK": {
+    "return": 132.0,
+    "max_drawdown": -33.98
+   },
+   "GARAN": {
+    "return": 164.53,
+    "max_drawdown": -27.81
+   },
+   "ISCTR": {
+    "return": 71.49,
+    "max_drawdown": -41.66
+   },
+   "YKBNK": {
+    "return": 111.96,
+    "max_drawdown": -41.62
+   },
+   "XU100": {
+    "return": 85.22,
+    "max_drawdown": -22.86
+   }
+  },
+  "akbnk_worst_month": {
+   "month": "2026-03",
+   "return": -24.44
+  },
+  "returns_in_that_month": {
+   "AKBNK": -24.44,
+   "GARAN": -20.99,
+   "ISCTR": -22.12,
+   "YKBNK": -23.74,
+   "XU100": -6.76
+  },
+  "akbnk_excess_vs_peer_mean": 16.01,
+  "akbnk_excess_vs_xu100": 46.78
+ },
+ "N10": {
+  "golden": {
+   "count": 2,
+   "dates": [
+    "2021-12-01",
+    "2024-01-23"
+   ],
+   "h20": {
+    "count": 2,
+    "mean": 5.64,
+    "median": 5.64,
+    "success_rate": 50.0
+   },
+   "h60": {
+    "count": 2,
+    "mean": -3.45,
+    "median": -3.45,
+    "success_rate": 0.0
+   }
+  },
+  "death": {
+   "count": 3,
+   "dates": [
+    "2021-04-30",
+    "2023-11-24",
+    "2026-05-08"
+   ],
+   "h20": {
+    "count": 3,
+    "mean": -2.96,
+    "median": -3.28,
+    "success_rate": 66.67
+   },
+   "h60": {
+    "count": 3,
+    "mean": 9.41,
+    "median": 0.64,
+    "success_rate": 33.33
+   }
+  }
+ },
+ "N11": {
+  "positive": {
+   "days": 1,
+   "dates": [
+    "2023-02-07"
+   ],
+   "h5": {
+    "count": 1,
+    "mean": 46.23,
+    "median": 46.23
+   },
+   "h10": {
+    "count": 1,
+    "mean": 93.9,
+    "median": 93.9
+   },
+   "h20": {
+    "count": 1,
+    "mean": 74.4,
+    "median": 74.4
+   }
+  },
+  "negative": {
+   "days": 0,
+   "dates": [],
+   "h5": {
+    "count": 0,
+    "mean": null,
+    "median": null
+   },
+   "h10": {
+    "count": 0,
+    "mean": null,
+    "median": null
+   },
+   "h20": {
+    "count": 0,
+    "mean": null,
+    "median": null
+   }
+  }
+ },
+ "N12": {
+  "a": {
+   "ENJSA": {
+    "return": 102.15,
+    "max_drawdown": -32.45,
+    "excess_vs_xu100": 14.06
+   },
+   "AKSEN": {
+    "return": -0.58,
+    "max_drawdown": -41.43,
+    "excess_vs_xu100": -88.67
+   },
+   "daily_return_correlation": 0.61,
+   "return_gap_enjsa_minus_aksen": 102.73
+  },
+  "b": {
+   "ENJSA": {
+    "return": 77.56,
+    "max_drawdown": -25.86,
+    "excess_vs_xu100": 62.05
+   },
+   "AKSEN": {
+    "return": 75.16,
+    "max_drawdown": -43.41,
+    "excess_vs_xu100": 59.65
+   },
+   "daily_return_correlation": 0.4,
+   "return_gap_enjsa_minus_aksen": 2.4
+  }
+ }
+}
