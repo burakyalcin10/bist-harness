@@ -109,3 +109,43 @@ farklı bir plan çıkarabilir.
 Açık kalanlar: canlı soruda S4 hâlâ uzun (modelin çağırdığı gösterge araçlarının soruyla ilgisiz
 satırları); yargı soruları çoğunlukla okuma yazmıyor (artık açıkça görünüyor); pozitif/negatif
 kapanış ayrımı için günlük getiri serisi yok (öneri, onay bekliyor).
+
+## Araç boşlukları, yol A (K-170; G-23 – G-27)
+
+Tasarım `docs/superpowers/specs/2026-12-02-tool-gaps-design.md`, plan
+`docs/superpowers/plans/2026-12-02-tool-gaps.md`. Burak (2 Aralık): "Yol A yı tercih edersek,
+hocanın istemi dışına çıkar mıyız, çıkmayacaksak başlayalım"; yürütme yöntemi bana bırakıldı
+(tek oturum). Hepsi Python araçlarıyla hesap (PDF: "Python tools calculate"); model, adaptör,
+eğitim verisi, niyet istemi ve eski durum istemleri değişmedi.
+
+| No | Karar | Gerekçe |
+|---|---|---|
+| G-23 | `RETURN_1D` serisi: kapanış / önceki kapanış − 1, yüzde; `scan_events` ve `backtest_rule` koşullarında. | Hacim sorusu yüksek hacimli günleri pozitif ve negatif kapanış diye ayırmayı istiyor; hiçbir koşul bunu ifade edemiyordu. |
+| G-24 | Yeni araç `indicator_agreement`: RSI (TREND: 50'nin üstü/altı; EXTREMES: 30/70), MACD (sinyal çizgisine göre), kapanış (Bollinger orta bandına göre) yönleri; çelişki, uyum ve belirsiz günler; çelişki desenleri (en sık 5); her ufuk için gösterge başına isabet (tüm günler ve çelişki günleri), çoğunluk oyu, uyum günleri, taban oran. Günlük gözlemler örtüşür; araç tanımında yazılı. | ASELS sorusu (göstergeler çeliştiğinde hangisi sonraki getiriyle örtüşüyor) hiçbir araçla hesaplanamıyordu. |
+| G-25 | `window_stats` ölçüleri `BEST_WINDOW` / `WORST_WINDOW`, `window_days` 2–250 (varsayılan 20). | "En sert yükseliş/düşüş dalgası" soruları için. |
+| G-26 | `forward_days` 1–120 arası serbest tam sayı (en çok 6). | 15, 25, 30 günlük ufuklar listede yoktu. |
+| G-27 | `backtest_rule.exit_timing`: `SAME_CLOSE` (varsayılan, eski davranış) ya da `NEXT_OPEN`; argüman yalnız verildiğinde sonuç kimliğine girer. | "Ertesi gün açılışta sat" kuralları test edilemiyordu. |
+
+Yapılmadı (ayrı karar): evren dışı referans bankalarını kapıdan geçirmek, "hesaplanamıyor" plan
+işareti, ret mesajına düzeltme ipucu.
+
+**Uzak makine kullanılmadan yapılan doğrulama (2 Aralık akşam):**
+
+- Tam test takımı: 4175 geçti, 102 atlandı; değişen dosyalarda ruff temiz.
+- Canlı ASELS sorusu (`live_v7`, araçlar yazıldıktan sonra tek koşu): model `indicator_agreement`
+  çağırdı; cevaptaki sayılar tasarımdaki bağımsız pandas hesabıyla birebir: 492 gün, 166 çelişki,
+  326 uyum; 20 gün RSI %65,16, MACD %34,19, BB %57,42, çoğunluk %56,77, uyum %55,52, taban
+  %65,47.
+- Canlı hacim sorusu (`live_v7`): olay sayıları ve getiriler bağımsız pandas hesabıyla aynı
+  (THYAO 9 gün, 9 olay, 5 gün ortalama %2,23, medyan %1,41, başarı %66,67; 20 gün medyan %3,96,
+  pandas %3,95, yuvarlama; PGSUS 9 gün, 7 olay). **Model `RETURN_1D`'yi kullanmadı:** pozitif ve
+  negatif kapanış ayrımı yerine aynı olay kümesini `success: DOWN` ile bir kez daha taradı; S2
+  "S1 ile aynı" kaldı. K-163 gereği harness bunu düzeltmez. Bağımsız hesap ayrıca şunu gösteriyor:
+  bu dönemde THYAO'nun 9 yüksek hacimli gününün hepsi pozitif kapanış, PGSUS'un 9 gününün 8'i
+  (tek negatif gün 2025-08-26; sonraki 5 gün %−8,68, 20 gün %−11,86). Yani sorunun düşüş tarafı
+  bu veride neredeyse boş; doğru cevap bunu söylemeli.
+
+**Bekleyen ölçüm (modelle, uzak makine gerektirir; Burak'ın isteğiyle şimdilik gönderilmedi):**
+dev seti gerileme koşusu ve set 3 (`eval/plan_first/heldout3.md`, referans `dda17fe`'de sistem
+koşmadan önce commit edildi) planlı ve eski yolda, düzeltilmiş puanlayıcıyla. Set 2 artık temiz
+değil: kaçırdıkları G-23, G-25, G-26, G-27'yi seçtirdi.

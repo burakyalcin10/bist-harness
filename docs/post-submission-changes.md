@@ -54,9 +54,15 @@ Python araçları üretir, harness denetler ve doğrular.
 | `b11a718` | Cevapta her kanıt cümlesi bir kez; kısa etiket bölümü (G-21, G-22, K-169). |
 | `b171df4` | Göndermeler plan sırasıyla. |
 | `8bb7df5` | Puanlayıcı: `[E16]` gibi kanıt atıfları sayı sayılmaz; önceki oranlar düzeltildi. |
+| `839b9df` | `RETURN_1D` günlük kapanış değişimi serisi (G-23, K-170). |
+| `b470ef7` | `indicator_agreement`: gösterge yönlerinin uyumu/çelişkisi ve sonraki getiriyle isabeti (G-24). |
+| `c9075f3` | `window_stats` en iyi ve en kötü N günlük pencere (G-25). |
+| `197c65c` | Planlı araçlarda 1–120 arası serbest ileri ufuk (G-26). |
+| `64403b6` | `backtest_rule.exit_timing`: ertesi gün açılışta çıkış (G-27). |
+| `dda17fe` | Tutulmuş set 3 (Antigravity'nin 16 sorusundan tohum 42 ile 12'si) ve bağımsız referansı, sistem koşmadan önce. |
 
 Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
 koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
 
 Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`; araç kapsamı
-genişletmesi (K-168) ve set 2 ölçümü: `docs/night-logs/2026-12-02-tool-coverage.md`.
+genişletmesi (K-168), set 2 ölçümü ve araç boşlukları (K-170): `docs/night-logs/2026-12-02-tool-coverage.md`.
