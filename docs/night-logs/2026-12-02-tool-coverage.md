@@ -183,5 +183,14 @@ kullanıldı. Diğer 8 soruda model farklı çağrılar yaptı (bkz. determinist
 Set 2 artık temiz değil: kaçırdıkları G-23, G-25, G-26, G-27'yi seçtirdi. Set 3 yalnız ölçüm
 için; yukarıdaki nedenlerden hiçbiri bu oturumda düzeltilmedi.
 
-Öneriler (onay bekliyor): `split.close_above`'a SMA_100 ve endeks rejimi; ret mesajında evren dışı
-semboller için doğru ifade; referans bankalar için kapı kararı.
+**Onay ve iki küçük düzeltme (3 Aralık).** Burak: "onaylıyorum" (G-23 – G-27, K-170 ve iki
+öneri). Referans bankalar için kapı kararı yön seçilmediği için yapılmadı, ayrıca soruldu.
+
+| No | Karar | Gerekçe |
+|---|---|---|
+| G-28 | `SMA_100` serisi; `scan_events.split.close_above` artık SMA_20, SMA_50, SMA_100, SMA_200, BB_MIDDLE kabul eder. Endeks rejimi zaten vardı (`split.ticker`, G-20). | Set 3 T11 (XU100'ün 100 günlük ortalaması) 10 kez reddedildi. |
+| G-29 | Plan dışı sembol reddi izinli hisseleri tek tek sayar; evren dışı sembol için "outside the study universe" der. "Veya bir sektör emsali" ifadesi kalktı. | Set 3 T04'te mesaj, evren içinde emsali olmayan AKBNK için emsal öneriyordu. |
+
+Doğrulama: TDD; tam test takımı 4178 geçti, 102 atlandı. Eski yolun şemaları değişmedi. **Set 3
+artık temiz değil** (G-28 ve G-29'u o setin kaçırdıkları seçtirdi). Bir sonraki ölçüm yeni bir
+setle yapılmalı.

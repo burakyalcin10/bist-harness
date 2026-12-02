@@ -60,6 +60,7 @@ Python araçları üretir, harness denetler ve doğrular.
 | `197c65c` | Planlı araçlarda 1–120 arası serbest ileri ufuk (G-26). |
 | `64403b6` | `backtest_rule.exit_timing`: ertesi gün açılışta çıkış (G-27). |
 | `dda17fe` | Tutulmuş set 3 (Antigravity'nin 16 sorusundan tohum 42 ile 12'si) ve bağımsız referansı, sistem koşmadan önce. |
+| `93141a7` | `split` için 100 günlük ortalama (`SMA_100`, G-28); plan dışı sembol reddi izinli hisseleri sayar, evren dışını açıkça söyler (G-29). |
 
 Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
 koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
