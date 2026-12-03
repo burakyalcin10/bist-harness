@@ -184,7 +184,9 @@ Set 2 artık temiz değil: kaçırdıkları G-23, G-25, G-26, G-27'yi seçtirdi.
 için; yukarıdaki nedenlerden hiçbiri bu oturumda düzeltilmedi.
 
 **Onay ve iki küçük düzeltme (3 Aralık).** Burak: "onaylıyorum" (G-23 – G-27, K-170 ve iki
-öneri). Referans bankalar için kapı kararı yön seçilmediği için yapılmadı, ayrıca soruldu.
+öneri). Referans bankalar için kapı kararı ayrıca soruldu; Burak: "gerek yok hocanın soruları
+evren içi oluyor zaten". Kapı değişmez: evren dışı semboller planlı çağrılarda reddedilmeye devam
+eder (G-29 mesajı bunu açıkça söyler).
 
 | No | Karar | Gerekçe |
 |---|---|---|
