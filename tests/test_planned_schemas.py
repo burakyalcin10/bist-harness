@@ -210,3 +210,47 @@ def test_exit_timing_needs_exit_conditions():
         validate_tool_call("backtest_rule", {**rule, "exit_conditions": exit_rsi}, planned=True)
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"series": "BB_LOWER", "op": "<=", "value": 0},
+        {"series": "CLOSE", "op": "<", "value": 0},
+        {"series": "LOW", "op": ">=", "value": 0},
+        {"series": "SMA_50", "op": "CROSSES_BELOW", "value": -1},
+        {"series": "CHANNEL_HIGH_20", "op": ">", "value": 0.0},
+    ],
+)
+def test_price_level_against_zero_is_rejected_with_a_hint(condition):
+    # G-30: a price level is always above 0, so the condition holds on every day or on none
+    problem = validate_tool_call("scan_events", _scan(conditions=[condition]), planned=True)
+    assert problem is not None
+    assert f"{condition['series']} is a price level" in problem
+    assert "value_series" in problem and "LOW <= BB_LOWER" in problem
+    rule = {
+        "ticker": "KRDMD",
+        "periods": P,
+        "conditions": [RSI30],
+        "match": "ALL",
+        "entry": "NEXT_OPEN",
+        "hold_days": 10,
+        "exit_conditions": [condition],
+    }
+    problem = validate_tool_call("backtest_rule", rule, planned=True)
+    assert problem is not None and "price level" in problem
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"series": "MACD", "op": "CROSSES_ABOVE", "value": 0},
+        {"series": "RETURN_1D", "op": "<", "value": 0},
+        {"series": "RSI_14", "op": "<=", "value": 30},
+        {"series": "BB_PERCENT_B", "op": "<=", "value": 0},
+        {"series": "CLOSE", "op": ">", "value": 100},
+        {"series": "LOW", "op": "<=", "value_series": "BB_LOWER"},
+    ],
+)
+def test_signed_series_and_positive_levels_still_pass(condition):
+    assert validate_tool_call("scan_events", _scan(conditions=[condition]), planned=True) is None

@@ -406,6 +406,28 @@ def _period_problem(period: dict) -> str | None:
     return None
 
 
+# price levels are always above 0 (decision G-30): compared with 0 or less they hold on every
+# day or on none, which is never what a question means
+PRICE_LEVELS = tuple(
+    s
+    for s in SERIES
+    if s in ("CLOSE", "OPEN", "HIGH", "LOW", "BB_UPPER", "BB_MIDDLE", "BB_LOWER")
+    or s.startswith(("SMA_", "CHANNEL_"))
+)
+
+
+def _level_problem(condition: dict, kind: str) -> str | None:
+    series, value = condition.get("series"), condition.get("value")
+    if series not in PRICE_LEVELS or not isinstance(value, int | float) or value > 0:
+        return None
+    return (
+        f"{kind} {series} {condition.get('op')} {value}: {series} is a price level and always "
+        "above 0, so this holds on every day or on none. Compare it with another series "
+        "through value_series, e.g. LOW <= BB_LOWER (low touches the lower band) or "
+        "CLOSE < BB_LOWER (close below it)"
+    )
+
+
 def semantic_problem(name: str, arguments: dict) -> str | None:
     """What the schema cannot say: ranges, non-empty lists, one comparison value."""
     if name not in NEW_TOOL_SCHEMAS:
@@ -438,6 +460,9 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
                 f"condition {condition.get('series')} {condition.get('op')}: give exactly one "
                 "of value or value_series"
             )
+        problem = _level_problem(condition, "condition")
+        if problem:
+            return problem
     if name == "laggard_catchup" and not (arguments.get("sector") or arguments.get("benchmark")):
         return "give a sector or benchmark (a sector index such as XBANK)"
     lookback = arguments.get("lookback_days")
@@ -454,6 +479,9 @@ def semantic_problem(name: str, arguments: dict) -> str | None:
                 f"exit condition {condition.get('series')} {condition.get('op')}: give exactly "
                 "one of value or value_series"
             )
+        problem = _level_problem(condition, "exit condition")
+        if problem:
+            return problem
     chosen = arguments.get("indicators")
     if name == "indicator_agreement" and chosen is not None and len(set(chosen)) < 2:
         return "give at least two indicators (RSI, MACD, BB)"
