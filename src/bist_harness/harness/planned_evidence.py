@@ -245,10 +245,18 @@ def _window_items(out: dict, lang: str) -> list[Item]:
 
 
 # --- indicator_values -----------------------------------------------------------------------
-def _indicator_items(out: dict, lang: str) -> list[Item]:
+def _indicator_items(out: dict, lang: str, fields: Sequence[str] | None = None) -> list[Item]:
+    """Values at the asked point, then the period summary of the asked indicators only
+    (decision G-31: the explanation copies every line, so a line about an indicator the call
+    did not ask for lengthens the answer and answers nothing); no fields, the whole summary."""
     items: list[Item] = []
     tr = lang == "tr"
     t = out.get("ticker")
+    asked = set(fields or ())
+    rsi = not asked or "RSI_14" in asked
+    band = not asked or any(f.startswith("BB_") for f in asked)
+    sma = not asked or any(f.startswith("SMA_") for f in asked)
+    volume = not asked or "VOLUME_RATIO_20" in asked
     for period in out.get("periods") or []:
         label = period.get("label")
         key = f"periods[{label}]"
@@ -276,7 +284,7 @@ def _indicator_items(out: dict, lang: str) -> list[Item]:
             first = next((v for k, v in row.items() if k != "date" and v is not None), None)
             items.append((f"{key}.values[{row['date']}]", first, text))
         s = period.get("summary") or {}
-        if s.get("rsi_max"):
+        if rsi and s.get("rsi_max"):
             mx, mn = s["rsi_max"], s["rsi_min"]
             text = (
                 f"{t}, {label} döneminde ({period['first_date']} – {period['last_date']}) RSI(14) "
@@ -288,20 +296,35 @@ def _indicator_items(out: dict, lang: str) -> list[Item]:
                 f"and bottomed at {_num(mn['value'], lang)} ({mn['date']})."
             )
             items.append((f"{key}.rsi_max", mx["value"], text))
-        text = (
-            f"{t}, {label} döneminde RSI(14) 70'in üzerinde {s.get('days_rsi_above_70', 0)} gün, "
-            f"80'in üzerinde {s.get('days_rsi_above_80', 0)} gün, 30'un altında "
-            f"{s.get('days_rsi_below_30', 0)} gün, 20'nin altında {s.get('days_rsi_below_20', 0)} "
-            f"gün; kapanış üst bandın üzerinde {s.get('days_close_above_upper_band', 0)} gün, alt "
-            f"bandın altında {s.get('days_close_below_lower_band', 0)} gün."
+        rsi_text = (
+            f"RSI(14) 70'in üzerinde {s.get('days_rsi_above_70', 0)} gün, 80'in üzerinde "
+            f"{s.get('days_rsi_above_80', 0)} gün, 30'un altında {s.get('days_rsi_below_30', 0)} "
+            f"gün, 20'nin altında {s.get('days_rsi_below_20', 0)} gün"
             if tr
-            else f"In period {label}, {t}'s RSI(14) was above 70 on {s.get('days_rsi_above_70', 0)} "
-            f"days, above 80 on {s.get('days_rsi_above_80', 0)}, below 30 on "
-            f"{s.get('days_rsi_below_30', 0)} and below 20 on {s.get('days_rsi_below_20', 0)}; "
-            f"the close was above the upper band on {s.get('days_close_above_upper_band', 0)} "
-            f"days and below the lower band on {s.get('days_close_below_lower_band', 0)}."
+            else f"{t}'s RSI(14) was above 70 on {s.get('days_rsi_above_70', 0)} days, above 80 "
+            f"on {s.get('days_rsi_above_80', 0)}, below 30 on {s.get('days_rsi_below_30', 0)} "
+            f"and below 20 on {s.get('days_rsi_below_20', 0)}"
         )
-        items.append((f"{key}.day_counts", s.get("days_rsi_above_70", 0), text))
+        owner = "the" if rsi else f"{t}'s"  # a band-only sentence names the stock here
+        band_text = (
+            f"kapanış üst bandın üzerinde {s.get('days_close_above_upper_band', 0)} gün, alt "
+            f"bandın altında {s.get('days_close_below_lower_band', 0)} gün"
+            if tr
+            else f"{owner} close was above the upper band on "
+            f"{s.get('days_close_above_upper_band', 0)} days and below the lower band on "
+            f"{s.get('days_close_below_lower_band', 0)}"
+        )
+        parts = [p for p, on in ((rsi_text, rsi), (band_text, band)) if on]
+        if parts:
+            text = (
+                f"{t}, {label} döneminde {'; '.join(parts)}."
+                if tr
+                else f"In period {label}, {'; '.join(parts)}."
+            )
+            first = (
+                s.get("days_rsi_above_70", 0) if rsi else s.get("days_close_above_upper_band", 0)
+            )
+            items.append((f"{key}.day_counts", first, text))
         for name, tr_text, en_text in (
             ("rsi_above_80", "RSI(14) 80'in üzerinde olduğu günler", "Days with RSI(14) above 80"),
             ("rsi_above_70", "RSI(14) 70'in üzerinde olduğu günler", "Days with RSI(14) above 70"),
@@ -318,7 +341,7 @@ def _indicator_items(out: dict, lang: str) -> list[Item]:
             ),
         ):
             dates = s.get(f"dates_{name}") or []
-            if not dates:
+            if not dates or not (rsi if name.startswith("rsi") else band):
                 continue
             count = s.get(f"days_{name}", len(dates))
             more = (
@@ -332,7 +355,7 @@ def _indicator_items(out: dict, lang: str) -> list[Item]:
                 else f"{t}, {label}: {en_text}{more}: {', '.join(dates)}."
             )
             items.append((f"{key}.dates_{name}", count, text))
-        if s.get("share_close_above_sma200_pct") is not None:
+        if sma and s.get("share_close_above_sma200_pct") is not None:
             a, b = s["share_close_above_sma200_pct"], s["share_sma50_above_sma200_pct"]
             text = (
                 f"{t}, {label} döneminde kapanış günlerin {_pct(a, lang)}'inde SMA200'ün "
@@ -342,7 +365,7 @@ def _indicator_items(out: dict, lang: str) -> list[Item]:
                 f"days and its SMA50 was above the SMA200 on {_pct(b, lang)} (a regime measure)."
             )
             items.append((f"{key}.share_close_above_sma200_pct", a, text))
-        if s.get("volume_ratio_max"):
+        if volume and s.get("volume_ratio_max"):
             v = s["volume_ratio_max"]
             text = (
                 f"{t}, {label} döneminde hacmin 20 günlük ortalamasına oranı en yüksek "
@@ -1063,7 +1086,10 @@ def _one_sentence(text: str) -> str:
 def planned_items(call, language: str) -> list[Item]:
     """(field path, value, sentence) of a planned tool's output, the definition last."""
     out = call.output
-    items = BUILDERS[call.tool](out, language)
+    if call.tool == "indicator_values" and isinstance(call.arguments, dict):
+        items = _indicator_items(out, language, call.arguments.get("fields"))
+    else:
+        items = BUILDERS[call.tool](out, language)
     definition = out.get("definition")
     if definition:
         lead = "Aracın tanımı" if language == "tr" else "Tool definition"

@@ -252,3 +252,39 @@ def test_next_open_exits_are_named_in_the_trade_sentence(language, word):
     assert trades
     text = " ".join(sentence for _, _, sentence in pe.planned_items(call, language))
     assert word in text
+
+
+def _indicator_texts(fields, language="tr"):
+    from .test_planned_tools import P
+
+    arguments = {"ticker": "ASELS", "periods": P, "at": "PERIOD_END", "fields": fields}
+    (call,) = _analysis([("indicator_values", arguments)], language=language).tool_calls
+    return [text for field, _, text in pe.planned_items(call, language) if field != "definition"]
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_indicator_summary_follows_the_requested_fields(language):
+    # G-31: a summary line about an indicator the call did not ask for is not evidence
+    price = " ".join(_indicator_texts(["CLOSE", "SMA_50"], language))
+    assert "RSI(14)" not in price
+    assert ("bandın" not in price) if language == "tr" else ("band" not in price)
+    assert "SMA200" in price
+    assert ("hacmin" not in price) if language == "tr" else ("volume" not in price)
+    rsi = " ".join(_indicator_texts(["RSI_14"], language))
+    assert "RSI(14)" in rsi
+    assert ("bandın" not in rsi) if language == "tr" else ("band" not in rsi)
+    band = " ".join(_indicator_texts(["BB_LOWER", "CLOSE"], language))
+    assert "RSI(14)" not in band
+    assert ("alt bandın altında" in band) if language == "tr" else ("lower band" in band)
+
+
+def test_indicator_summary_is_whole_when_every_indicator_is_asked():
+    text = " ".join(_indicator_texts(["RSI_14", "BB_PERCENT_B", "SMA_200", "VOLUME_RATIO_20"]))
+    for fragment in (
+        "RSI(14) en yüksek",
+        "70'in üzerinde",
+        "alt bandın altında",
+        "SMA200",
+        "hacmin",
+    ):
+        assert fragment in text
