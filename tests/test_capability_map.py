@@ -465,9 +465,7 @@ def test_no_benchmark_or_frozen_question_is_a_system_question():
 
 
 @pytest.mark.parametrize(("question", "language"), SYSTEM_QUESTIONS)
-def test_a_system_question_the_model_cannot_run_is_answered_with_where_to_do_it(
-    question, language
-):
+def test_a_system_question_the_model_cannot_run_is_answered_with_where_to_do_it(question, language):
     # the model reads it as out of scope: the system answer says where to do it
     analysis = run(
         question, scenario="OUT_OF_SCOPE", ticker=None, start=None, end=None, language=language

@@ -7,7 +7,7 @@ per question: the plan, the calls (model / harness / rejected), the gate, the ou
 answer, the explanation's problems and the latency. Scoring against the reference answers is
 a separate step (``eval/plan_first/score_*.md``); the held-out answers are only measured.
 
-    uv run python scripts/plan_first_eval.py eval/plan_first/dev.md --path planned --out runs/x.jsonl
+    uv run python scripts/plan_first_eval.py <set file> --path planned|legacy --out <jsonl>
 """
 
 from __future__ import annotations
@@ -51,9 +51,7 @@ def summary(analysis, latency: float) -> dict:
         ],
         "harness_calls": [c.tool for c in calls if c.allowed and c.source == "harness"],
         "rejected": [
-            {"tool": c.tool, "error": (c.output or {}).get("error")}
-            for c in calls
-            if not c.allowed
+            {"tool": c.tool, "error": (c.output or {}).get("error")} for c in calls if not c.allowed
         ],
         "trail": [
             {"state": r.state, "status": r.status, **_brief(r.detail)} for r in analysis.trail
