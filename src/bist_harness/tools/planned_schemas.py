@@ -112,8 +112,7 @@ NEW_TOOL_SCHEMAS: dict[str, dict] = {
         "description": (
             "Price statistics of stocks or the index over periods: return, peak and trough "
             "with dates, maximum drawdown, the rise from the period low to the following high "
-            "with its length in trading days and RSI(14), %B and the volume ratio on its low "
-            "and high day (FALL_FROM_HIGH likewise), the best or worst N-trading-day window "
+            "with its length in trading days, the best or worst N-trading-day window "
             "(BEST_WINDOW / WORST_WINDOW with window_days). With compare_with, the first "
             "ticker's return minus the other's (excess return). Several tickers come ranked "
             "by return."

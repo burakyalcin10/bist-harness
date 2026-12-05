@@ -269,3 +269,14 @@ def test_descriptions_explain_any_and_the_left_side_of_a_condition(tool):
     conditions = properties["conditions"]["description"]
     assert "series is the left side" in conditions
     assert "LOW <= BB_LOWER" in conditions and "touches the lower band" in conditions
+
+
+def test_window_stats_description_does_not_list_the_move_indicators():
+    """Decision K-172: naming RSI(14), %B and the volume ratio of the move in the tool
+    description made the model ask for all eight measures (dev D02, D11) and move D08 off
+    scan_events; with only that sentence taken out, D02/D08/D11 called what they needed.
+    The output still carries the move's indicator state (G-33)."""
+    (spec,) = to_ollama_tools(["window_stats"], planned=True)
+    description = spec["function"]["description"]
+    assert "RSI" not in description and "%B" not in description
+    assert "volume ratio" not in description
