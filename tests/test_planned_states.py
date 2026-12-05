@@ -236,3 +236,75 @@ def test_indicator_agreement_is_offered_for_technicals_and_patterns():
     assert "indicator_agreement" in KIND_TOOLS["EVENTS"]
     assert "indicator_agreement" in KIND_TOOLS["PATTERN"]
     assert "agree" in PLAN_PROMPT
+
+
+RISE = {
+    "results": [
+        {
+            "ticker": "FROTO",
+            "label": "a",
+            "rise_from_low": {"low_date": "2025-05-30", "high_date": "2026-02-16", "pct": 78.56},
+            "max_drawdown": {"peak_date": "2025-01-10", "trough_date": "2025-05-30", "pct": -20.1},
+        }
+    ]
+}
+
+
+def _state_turns(plan, outputs, *replies):
+    run = FakeRun()
+    client = Script(*replies)
+    pd.run_planned_state(
+        run,
+        client,
+        lambda name, arguments: outputs.pop(0),
+        "LOAD_MARKET_DATA",
+        INTENT,
+        plan,
+        "soru",
+        2,
+        today=TODAY,
+        data_end=None,
+        harness_calls=lambda: [],
+    )
+    return [messages[1]["content"] for messages, _ in client.seen]
+
+
+def test_a_later_subquestion_sees_the_date_ranges_found_by_earlier_calls():
+    """Decision G-34: "compare with TOASO in the same date range" (set 3 T02, set 4 U04)
+    refers to the rise S1 found; the plan cannot hold that range, so the later turn is told
+    it. The model still picks the period (K-163)."""
+    move = dict(WS, measures=["RISE_FROM_LOW"])
+    turns = _state_turns(
+        Plan((S1, S2)),
+        [RISE, {"results": []}],
+        _reply(("window_stats", move)),
+        _reply(("window_stats", WS)),
+    )
+    assert "Date ranges found" not in turns[0]
+    assert "FROTO a: rise from the low 2025-05-30 → 2026-02-16 (78.56%)" in turns[1]
+    assert "maximum drawdown 2025-01-10 → 2025-05-30 (-20.1%)" in turns[1]
+    assert "may use one of them as its period" in turns[1]
+
+
+def test_without_found_ranges_the_turn_is_unchanged():
+    turns = _state_turns(
+        Plan((S1, S2)),
+        [{"results": [{"ticker": "ASELS", "label": "a", "return_pct": 3.0}]}, {}],
+        _reply(("window_stats", WS)),
+        _reply(("window_stats", dict(WS, measures=["PEAK"]))),
+    )
+    assert turns[1] == f"soru\n\nSub-question: {pd._sub_json(S2)}"
+
+
+def test_found_ranges_come_only_from_allowed_model_calls():
+    analysis = FakeRun().analysis
+    session.record_call(
+        analysis, state="X", tool="window_stats", arguments={}, output=RISE, source="harness"
+    )
+    session.record_call(
+        analysis, state="X", tool="window_stats", arguments={}, output=RISE, allowed=False
+    )
+    assert pd.found_ranges(analysis) == []
+    session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
+    session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
+    assert len(pd.found_ranges(analysis)) == 2  # one per range, repeated calls once

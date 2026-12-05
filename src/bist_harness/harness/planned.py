@@ -113,6 +113,49 @@ def _sub_json(sub: SubQuestion) -> str:
     )
 
 
+# The date ranges a window_stats result names: (output key, start key, end key, words).
+RANGE_KEYS = (
+    ("rise_from_low", "low_date", "high_date", "rise from the low"),
+    ("fall_from_high", "high_date", "low_date", "fall from the high"),
+    ("max_drawdown", "peak_date", "trough_date", "maximum drawdown"),
+    ("best_window", "start_date", "end_date", "best window"),
+    ("worst_window", "start_date", "end_date", "worst window"),
+)
+
+
+def found_ranges(analysis) -> list[str]:
+    """The date ranges that earlier allowed model calls found (decision G-34): a later
+    sub-question about "this move" or "the same date range" cannot have them in the plan,
+    which is written before any tool runs."""
+    lines: list[str] = []
+    for call in analysis.tool_calls:
+        if call.tool != "window_stats" or not call.allowed or call.source != "model":
+            continue
+        for row in (call.output or {}).get("results") or []:
+            for name, first, last, words in RANGE_KEYS:
+                move = row.get(name)
+                if not isinstance(move, dict) or not (move.get(first) and move.get(last)):
+                    continue
+                line = (
+                    f"{row.get('ticker')} {row.get('label')}: {words} {move[first]} → "
+                    f"{move[last]} ({move.get('pct')}%)"
+                )
+                if line not in lines:
+                    lines.append(line)
+    return lines
+
+
+def _turn_text(question: str, sub: SubQuestion, ranges: Sequence[str]) -> str:
+    text = f"{question}\n\nSub-question: {_sub_json(sub)}"
+    if not ranges:
+        return text
+    listed = "\n".join(f"- {line}" for line in ranges)
+    return (
+        f"{text}\n\nDate ranges found by earlier tool calls (a sub-question about 'this "
+        f"move' or 'the same date range' may use one of them as its period):\n{listed}"
+    )
+
+
 # --- call checks ------------------------------------------------------------------------
 _TICKER_KEYS = ("ticker", "index")
 _TICKER_LISTS = ("tickers", "compare_with", "universe")
@@ -345,7 +388,7 @@ def run_planned_state(
     for sub in turn_subquestions(state, plan):
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": f"{question}\n\nSub-question: {_sub_json(sub)}"},
+            {"role": "user", "content": _turn_text(question, sub, found_ranges(analysis))},
         ]
         linked: list[int] = []
         for _ in range(max_attempts):
