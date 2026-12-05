@@ -61,9 +61,15 @@ Python araçları üretir, harness denetler ve doğrular.
 | `64403b6` | `backtest_rule.exit_timing`: ertesi gün açılışta çıkış (G-27). |
 | `dda17fe` | Tutulmuş set 3 (Antigravity'nin 16 sorusundan tohum 42 ile 12'si) ve bağımsız referansı, sistem koşmadan önce. |
 | `93141a7` | `split` için 100 günlük ortalama (`SMA_100`, G-28); plan dışı sembol reddi izinli hisseleri sayar, evren dışını açıkça söyler (G-29). |
+| `718313e` | Fiyat seviyesi serisini 0 veya negatif sabitle kıyaslayan koşul reddedilir, `LOW <= BB_LOWER` biçimi önerilir (G-30, K-171). |
+| `f1de2d9` | Ruff check ve format tüm repoda temiz (`scripts/`, `tests/` dahil); davranış değişmez. |
+| `8e4273e` | `indicator_values` özeti istenen göstergelere göre (G-31). |
+| `70ec49f` | Tutulmuş set 4 ve bağımsız referansı, sistem koşmadan önce. |
+| `fffcb1e` | G-31 daraltıldı: SMA200 rejim satırı ve hacim zirvesi her zaman kalır (dev D08). |
 
 Eski yol (`planned=False`) aynı model isteklerini gönderir; test bunu denetler. Kayıtlı örnek
 koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Aralık).
 
 Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`; araç kapsamı
 genişletmesi (K-168), set 2 ölçümü ve araç boşlukları (K-170): `docs/night-logs/2026-12-02-tool-coverage.md`.
+Kalite incelemesi, G-30/G-31 ve set 4 ölçümü (K-171): `docs/night-logs/2026-12-05-quality-review.md`.
