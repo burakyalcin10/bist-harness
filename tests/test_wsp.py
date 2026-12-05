@@ -660,6 +660,24 @@ def test_forward_generate_and_edits_restore(tiny_model):
     assert torch.equal(params[name].detach(), before)
 
 
+def test_micro_batch_generates_one_prompt_at_a_time(tiny_model):
+    """A pass of many prompts on the 4-bit 9B overruns the card as one padded batch; with
+    ``micro_batch`` it runs the prompts in slices, one pass for the budget all the same."""
+    prompts = practice.turn_prompts(records(), limit=3)
+    alone = [tiny_model.generate([p], max_new_tokens=4)[0] for p in prompts]
+    sizes = []
+    real = tiny_model.model.generate
+
+    def counting(**kwargs):
+        sizes.append(kwargs["input_ids"].shape[0])
+        return real(**kwargs)
+
+    tiny_model.model.generate = counting
+    tiny_model.micro_batch = 1
+    assert tiny_model.generate(prompts, max_new_tokens=4) == alone
+    assert sizes == [1, 1, 1]
+
+
 def test_forward_counts_passes_against_the_session(tiny_model, tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
@@ -727,7 +745,7 @@ def test_load_passes_skip_modules_to_the_quant_config(monkeypatch):
     monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", lambda *a, **k: config)
     monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", model_from)
     monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: object())
-    forward.Model.load("merged", quantize_4bit=True)
+    assert forward.Model.load("merged", quantize_4bit=True).micro_batch == 1
     quant = seen["quantization_config"]
     assert quant.load_in_4bit and quant.bnb_4bit_quant_type == "nf4"
     assert quant.llm_int8_skip_modules == list(forward.KEEP_BF16)

@@ -89,10 +89,19 @@ def _sdpa_without_gqa() -> None:
 class Model:
     """A causal LM and its tokenizer, for generation and temporary weight edits."""
 
-    def __init__(self, model, tokenizer, *, session: Session | None = None):
+    def __init__(
+        self,
+        model,
+        tokenizer,
+        *,
+        session: Session | None = None,
+        micro_batch: int | None = None,
+    ):
         self.model = model
         self.tokenizer = tokenizer
         self.session = session
+        # prompts per ``generate`` call inside a pass (None: the whole pass at once)
+        self.micro_batch = micro_batch
 
     @classmethod
     def load(
@@ -107,7 +116,9 @@ class Model:
         """Load a merged checkpoint from a local folder (no download), on the GPU if any.
 
         ``quantize_4bit`` loads it as nf4 (bitsandbytes) except the modules named in
-        ``keep_bf16``, so a 9B model fits a 12 GB card and its kept tensors stay editable.
+        ``keep_bf16``, so a 9B model fits a 12 GB card and its kept tensors stay editable;
+        it then generates one prompt at a time (a padded batch of ~4k-token prompts
+        overruns the card).
         """
         import torch
         from transformers import (
@@ -142,7 +153,7 @@ class Model:
             model = loader.from_pretrained(path, dtype=getattr(torch, dtype), local_files_only=True)
             model.to("cuda" if torch.cuda.is_available() else "cpu").eval()
         tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
-        return cls(model, tokenizer, session=session)
+        return cls(model, tokenizer, session=session, micro_batch=1 if quantize_4bit else None)
 
     def editable(self) -> list[str]:
         """Parameters an edit may change: floating point (not 4-bit packed), not forbidden."""
@@ -159,6 +170,13 @@ class Model:
             self.session.spend(prompts)
 
     def _generate(self, prompts: Sequence[TurnPrompt], max_new_tokens: int) -> list[str]:
+        step = self.micro_batch or len(prompts)
+        texts = []
+        for first in range(0, len(prompts), max(step, 1)):
+            texts.extend(self._generate_batch(prompts[first : first + step], max_new_tokens))
+        return texts
+
+    def _generate_batch(self, prompts: Sequence[TurnPrompt], max_new_tokens: int) -> list[str]:
         import torch
 
         if not prompts:
