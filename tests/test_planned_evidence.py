@@ -268,11 +268,13 @@ def test_indicator_summary_follows_the_requested_fields(language):
     price = " ".join(_indicator_texts(["CLOSE", "SMA_50"], language))
     assert "RSI(14)" not in price
     assert ("bandın" not in price) if language == "tr" else ("band" not in price)
+    # the regime line (SMA200) and the volume peak stay: short context for a "why" part
     assert "SMA200" in price
-    assert ("hacmin" not in price) if language == "tr" else ("volume" not in price)
+    assert ("hacmin" in price) if language == "tr" else ("volume" in price)
     rsi = " ".join(_indicator_texts(["RSI_14"], language))
     assert "RSI(14)" in rsi
     assert ("bandın" not in rsi) if language == "tr" else ("band" not in rsi)
+    assert "SMA200" in rsi
     band = " ".join(_indicator_texts(["BB_LOWER", "CLOSE"], language))
     assert "RSI(14)" not in band
     assert ("alt bandın altında" in band) if language == "tr" else ("lower band" in band)

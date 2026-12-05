@@ -246,17 +246,17 @@ def _window_items(out: dict, lang: str) -> list[Item]:
 
 # --- indicator_values -----------------------------------------------------------------------
 def _indicator_items(out: dict, lang: str, fields: Sequence[str] | None = None) -> list[Item]:
-    """Values at the asked point, then the period summary of the asked indicators only
-    (decision G-31: the explanation copies every line, so a line about an indicator the call
-    did not ask for lengthens the answer and answers nothing); no fields, the whole summary."""
+    """Values at the asked point, then the period summary. The RSI and band lines (day
+    counts and date lists) follow the asked fields (decision G-31: the explanation copies
+    every line, so RSI date lists under a band-only call lengthen the answer and answer
+    nothing); no fields, all of them. The SMA200 regime line and the volume peak always stay:
+    two short lines that carry the context of a "why" or regime part (dev D08)."""
     items: list[Item] = []
     tr = lang == "tr"
     t = out.get("ticker")
     asked = set(fields or ())
     rsi = not asked or "RSI_14" in asked
     band = not asked or any(f.startswith("BB_") for f in asked)
-    sma = not asked or any(f.startswith("SMA_") for f in asked)
-    volume = not asked or "VOLUME_RATIO_20" in asked
     for period in out.get("periods") or []:
         label = period.get("label")
         key = f"periods[{label}]"
@@ -355,7 +355,7 @@ def _indicator_items(out: dict, lang: str, fields: Sequence[str] | None = None) 
                 else f"{t}, {label}: {en_text}{more}: {', '.join(dates)}."
             )
             items.append((f"{key}.dates_{name}", count, text))
-        if sma and s.get("share_close_above_sma200_pct") is not None:
+        if s.get("share_close_above_sma200_pct") is not None:
             a, b = s["share_close_above_sma200_pct"], s["share_sma50_above_sma200_pct"]
             text = (
                 f"{t}, {label} döneminde kapanış günlerin {_pct(a, lang)}'inde SMA200'ün "
@@ -365,7 +365,7 @@ def _indicator_items(out: dict, lang: str, fields: Sequence[str] | None = None) 
                 f"days and its SMA50 was above the SMA200 on {_pct(b, lang)} (a regime measure)."
             )
             items.append((f"{key}.share_close_above_sma200_pct", a, text))
-        if volume and s.get("volume_ratio_max"):
+        if s.get("volume_ratio_max"):
             v = s["volume_ratio_max"]
             text = (
                 f"{t}, {label} döneminde hacmin 20 günlük ortalamasına oranı en yüksek "
