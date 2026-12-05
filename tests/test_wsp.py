@@ -705,8 +705,11 @@ def test_editable_lists_only_floating_parameters(tiny_model):
 def test_load_passes_skip_modules_to_the_quant_config(monkeypatch):
     pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
+    from transformers.integrations import sdpa_attention
+
     from bist_harness.wsp import forward
 
+    monkeypatch.setattr(sdpa_attention, "use_gqa_in_sdpa", sdpa_attention.use_gqa_in_sdpa)
     seen = {}
 
     class Net:
@@ -732,6 +735,30 @@ def test_load_passes_skip_modules_to_the_quant_config(monkeypatch):
     assert seen["device_map"] == {"": 0}
     forward.Model.load("merged", quantize_4bit=True, keep_bf16=["lm_head", "layers.9.mlp"])
     assert seen["quantization_config"].llm_int8_skip_modules == ["lm_head", "layers.9.mlp"]
+
+
+def test_load_turns_off_sdpa_gqa(monkeypatch):
+    """Without flash attention (Windows wheels) SDPA's enable_gqa path runs the fp32 math
+    kernel: a 3.7k-token prefill took 21 s instead of 2 s. Loading repeats the K/V heads."""
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from transformers.integrations import sdpa_attention
+
+    from bist_harness.wsp import forward
+
+    monkeypatch.setattr(sdpa_attention, "use_gqa_in_sdpa", lambda *a, **k: True)
+    key = torch.zeros(1, 4, 8, 64)
+
+    class Net:
+        def eval(self):
+            return self
+
+    config = type("C", (), {"architectures": ["Qwen3_5ForCausalLM"]})()
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", lambda *a, **k: config)
+    monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", lambda *a, **k: Net())
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: object())
+    forward.Model.load("merged", quantize_4bit=True)
+    assert not sdpa_attention.use_gqa_in_sdpa(None, key, key)
 
 
 def test_go_escape_touches_only_the_tool_json_lines():

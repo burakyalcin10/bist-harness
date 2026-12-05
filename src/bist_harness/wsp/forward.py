@@ -73,6 +73,19 @@ def render_prompt(prompt: TurnPrompt, tokenizer) -> str:
     return go_escape_tools(text)
 
 
+def _sdpa_without_gqa() -> None:
+    """Make transformers repeat the K/V heads instead of calling SDPA with ``enable_gqa``.
+
+    PyTorch's Windows wheels have no flash attention; with ``enable_gqa`` SDPA then runs its
+    fp32 math kernel (a 3.7k-token prefill: 21 s), while repeated heads take the
+    memory-efficient kernel (2 s). Process-wide: it only changes which kernel computes the
+    same attention.
+    """
+    from transformers.integrations import sdpa_attention
+
+    sdpa_attention.use_gqa_in_sdpa = lambda *args, **kwargs: False
+
+
 class Model:
     """A causal LM and its tokenizer, for generation and temporary weight edits."""
 
@@ -104,6 +117,7 @@ class Model:
             AutoTokenizer,
         )
 
+        _sdpa_without_gqa()
         path = str(path)
         config = AutoConfig.from_pretrained(path, local_files_only=True)
         multimodal = any(a.endswith("ForConditionalGeneration") for a in config.architectures or [])
