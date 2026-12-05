@@ -28,7 +28,7 @@ Model çağrısı yapılmadı; ölçümler 3 Aralık koşularından (`runs/plan-
 - Tam test takımı (ana repo): 4242 geçti, 38 atlandı (10 dk 11 sn). Worktree'de hocanın git dışı
   betikleri (`reference/instructor/`) olmadığı için onlarla karşılaştıran 64 test atlanır (4178 / 102).
 
-## Kararlar (K-171; Bekliyor)
+## Kararlar (K-171; Burak'ın onayı, 5 Aralık)
 
 | No | Karar | Gerekçe |
 |---|---|---|
