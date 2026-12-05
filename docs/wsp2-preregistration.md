@@ -156,7 +156,7 @@ sağlanırsa önerilir:
 3. Üç W'nin ortalama `no_call` + `unparsed` sayısı L'ninkini 2'den fazla aşmıyor (kusur,
    çağrıyı bozarak "düzeltilmiş" sayılmaz).
 
-Sağlanırsa en iyi W `bist-r16-e2-cond` adıyla Burak'a önerilir; teslim edilen modeli
+Sağlanırsa en iyi W `bist-r16-e2wsp` adıyla Burak'a önerilir; teslim edilen modeli
 değiştirmek onun kararıdır. Sağlanmazsa `bist-r16-e2` kalır ve sonuç raporlanır.
 
 **Tahmin.** W pratikte kusuru belirgin azaltır; mühürlü tek turda kazanç küçülür; kuralın
