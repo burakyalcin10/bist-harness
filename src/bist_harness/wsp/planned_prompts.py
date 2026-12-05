@@ -14,14 +14,23 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from types import SimpleNamespace
 
 from bist_harness.harness import planned as pd
 from bist_harness.harness.plan import Plan, SubQuestion
 from bist_harness.tools.schemas import to_ollama_tools
 from bist_harness.wsp.practice import TurnPrompt
 
-__all__ = ["CONDITION_TOOLS", "PlannedPrompts", "plan_of", "planned_turn_prompts"]
+__all__ = [
+    "CONDITION_TOOLS",
+    "PlannedPrompts",
+    "plan_of",
+    "planned_turn_prompts",
+    "prompt_from_dict",
+    "prompt_to_dict",
+    "replayed_ranges",
+]
 
 CONDITION_TOOLS = ("scan_events", "backtest_rule")
 CONDITION_STATES = tuple(
@@ -114,3 +123,27 @@ def planned_turn_prompts(
                     )
                 )
     return out
+
+
+def replayed_ranges(record: dict, window_stats: Callable[..., dict]) -> list[str]:
+    """``found_ranges`` of a record: its model ``window_stats`` calls run again (the record
+    keeps arguments, not outputs). The data is the same snapshot, so the ranges are too."""
+    calls = [
+        SimpleNamespace(
+            tool="window_stats",
+            allowed=True,
+            source="model",
+            output=window_stats(**call["arguments"]),
+        )
+        for call in record.get("model_calls") or []
+        if call.get("tool") == "window_stats"
+    ]
+    return pd.found_ranges(SimpleNamespace(tool_calls=calls))
+
+
+def prompt_to_dict(prompt: TurnPrompt) -> dict:
+    return asdict(prompt)
+
+
+def prompt_from_dict(data: dict) -> TurnPrompt:
+    return TurnPrompt(**data)

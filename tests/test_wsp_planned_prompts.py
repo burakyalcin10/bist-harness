@@ -126,3 +126,35 @@ def test_ranges_callback_lines_are_in_the_user_message():
 def test_without_a_ranges_callback_the_skip_is_counted():
     built = planned_turn_prompts([_record(Plan((EV,)), [PATTERN])], today=TODAY, data_end=None)
     assert built.skipped["ranges_not_replayed"] == 1
+
+
+def test_replayed_ranges_rerun_the_records_window_stats_calls():
+    from bist_harness.wsp.planned_prompts import replayed_ranges
+
+    args = {"tickers": ["ASELS"], "periods": [P], "measures": ["RISE_FROM_LOW"]}
+    record = _record(Plan((EV,)), [PATTERN])
+    record["model_calls"] = [
+        {"tool": "window_stats", "arguments": args, "state": "LOAD_MARKET_DATA"},
+        {"tool": "scan_events", "arguments": {}, "state": PATTERN},
+    ]
+    seen = []
+
+    def window_stats(**kwargs):
+        seen.append(kwargs)
+        move = {"low_date": "2025-02-03", "high_date": "2025-05-30", "pct": 40.1}
+        return {"results": [{"ticker": "ASELS", "label": "a", "rise_from_low": move}]}
+
+    assert replayed_ranges(record, window_stats) == [
+        "ASELS a: rise from the low 2025-02-03 → 2025-05-30 (40.1%)"
+    ]
+    assert seen == [args]
+
+
+def test_prompts_round_trip_through_json():
+    from bist_harness.wsp.planned_prompts import prompt_from_dict, prompt_to_dict
+
+    (prompt,) = planned_turn_prompts(
+        [_record(Plan((EV,)), [PATTERN])], today=TODAY, data_end=None
+    ).prompts
+    again = prompt_from_dict(json.loads(json.dumps(prompt_to_dict(prompt), ensure_ascii=False)))
+    assert again == prompt
