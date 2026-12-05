@@ -359,3 +359,92 @@ def test_a_skipped_pre_merge_commit_check_is_said_on_stderr(
     monkeypatch.setattr(fx, "ollama_runtime", lambda: dict(RUNTIME))
     _export_no_merge(tmp_path, quant=None)
     assert "commit check skipped" not in capsys.readouterr().err
+
+
+# --- WSP-2 edits and mixed quantization (plan Task 4) --------------------------------------------
+def _two_shards(root):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import save_file
+
+    g = torch.Generator().manual_seed(0)
+    a = {"m.layers.0.mlp.down_proj.weight": torch.randn(4, 4, generator=g).to(torch.bfloat16)}
+    b = {
+        "m.layers.1.mlp.down_proj.weight": torch.randn(4, 4, generator=g).to(torch.bfloat16),
+        "m.layers.1.mlp.up_proj.weight": torch.randn(4, 4, generator=g).to(torch.bfloat16),
+    }
+    root.mkdir()
+    save_file(a, root / "model-00001-of-00002.safetensors", metadata={"format": "pt"})
+    save_file(b, root / "model-00002-of-00002.safetensors", metadata={"format": "pt"})
+    weight_map = {k: "model-00001-of-00002.safetensors" for k in a}
+    weight_map.update({k: "model-00002-of-00002.safetensors" for k in b})
+    (root / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8"
+    )
+    (root / "config.json").write_text("{}", encoding="utf-8")
+    return {**a, **b}
+
+
+def test_apply_edits_changes_only_named_tensors(tmp_path):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import load_file, save_file
+
+    base = _two_shards(tmp_path / "merged")
+    name = "m.layers.1.mlp.down_proj.weight"
+    new = base[name].float() + 0.5
+    save_file({name: new.to(torch.bfloat16)}, tmp_path / "edits.safetensors")
+    out = tmp_path / "edited"
+    info = fx.apply_edits(tmp_path / "merged", tmp_path / "edits.safetensors", out)
+    assert info["tensors"] == 1 and set(info["sha256"]) == {
+        "model-00001-of-00002.safetensors",
+        "model-00002-of-00002.safetensors",
+    }
+    got = {
+        **load_file(out / "model-00001-of-00002.safetensors"),
+        **load_file(out / "model-00002-of-00002.safetensors"),
+    }
+    assert torch.equal(got[name], new.to(torch.bfloat16))
+    for key in base:
+        if key != name:
+            assert torch.equal(got[key], base[key])
+    assert (out / "config.json").read_text(encoding="utf-8") == "{}"
+    assert (out / "model.safetensors.index.json").is_file()
+
+
+def test_apply_edits_refuses_an_unknown_or_reshaped_tensor(tmp_path):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import save_file
+
+    _two_shards(tmp_path / "merged")
+    save_file({"m.layers.9.mlp.down_proj.weight": torch.zeros(4, 4)}, tmp_path / "e1.safetensors")
+    with pytest.raises(KeyError, match="layers.9"):
+        fx.apply_edits(tmp_path / "merged", tmp_path / "e1.safetensors", tmp_path / "o1")
+    save_file({"m.layers.0.mlp.down_proj.weight": torch.zeros(2, 8)}, tmp_path / "e2.safetensors")
+    with pytest.raises(ValueError, match="shape"):
+        fx.apply_edits(tmp_path / "merged", tmp_path / "e2.safetensors", tmp_path / "o2")
+
+
+def test_quantize_args_keep_the_same_tensor_types_for_every_arm(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(fx, "_run", lambda args, cwd=None: seen.append(args) or "")
+    assert fx.EDIT_TENSOR_TYPES == {"ffn_down": "q8_0"}
+    fx.quantize_gguf(
+        tmp_path / "f16.gguf",
+        tmp_path / "out.gguf",
+        "q4_K_M",
+        llama_quantize=tmp_path / "llama-quantize.exe",
+        tensor_types=fx.EDIT_TENSOR_TYPES,
+    )
+    assert seen == [
+        [
+            tmp_path / "llama-quantize.exe",
+            "--tensor-type",
+            "ffn_down=q8_0",
+            tmp_path / "f16.gguf",
+            tmp_path / "out.gguf",
+            "Q4_K_M",
+        ]
+    ]
+    fx.quantize_gguf(
+        tmp_path / "f16.gguf", tmp_path / "plain.gguf", "q4_K_M", llama_quantize=tmp_path / "q"
+    )
+    assert seen[-1] == [tmp_path / "q", tmp_path / "f16.gguf", tmp_path / "plain.gguf", "Q4_K_M"]

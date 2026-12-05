@@ -27,6 +27,7 @@ Command line::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -34,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -416,10 +418,73 @@ def convert_to_gguf(merged_dir: Path, gguf_path: Path, *, llama_cpp: Path) -> Pa
     return Path(gguf_path)
 
 
-def quantize_gguf(f16_gguf: Path, out_gguf: Path, quant: str, *, llama_quantize: Path) -> Path:
-    """llama.cpp's quantizer: ``llama-quantize <f16.gguf> <out.gguf> <TYPE>``."""
-    _run([llama_quantize, f16_gguf, out_gguf, quant.upper()])
+# WSP-2: the GGUF tensors an edit may change keep q8_0, so a small edit is not rounded away
+# by q4_K_M; the comparison model (L*) is exported with the same types.
+EDIT_TENSOR_TYPES = {"ffn_down": "q8_0"}
+
+
+def quantize_gguf(
+    f16_gguf: Path,
+    out_gguf: Path,
+    quant: str,
+    *,
+    llama_quantize: Path,
+    tensor_types: Mapping[str, str] | None = None,
+) -> Path:
+    """llama.cpp's quantizer: ``llama-quantize [--tensor-type NAME=TYPE ...] <f16.gguf>
+    <out.gguf> <TYPE>``."""
+    options: list = []
+    for name, kind in (tensor_types or {}).items():
+        options += ["--tensor-type", f"{name}={kind}"]
+    _run([llama_quantize, *options, f16_gguf, out_gguf, quant.upper()])
     return Path(out_gguf)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def apply_edits(merged_dir: Path, edits: Path, out_dir: Path) -> dict:
+    """A copy of a merged checkpoint with the edited tensors of ``edits`` written in.
+
+    Shard by shard (memory: one shard), every other file copied unchanged. Every edited
+    tensor must exist in the checkpoint with the same shape; it is cast to the stored
+    dtype. Returns ``{"tensors": count, "sha256": {shard: digest}}``.
+    """
+    require_train_group()
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+
+    merged_dir, out_dir = Path(merged_dir), Path(out_dir)
+    new = load_file(str(edits))
+    shards = _shard_names(merged_dir)
+    owner: dict[str, str] = {}
+    for shard in shards:
+        with safe_open(merged_dir / shard, framework="pt") as handle:
+            owner.update(dict.fromkeys(handle.keys(), shard))
+    unknown = sorted(set(new) - set(owner))
+    if unknown:
+        raise KeyError(f"edited tensor(s) not in the checkpoint: {', '.join(unknown)}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    digests = {}
+    for shard in shards:
+        tensors = load_file(str(merged_dir / shard))
+        for name in [n for n in new if owner[n] == shard]:
+            if tuple(new[name].shape) != tuple(tensors[name].shape):
+                raise ValueError(
+                    f"{name}: edit shape {tuple(new[name].shape)} != {tuple(tensors[name].shape)}"
+                )
+            tensors[name] = new[name].to(tensors[name].dtype).contiguous()
+        save_file(tensors, out_dir / shard, metadata={"format": "pt"})
+        digests[shard] = _file_sha256(out_dir / shard)
+    for path in merged_dir.iterdir():
+        if path.is_file() and not path.name.endswith(".safetensors"):
+            shutil.copyfile(path, out_dir / path.name)
+    return {"tensors": len(new), "sha256": digests}
 
 
 def register_gguf(gguf: Path, *, name: str, template_from: str, num_ctx: int) -> Path:
