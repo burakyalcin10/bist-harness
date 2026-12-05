@@ -162,6 +162,58 @@ def test_state_turns_per_subquestion_dedupes_and_tops_up():
     assert '"id": "S1"' in client.seen[0][0][1]["content"]
 
 
+def test_a_retry_shows_the_rejected_call_and_why():
+    """The retry turn carries the model's own rejected call and one tool message with the
+    reason (K-175); before, the call was dropped and the model saw only an empty reply."""
+    run = FakeRun()
+    bad = dict(WS, tickers=["KCHOL"])
+    client = Script(
+        _reply(("window_stats", WS)),  # S1
+        _reply(("window_stats", bad)),  # S2, rejected
+        _reply(("window_stats", WS)),  # S2 retry
+    )
+    pd.run_planned_state(
+        run,
+        client,
+        lambda n, a: {"result_id": "r1", "ok": True},
+        "LOAD_MARKET_DATA",
+        INTENT,
+        Plan((S1, S2, S3, S4)),
+        "soru",
+        2,
+        today=TODAY,
+        data_end="2026-11-13",
+        harness_calls=lambda: [],
+    )
+    first, retry = client.seen[1][0], client.seen[2][0]
+    assert retry[: len(first)] == first
+    assistant, tool = retry[len(first) :]
+    assert assistant["role"] == "assistant"
+    assert assistant["tool_calls"] == [{"function": {"name": "window_stats", "arguments": bad}}]
+    assert tool["role"] == "tool" and tool["tool_name"] == "window_stats"
+    assert tool["content"].startswith("Rejected: ") and "KCHOL" in tool["content"]
+
+
+def test_a_malformed_reply_is_retried_with_a_text_note():
+    run = FakeRun()
+    client = Script(_reply(malformed=True), _reply(("window_stats", WS)))
+    pd.run_planned_state(
+        run,
+        client,
+        lambda n, a: {"result_id": "r1", "ok": True},
+        "LOAD_MARKET_DATA",
+        INTENT,
+        Plan((S1,)),
+        "soru",
+        2,
+        today=TODAY,
+        data_end="2026-11-13",
+        harness_calls=lambda: [],
+    )
+    note = client.seen[1][0][-1]
+    assert note["role"] == "user" and note["content"].startswith("Rejected: ")
+
+
 def test_no_call_is_accepted_and_backtest_state_only_turns_backtest_subs():
     run = FakeRun()
     client = Script(_reply())

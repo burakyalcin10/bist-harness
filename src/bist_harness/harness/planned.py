@@ -397,6 +397,7 @@ def run_planned_state(
                 messages, tools=tools, temperature=session.TEMPERATURE, seed=session.SEED
             )
             errors: list[str] = []
+            refused: list[tuple[str, dict, str]] = []  # (tool, arguments, reason) of this reply
             if result.malformed_tool_call:
                 message = f"The tool call could not be parsed; call one of: {', '.join(offered)}."
                 run.record(
@@ -437,6 +438,7 @@ def run_planned_state(
                     )
                     rejected += 1
                     errors.append(message)
+                    refused.append((proposal.name, dict(proposal.arguments), message))
                     continue
                 key = call_key(proposal.name, arguments)
                 if key not in executed:
@@ -446,7 +448,24 @@ def run_planned_state(
                     linked.append(executed[key])
             if linked:
                 break
-            if errors:
+            if refused:
+                # the model sees its own rejected calls and why, as tool results (K-175)
+                messages = [
+                    *messages,
+                    {
+                        "role": "assistant",
+                        "content": result.content or "",
+                        "tool_calls": [
+                            {"function": {"name": name, "arguments": arguments}}
+                            for name, arguments, _ in refused
+                        ],
+                    },
+                    *(
+                        {"role": "tool", "tool_name": name, "content": "Rejected: " + reason}
+                        for name, _, reason in refused
+                    ),
+                ]
+            elif errors:
                 messages = [
                     *messages,
                     {"role": "assistant", "content": result.content},
