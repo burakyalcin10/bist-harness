@@ -175,4 +175,10 @@ model 9B ve 5070'li makinede; komutlar SSH ile o makinede çalıştırılır; ar
 
 ## Sonradan eklenen
 
-(Henüz yok.)
+1. (6 Aralık) Mühürlü setlerde teslim modelinin harness çağrılarında kusurlu koşul turu:
+   set 6 2/21 (W08 S1, S2), set 5 1/12 (V03 S1); üçü de degenerate, 4-bit vekilin pratikte
+   hiç üretmediği tür. Set 6 planlı yol %36,9 (115/312). Kuralın 1. maddesi 3 → 0 ister ve
+   düzenleyici bu türü göremez; düzenleyici oturumları **koşulmadı** (Burak'ın kararı, 6
+   Aralık). Hiçbir kol (W, R, N, P) ölçülmedi; benimseme kuralı uygulanmadı. Aday adı
+   `bist-r16-e2wsp` olarak değiştirildi, model üretilmedi. Ayrıntı ve set 6 teşhisi:
+   `docs/night-logs/2026-12-06-wsp2.md`, K-173.
