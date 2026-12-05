@@ -219,6 +219,7 @@ def test_exit_timing_needs_exit_conditions():
         {"series": "CLOSE", "op": "<", "value": 0},
         {"series": "LOW", "op": ">=", "value": 0},
         {"series": "SMA_50", "op": "CROSSES_BELOW", "value": -1},
+        {"series": "EMA_20", "op": "<", "value": 0},
         {"series": "CHANNEL_HIGH_20", "op": ">", "value": 0.0},
     ],
 )

@@ -600,3 +600,15 @@ def test_sma_100_series():
     assert np.isnan(frame["SMA_100"].iloc[98])
     expected = history["Close"].iloc[30:130].mean()
     assert frame["SMA_100"].iloc[129] == pytest.approx(expected)
+
+
+def test_ema_series_are_the_standard_exponential_averages():
+    """EMA_n (K-176): pandas ``ewm(span=n, adjust=False)`` of the close over the whole
+    history, the usual charting definition; it reacts to a jump faster than SMA_n."""
+    history = _flat_then([100.0] * 30 + [130.0] * 5)
+    frame = an.series_frame(history)
+    for window in (20, 50, 100, 200):
+        assert f"EMA_{window}" in an.SERIES
+        expected = history["Close"].ewm(span=window, adjust=False).mean()
+        assert np.allclose(frame[f"EMA_{window}"], expected)
+    assert frame["EMA_20"].iloc[-1] > frame["SMA_20"].iloc[-1]

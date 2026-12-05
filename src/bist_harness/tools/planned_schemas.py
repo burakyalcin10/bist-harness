@@ -422,7 +422,7 @@ PRICE_LEVELS = tuple(
     s
     for s in SERIES
     if s in ("CLOSE", "OPEN", "HIGH", "LOW", "BB_UPPER", "BB_MIDDLE", "BB_LOWER")
-    or s.startswith(("SMA_", "CHANNEL_"))
+    or s.startswith(("SMA_", "EMA_", "CHANNEL_"))
 )
 
 

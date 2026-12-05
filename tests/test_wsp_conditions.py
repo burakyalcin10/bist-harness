@@ -184,3 +184,10 @@ def test_price_inside_a_band_is_degenerate_whatever_the_share():
         assert condition_defects(_prompt(), _reply(_scan(condition)), half) == {"degenerate"}
     outside = _scan({"series": "CLOSE", "op": "<", "value_series": "BB_LOWER"})
     assert condition_defects(_prompt(), _reply(outside), half) == set()
+
+
+def test_ema_series_are_price_levels():
+    from bist_harness.wsp.conditions import PRICE_LEVELS
+
+    assert PRICE_LEVELS.match("EMA_50") and PRICE_LEVELS.match("SMA_200")
+    assert not PRICE_LEVELS.match("RSI_14")
