@@ -90,6 +90,37 @@ def test_window_stats_return_drawdown_rise_and_ranking():
     assert "definition" in out
 
 
+@pytest.mark.parametrize("measure", ["RISE_FROM_LOW", "FALL_FROM_HIGH"])
+def test_window_moves_carry_the_indicator_state_at_both_ends(measure):
+    """Decision G-33: "RSI at the peak, Bollinger position and the volume ratio" of a rise
+    wave (set 3 T02, set 4 U04) come with the move itself; an EXTREMES sub-question has no
+    indicator turn, and the peak's date is not known when the plan is written."""
+    history = ohlcv(400, seed=11, vol=0.03)
+    frame = an.series_frame(history)
+    period = _period(frame, a=150)
+    out = an.window_stats({"AAA": frame}, [period], [measure])
+    move = out["results"][0][measure.lower()]
+    for end in ("low", "high"):
+        day = pd.Timestamp(move[f"{end}_date"])
+        state = move[f"at_{end}"]
+        assert state == {
+            "RSI_14": round(float(frame.loc[day, "RSI_14"]), 2),
+            "BB_PERCENT_B": round(float(frame.loc[day, "BB_PERCENT_B"]), 2),
+            "VOLUME_RATIO_20": round(float(frame.loc[day, "VOLUME_RATIO_20"]), 2),
+        }
+    first, last = sorted([move["low_date"], move["high_date"]])
+    span = frame.loc[pd.Timestamp(first) : pd.Timestamp(last), "VOLUME_RATIO_20"]
+    assert move["mean_volume_ratio"] == round(float(span.mean()), 2)
+
+
+def test_window_move_state_is_none_where_an_indicator_has_no_value():
+    frame = an.series_frame(_flat_then([100, 90, 95, 130, 110]))
+    out = an.window_stats({"AAA": frame}, [_period(frame)], ["RISE_FROM_LOW"])
+    move = out["results"][0]["rise_from_low"]
+    assert move["at_high"] == {"RSI_14": None, "BB_PERCENT_B": None, "VOLUME_RATIO_20": None}
+    assert move["mean_volume_ratio"] is None
+
+
 def test_indicator_values_summary_counts_rsi_days():
     history = ohlcv(500, seed=7, vol=0.04)
     frame = an.series_frame(history)

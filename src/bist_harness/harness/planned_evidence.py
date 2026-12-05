@@ -203,6 +203,9 @@ def _window_items(out: dict, lang: str) -> list[Item]:
                     f"{move['trading_days']} trading days."
                 )
             items.append((f"{key}.{name}", move["pct"], text))
+            state = _move_state_item(move, rise, f"{key}.{name}", t, label, lang)
+            if state:
+                items.append(state)
         for name, tr_word, en_word in (
             ("best_window", "en yüksek", "highest"),
             ("worst_window", "en düşük", "lowest"),
@@ -242,6 +245,45 @@ def _window_items(out: dict, lang: str) -> list[Item]:
         )
         items.append((f"excess[{row['period']}|{row['versus']}]", row["excess_pp"], text))
     return items
+
+
+def _move_state_item(move: dict, rise: bool, key: str, t, label, lang: str) -> Item | None:
+    """RSI, %B and the volume ratio at both ends of a rise or fall, the mean volume ratio
+    over it (decision G-33); the move's start comes first."""
+    if "at_low" not in move or "at_high" not in move:
+        return None
+    tr = lang == "tr"
+    ends = [("low", "dipte", "at the low"), ("high", "zirvede", "at the high")]
+    if not rise:
+        ends.reverse()
+    parts = []
+    for end, tr_word, en_word in ends:
+        values = move[f"at_{end}"]
+        rsi = _num(values.get("RSI_14"), lang)
+        pb = _num(values.get("BB_PERCENT_B"), lang)
+        vol = _num(values.get("VOLUME_RATIO_20"), lang)
+        parts.append(
+            f"{tr_word} ({move[f'{end}_date']}) RSI(14) {rsi}, %B {pb}, hacim / 20 günlük "
+            f"ortalama {vol}"
+            if tr
+            else f"{en_word} ({move[f'{end}_date']}) RSI(14) {rsi}, %B {pb}, volume / 20-day "
+            f"average {vol}"
+        )
+    mean = _num(move.get("mean_volume_ratio"), lang)
+    if tr:
+        what = "dipten zirveye yükselişinde" if rise else "zirveden dibe düşüşünde"
+        text = (
+            f"{t}, {label} döneminin {what} göstergeler: {'; '.join(parts)}; hareket boyunca "
+            f"ortalama hacim oranı {mean}."
+        )
+    else:
+        what = "rise from the low to the high" if rise else "fall from the high to the low"
+        text = (
+            f"{t}'s indicators over the {what} in period {label}: {'; '.join(parts)}; mean "
+            f"volume ratio over the move {mean}."
+        )
+    end_state = move["at_high" if rise else "at_low"]
+    return (f"{key}.state", end_state.get("RSI_14"), text)
 
 
 # --- indicator_values -----------------------------------------------------------------------

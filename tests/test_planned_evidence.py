@@ -226,6 +226,30 @@ def test_window_sentences_name_the_best_window(language):
     assert pe._pct(call.output["results"][0]["worst_window"]["pct"], language) in text
 
 
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_window_move_sentence_names_the_indicator_state_at_both_ends(language):
+    # G-33: RSI, %B and the volume ratio at the low and the high, the mean volume ratio
+    arguments = {
+        "tickers": ["ASELS"],
+        "periods": [{"label": "a", "start": "2021-01-01", "end": "2021-12-31"}],
+        "measures": ["RISE_FROM_LOW"],
+    }
+    analysis = _analysis([("window_stats", arguments)], language=language)
+    (call,) = analysis.tool_calls
+    items = pe.planned_items(call, language)
+    move = call.output["results"][0]["rise_from_low"]
+    (state,) = [text for key, _, text in items if key.endswith("rise_from_low.state")]
+    for end in ("at_low", "at_high"):
+        for value in move[end].values():
+            assert pe._num(value, language) in state
+    assert pe._num(move["mean_volume_ratio"], language) in state
+    assert "RSI(14)" in state and "%B" in state
+    assert (move["high_date"] in state) and (move["low_date"] in state)
+    allowed = collect_numbers(call.output) + list(CONSTANTS)
+    for number in extract_numbers(state):
+        assert any(numbers_match(number, a) for a in allowed), (number, state)
+
+
 @pytest.mark.parametrize(
     ("language", "word"),
     [

@@ -223,6 +223,21 @@ def _windows(close: pd.Series, measures: Sequence[str], window_days: int) -> dic
     return out
 
 
+MOVE_STATE = ("RSI_14", "BB_PERCENT_B", "VOLUME_RATIO_20")
+
+
+def _move_state(rows: pd.DataFrame, low, high) -> dict:
+    """RSI, %B and the volume ratio on the move's low and high day, and the mean volume
+    ratio over the move (decision G-33: a wave question asks for the state at its peak)."""
+    first, last = sorted([low, high])
+    mean = rows.loc[first:last, "VOLUME_RATIO_20"].mean()
+    return {
+        "at_low": {name: _r(rows.loc[low, name]) for name in MOVE_STATE},
+        "at_high": {name: _r(rows.loc[high, name]) for name in MOVE_STATE},
+        "mean_volume_ratio": _r(mean),
+    }
+
+
 def _stats(
     frame: pd.DataFrame, period: dict, measures: Sequence[str], window_days: int = WINDOW_DAYS
 ) -> dict:
@@ -259,6 +274,7 @@ def _stats(
             "high_close": _r(close.loc[high]),
             "pct": _r((close.loc[high] / close.loc[low] - 1) * 100),
             "trading_days": int(len(close.loc[low:high]) - 1),
+            **_move_state(rows, low, high),
         }
     out.update(_windows(close, measures, window_days))
     if "FALL_FROM_HIGH" in measures:
@@ -272,6 +288,7 @@ def _stats(
             "low_close": _r(close.loc[low]),
             "pct": _r((close.loc[low] / close.loc[high] - 1) * 100),
             "trading_days": int(len(close.loc[high:low]) - 1),
+            **_move_state(rows, low, high),
         }
     return out
 
@@ -330,7 +347,9 @@ def window_stats(
         "definition": (
             "Closing prices inside each period; return = last close / first close - 1; "
             "maximum drawdown = largest fall from a running peak of the closes; rise from low "
-            "= period's lowest close to the highest close after it, in trading days; excess "
+            "= period's lowest close to the highest close after it, in trading days (a rise or "
+            "fall also gives RSI(14), %B and the volume / 20-day average volume on its low and "
+            "high day, and the mean volume ratio over it); excess "
             "= subject's return minus the other's, in percentage points."
             + (
                 f" Best / worst window = the {window_days}-trading-day close-to-close span "
