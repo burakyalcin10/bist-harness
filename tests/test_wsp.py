@@ -732,3 +732,42 @@ def test_load_passes_skip_modules_to_the_quant_config(monkeypatch):
     assert seen["device_map"] == {"": 0}
     forward.Model.load("merged", quantize_4bit=True, keep_bf16=["lm_head", "layers.9.mlp"])
     assert seen["quantization_config"].llm_int8_skip_modules == ["lm_head", "layers.9.mlp"]
+
+
+def test_go_escape_touches_only_the_tool_json_lines():
+    """Ollama marshals tool schemas with Go's encoder, which writes < > & as backslash-u
+    escapes (planned conditions: "RSI_14 <= 30"); the template's own tags stay as they are."""
+    from bist_harness.wsp.forward import go_escape_tools
+
+    text = (
+        "<|im_start|>system\n# Tools\n<tools>\n"
+        '{"type": "function", "function": {"description": "LOW <= BB_LOWER & x > 1"}}\n'
+        '{"name": "b"}\n'
+        "</tools>\nCall <tool_call> tags.<|im_end|>\n<|im_start|>user\nRSI < 30?<|im_end|>\n"
+    )
+    out = go_escape_tools(text)
+    assert r'"LOW \u003c= BB_LOWER \u0026 x \u003e 1"' in out
+    assert out.count("<tools>") == 1 and out.count("</tools>") == 1
+    assert "Call <tool_call> tags." in out and "RSI < 30?" in out
+    assert go_escape_tools("no tools here <b>") == "no tools here <b>"
+
+
+def test_render_prompt_renders_tools_with_angle_brackets():
+    from bist_harness.wsp.forward import render_prompt
+
+    class Template:
+        def apply_chat_template(self, messages, tools=None, **kwargs):
+            lines = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools or [])
+            return f"<tools>\n{lines}\n</tools>\n" + messages[-1]["content"]
+
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "scan_events",
+            "description": "series op value, e.g. RSI_14 <= 30",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = practice.TurnPrompt("r", "tool", [{"role": "user", "content": "x < y"}], [tool], {})
+    text = render_prompt(prompt, Template())
+    assert r"RSI_14 \u003c= 30" in text and text.endswith("x < y")

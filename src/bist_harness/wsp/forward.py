@@ -24,7 +24,7 @@ from bist_harness.wsp.practice import MAX_PROMPTS, Session, TurnPrompt
 if TYPE_CHECKING:
     from torch import Tensor
 
-__all__ = ["KEEP_BF16", "Model", "render_prompt"]
+__all__ = ["KEEP_BF16", "Model", "go_escape_tools", "render_prompt"]
 
 # Modules a 4-bit load keeps in bf16 (WSP-2): the output layer, which bitsandbytes leaves
 # unquantized only when no skip list is given, and the MLP down projections, the tensors an
@@ -32,15 +32,45 @@ __all__ = ["KEEP_BF16", "Model", "render_prompt"]
 KEEP_BF16 = ("lm_head", "mlp.down_proj")
 
 
+# Go's encoding/json (Ollama marshals the tool schemas with it) writes these as \uXXXX.
+_GO_ESCAPES = (
+    ("&", "\\u0026"),
+    ("<", "\\u003c"),
+    (">", "\\u003e"),
+    ("\u2028", "\\u2028"),
+    ("\u2029", "\\u2029"),
+)
+_TOOLS_OPEN, _TOOLS_CLOSE = "<tools>\n", "\n</tools>"
+
+
+def go_escape_tools(text: str) -> str:
+    """Escape the tool JSON lines between ``<tools>`` and ``</tools>`` as Go's encoder does;
+    the template's own tags and the messages are left alone."""
+    start = text.find(_TOOLS_OPEN)
+    if start < 0:
+        return text
+    body_start = start + len(_TOOLS_OPEN)
+    end = text.find(_TOOLS_CLOSE, body_start)
+    if end < 0:
+        return text
+    body = text[body_start:end]
+    for char, code in _GO_ESCAPES:
+        body = body.replace(char, code)
+    return text[:body_start] + body + text[end:]
+
+
 def render_prompt(prompt: TurnPrompt, tokenizer) -> str:
-    """The prompt text of one turn, as ``finetune.train.render_example`` renders it."""
-    return tokenizer.apply_chat_template(
+    """The prompt text of one turn as Ollama renders it: ``finetune.train.render_example``'s
+    rendering, with the tool lines escaped as Go's JSON encoder writes them (the planned
+    schemas hold ``<=``; training records never did, so their text is unchanged)."""
+    text = tokenizer.apply_chat_template(
         prompt.messages,
-        tools=ollama_tools(prompt.tools) or None,
+        tools=ollama_tools(prompt.tools, go_escapes=True) or None,
         add_generation_prompt=True,
         tokenize=False,
         enable_thinking=False,
     )
+    return go_escape_tools(text)
 
 
 class Model:

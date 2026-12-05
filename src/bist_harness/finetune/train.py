@@ -221,7 +221,7 @@ def _ollama_property(prop: dict) -> dict:
     return out
 
 
-def _ollama_tool(tool: dict) -> dict:
+def _ollama_tool(tool: dict, *, go_escapes: bool = False) -> dict:
     function = tool.get("function") or {}
     params = function.get("parameters") or {}
     shown_params: dict = {"type": params.get("type", "")}
@@ -247,7 +247,7 @@ def _ollama_tool(tool: dict) -> dict:
     shown["function"] = shown_function
     text = json.dumps(shown, ensure_ascii=False)
     escaped = [c for c in ("<", ">", "&", "\u2028", "\u2029") if c in text]
-    if escaped:
+    if escaped and not go_escapes:
         raise ValueError(
             f"tool {shown_function['name']!r}: Go's JSON encoder would escape {escaped!r}, "
             "so the chat template cannot render it as Ollama does"
@@ -255,7 +255,7 @@ def _ollama_tool(tool: dict) -> dict:
     return shown
 
 
-def ollama_tools(tools: Sequence[dict]) -> list[dict]:
+def ollama_tools(tools: Sequence[dict], *, go_escapes: bool = False) -> list[dict]:
     """The tool schemas as Ollama (v0.40.16) hands them to the model's renderer.
 
     Ollama decodes each tool into ``api.Tool`` and marshals it again: fields come in the
@@ -264,8 +264,12 @@ def ollama_tools(tools: Sequence[dict]) -> list[dict]:
     ``any`` (``items``, ``enum``) has its object keys sorted, and a one-element type list
     becomes a string. The qwen3.5 renderer then writes it with ``", "``/``": "``
     separators, which is what the Hugging Face template's ``tojson`` writes.
+
+    A schema holding ``<``, ``>`` or ``&`` is refused (Go's encoder escapes them), unless
+    ``go_escapes``: then the caller escapes the rendered tool lines as Go does
+    (``wsp.forward.go_escape_tools``). Training examples never pass it.
     """
-    return [_ollama_tool(tool) for tool in tools]
+    return [_ollama_tool(tool, go_escapes=go_escapes) for tool in tools]
 
 
 # --- chat examples ----------------------------------------------------------------------
