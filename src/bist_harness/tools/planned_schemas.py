@@ -50,8 +50,10 @@ _CONDITIONS = {
     "type": "array",
     "description": (
         "Conditions on one trading day, each compared with a number (value) or with another "
-        "series (value_series), e.g. RSI_14 <= 30 and LOW <= BB_LOWER. RETURN_1D is the "
-        "day's close change in percent (RETURN_1D > 0: a positive close)."
+        "series (value_series); series is the left side: series op value. E.g. RSI_14 <= 30, "
+        "and LOW <= BB_LOWER (the low touches the lower band; CLOSE < BB_LOWER: the close is "
+        "below it). RETURN_1D is the day's close change in percent (RETURN_1D > 0: a "
+        "positive close; RETURN_1D >= 5: a rise of at least 5%)."
     ),
     "items": {
         "type": "object",
@@ -95,7 +97,15 @@ _SPLIT = {
 MIN_LOOKBACK, MAX_LOOKBACK = 5, 250
 MIN_WINDOW_DAYS, MAX_WINDOW_DAYS = 2, 250
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
-_MATCH = {"type": "string", "enum": ["ALL", "ANY"], "description": "ALL: every condition holds."}
+_MATCH = {
+    "type": "string",
+    "enum": ["ALL", "ANY"],
+    "description": (
+        'ALL: every condition holds. ANY: at least one condition holds. For "A and (B or '
+        'C)", e.g. high volume and a rise above 5% or a fall below -5%, make separate calls '
+        "with ALL (A and B; A and C): one call per group."
+    ),
+}
 
 NEW_TOOL_SCHEMAS: dict[str, dict] = {
     "window_stats": {

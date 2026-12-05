@@ -254,3 +254,18 @@ def test_price_level_against_zero_is_rejected_with_a_hint(condition):
 )
 def test_signed_series_and_positive_levels_still_pass(condition):
     assert validate_tool_call("scan_events", _scan(conditions=[condition]), planned=True) is None
+
+
+@pytest.mark.parametrize("tool", ["scan_events", "backtest_rule"])
+def test_descriptions_explain_any_and_the_left_side_of_a_condition(tool):
+    """Decision G-32: "A and (B or C)" is not one flat match (set 2 N11, set 4 U12 used ANY
+    over all three), and "the low touches the lower band" is LOW <= BB_LOWER, not
+    BB_LOWER <= CLOSE (dev D10)."""
+    (spec,) = to_ollama_tools([tool], planned=True)
+    properties = spec["function"]["parameters"]["properties"]
+    match = properties["match"]["description"]
+    assert "ANY: at least one condition holds" in match
+    assert "separate calls with ALL" in match
+    conditions = properties["conditions"]["description"]
+    assert "series is the left side" in conditions
+    assert "LOW <= BB_LOWER" in conditions and "touches the lower band" in conditions
