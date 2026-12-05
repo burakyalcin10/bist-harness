@@ -38,3 +38,18 @@ def test_evidence_citations_are_not_numbers():
     assert 132.0 in found
     assert 16 not in found and 101 not in found
     assert score.score_group("bkz. [E16]", {"excess": 16.01})["hit"] == 0
+
+
+def test_lists_of_records_are_scored_leaf_by_leaf():
+    # set 4 U05 and U11 held lists of records and showed 0/0 (K-171); every number and
+    # date of a record counts like a scalar of the group
+    group = [
+        {"date": "2024-05-02", "width": 0.06, "breakout": {"days": 7}},
+        {"date": "2025-01-10", "width": 0.25, "breakout": None},
+    ]
+    answer = "Sıkışma 2024-05-02 (genişlik 0,06), 7 gün sonra kırılım; 2025-01-10."
+    result = score.score_group(answer, group)
+    assert (result["hit"], result["scalars"]) == (4, 5)
+    assert result["missed"] == ["[1].width=0.25"]
+    nested = score.score_group("1,5", {"rows": [{"x": 1.5}], "dates": ["2024-01-02"]})
+    assert (nested["hit"], nested["scalars"], nested["dates"]) == (1, 1, 1)

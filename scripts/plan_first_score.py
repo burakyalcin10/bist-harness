@@ -8,7 +8,8 @@ is checked against the answer text:
 * a scalar number matches when a number in the answer is within ``TOLERANCE`` of it
   (integers exactly); Turkish ("2,94") and English ("2.94") decimals both count;
 * a date ``YYYY-MM-DD`` matches when it appears in the answer;
-* a list of dates is reported as recall (found / total).
+* a list of dates is reported as recall (found / total);
+* a list of records (e.g. three squeezes) is scored leaf by leaf like scalars.
 
 This is a proxy for the design's per-sub-question scoring (design 2026-12-02 §9): a group that
 misses numbers is read by hand to tell a wrong answer from a disclosed definition difference.
@@ -43,9 +44,14 @@ def numbers_in(text: str) -> list[float]:
 
 
 def _leaves(value, path: str):
+    """Scalar leaves; a list of records is walked record by record (``[i]`` in the path),
+    a list of plain values (dates) is one leaf."""
     if isinstance(value, dict):
         for key, inner in value.items():
             yield from _leaves(inner, f"{path}.{key}" if path else key)
+    elif isinstance(value, list) and any(isinstance(item, dict | list) for item in value):
+        for n, item in enumerate(value):
+            yield from _leaves(item, f"{path}[{n}]")
     else:
         yield path, value
 
