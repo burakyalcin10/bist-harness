@@ -18,13 +18,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bist_harness.finetune.train import ollama_tools
-from bist_harness.wsp.edits import check_edit
+from bist_harness.wsp.edits import check_edit, is_forbidden
 from bist_harness.wsp.practice import MAX_PROMPTS, Session, TurnPrompt
 
 if TYPE_CHECKING:
     from torch import Tensor
 
-__all__ = ["Model", "render_prompt"]
+__all__ = ["KEEP_BF16", "Model", "render_prompt"]
+
+# Modules a 4-bit load keeps in bf16 (WSP-2): the output layer, which bitsandbytes leaves
+# unquantized only when no skip list is given, and the MLP down projections, the tensors an
+# editor may change (an nf4 weight cannot be edited in place).
+KEEP_BF16 = ("lm_head", "mlp.down_proj")
 
 
 def render_prompt(prompt: TurnPrompt, tokenizer) -> str:
@@ -47,8 +52,20 @@ class Model:
         self.session = session
 
     @classmethod
-    def load(cls, path: Path | str, dtype: str = "bfloat16", *, session: Session | None = None):
-        """Load a merged checkpoint from a local folder (no download), on the GPU if any."""
+    def load(
+        cls,
+        path: Path | str,
+        dtype: str = "bfloat16",
+        *,
+        session: Session | None = None,
+        quantize_4bit: bool = False,
+        keep_bf16: Sequence[str] = KEEP_BF16,
+    ):
+        """Load a merged checkpoint from a local folder (no download), on the GPU if any.
+
+        ``quantize_4bit`` loads it as nf4 (bitsandbytes) except the modules named in
+        ``keep_bf16``, so a 9B model fits a 12 GB card and its kept tensors stay editable.
+        """
         import torch
         from transformers import (
             AutoConfig,
@@ -61,10 +78,35 @@ class Model:
         config = AutoConfig.from_pretrained(path, local_files_only=True)
         multimodal = any(a.endswith("ForConditionalGeneration") for a in config.architectures or [])
         loader = AutoModelForImageTextToText if multimodal else AutoModelForCausalLM
-        model = loader.from_pretrained(path, dtype=getattr(torch, dtype), local_files_only=True)
-        model.to("cuda" if torch.cuda.is_available() else "cpu").eval()
+        if quantize_4bit:
+            from transformers import BitsAndBytesConfig
+
+            quant = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=getattr(torch, dtype),
+                llm_int8_skip_modules=list(keep_bf16),
+            )
+            model = loader.from_pretrained(
+                path,
+                dtype=getattr(torch, dtype),
+                quantization_config=quant,
+                device_map={"": 0},
+                local_files_only=True,
+            ).eval()
+        else:
+            model = loader.from_pretrained(path, dtype=getattr(torch, dtype), local_files_only=True)
+            model.to("cuda" if torch.cuda.is_available() else "cpu").eval()
         tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
         return cls(model, tokenizer, session=session)
+
+    def editable(self) -> list[str]:
+        """Parameters an edit may change: floating point (not 4-bit packed), not forbidden."""
+        return [
+            name
+            for name, param in self.model.named_parameters()
+            if param.dtype.is_floating_point and not is_forbidden(name)
+        ]
 
     def _spend(self, prompts: int) -> None:
         if prompts > MAX_PROMPTS:
@@ -119,6 +161,9 @@ class Model:
         unknown = [name for name in edits if name not in params]
         if unknown:
             raise KeyError(f"no such parameter: {', '.join(unknown)}")
+        packed = [name for name in edits if not params[name].dtype.is_floating_point]
+        if packed:
+            raise TypeError(f"parameter is 4-bit quantized: {', '.join(packed)}")
         for name, new in edits.items():
             check_edit(name, params[name].detach(), new)
         saved = {name: params[name].detach().clone() for name in edits}

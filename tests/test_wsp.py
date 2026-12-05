@@ -669,3 +669,66 @@ def test_forward_counts_passes_against_the_session(tiny_model, tmp_path):
     tiny_model.side_by_side(prompts, {}, max_new_tokens=2)  # one pass, though it generates twice
     with pytest.raises(RuntimeError, match="budget"):
         tiny_model.generate(prompts, max_new_tokens=2)
+
+
+# --- 4-bit loading (WSP-2, plan Task 3) ---------------------------------------------------------
+def _quantize_one(tiny_model, name):
+    """Stand in a 4-bit packed weight (uint8, as bitsandbytes stores it) for ``name``."""
+    import torch
+
+    module_name, _, attr = name.rpartition(".")
+    module = tiny_model.model.get_submodule(module_name)
+    packed = torch.zeros(8, dtype=torch.uint8)
+    setattr(module, attr, torch.nn.Parameter(packed, requires_grad=False))
+    return packed
+
+
+def test_with_edits_refuses_quantized_parameters(tiny_model):
+    import torch
+
+    name = "model.layers.0.mlp.up_proj.weight"
+    packed = _quantize_one(tiny_model, name)
+    with pytest.raises(TypeError, match="4-bit"):
+        with tiny_model.with_edits({name: torch.ones(8)}):
+            pass
+    assert torch.equal(dict(tiny_model.model.named_parameters())[name].detach(), packed)
+
+
+def test_editable_lists_only_floating_parameters(tiny_model):
+    _quantize_one(tiny_model, "model.layers.0.mlp.up_proj.weight")
+    names = tiny_model.editable()
+    assert "model.layers.0.mlp.up_proj.weight" not in names
+    assert "model.layers.1.mlp.down_proj.weight" in names
+    assert not any(n.startswith(("model.embed_tokens", "lm_head", "model.norm")) for n in names)
+
+
+def test_load_passes_skip_modules_to_the_quant_config(monkeypatch):
+    pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from bist_harness.wsp import forward
+
+    seen = {}
+
+    class Net:
+        def eval(self):
+            return self
+
+        def to(self, device):
+            raise AssertionError("a 4-bit model is placed by device_map, not .to()")
+
+    def model_from(path, **kwargs):
+        seen.update(kwargs)
+        return Net()
+
+    config = type("C", (), {"architectures": ["Qwen3_5ForCausalLM"]})()
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", lambda *a, **k: config)
+    monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", model_from)
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: object())
+    forward.Model.load("merged", quantize_4bit=True)
+    quant = seen["quantization_config"]
+    assert quant.load_in_4bit and quant.bnb_4bit_quant_type == "nf4"
+    assert quant.llm_int8_skip_modules == list(forward.KEEP_BF16)
+    assert forward.KEEP_BF16 == ("lm_head", "mlp.down_proj")
+    assert seen["device_map"] == {"": 0}
+    forward.Model.load("merged", quantize_4bit=True, keep_bf16=["lm_head", "layers.9.mlp"])
+    assert seen["quantization_config"].llm_int8_skip_modules == ["lm_head", "layers.9.mlp"]
