@@ -1,5 +1,6 @@
 """Tool states of the planned path (design 2026-12-02 §2–§4)."""
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -360,3 +361,98 @@ def test_found_ranges_come_only_from_allowed_model_calls():
     session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
     session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
     assert len(pd.found_ranges(analysis)) == 2  # one per range, repeated calls once
+
+
+# --- G-40: a call that repeats another sub-question's call is asked about once -------------
+EV1 = SubQuestion("S1", "aşırı satım olayları?", "EVENTS", ("ASELS",), (P,))
+EV2 = SubQuestion("S2", "aşırı alım olayları?", "EVENTS", ("ASELS",), (P,))
+SCAN = {
+    "ticker": "ASELS",
+    "periods": [P],
+    "conditions": [{"series": "RSI_14", "op": "<", "value": 30}],
+    "match": "ALL",
+    "forward_days": [5],
+}
+OTHER = dict(SCAN, conditions=[{"series": "RSI_14", "op": ">", "value": 70}])
+RULE = {k: v for k, v in SCAN.items() if k != "forward_days"} | {
+    "entry": "NEXT_OPEN",
+    "hold_days": 10,
+}
+
+
+def _condition_state(state, plan, *replies, max_attempts=2):
+    run, client, ran = FakeRun(), Script(*replies), []
+
+    def call_tool(name, arguments):
+        ran.append(arguments)
+        return {"result_id": f"r{len(ran)}"}
+
+    pd.run_planned_state(
+        run,
+        client,
+        call_tool,
+        state,
+        INTENT,
+        plan,
+        "soru",
+        max_attempts,
+        today=TODAY,
+        data_end=None,
+        harness_calls=lambda: [],
+    )
+    (record,) = run.analysis.trail
+    return record.detail, client, ran
+
+
+def test_a_repeated_condition_call_is_asked_once_and_a_new_call_runs():
+    """Set 7 X08: the death cross was "answered" with the golden cross's call."""
+    detail, client, ran = _condition_state(
+        "RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        Plan((EV1, EV2)),
+        _reply(("scan_events", SCAN)),  # S1
+        _reply(("scan_events", SCAN)),  # S2 repeats S1's call
+        _reply(("scan_events", OTHER)),  # S2 after the note
+    )
+    assert ran == [SCAN, OTHER]
+    assert detail["subquestion_calls"] == {"S1": [1], "S2": [2]}
+    assert detail["duplicates_asked"] == ["S2"]
+    *_, reply, note = client.seen[2][0]
+    assert reply["role"] == "assistant" and reply["tool_calls"]
+    assert note == {"role": "user", "content": pd.DUPLICATE_NOTE.format(earlier="S1", sub="S2")}
+
+
+def test_a_second_repeat_is_linked_as_before():
+    detail, client, ran = _condition_state(
+        "RUN_BACKTEST",
+        Plan((BT, dataclasses.replace(BT, id="S6"))),
+        _reply(("backtest_rule", RULE)),
+        _reply(("backtest_rule", RULE)),
+        _reply(("backtest_rule", RULE)),
+    )
+    assert len(ran) == 1
+    assert detail["subquestion_calls"] == {"S5": [1], "S6": [1]}
+    assert detail["duplicates_asked"] == ["S6"]
+    assert len(client.seen) == 3  # exactly one extra chat call
+
+
+def test_no_duplicate_question_outside_the_condition_states():
+    detail, client, _ = _condition_state(
+        "LOAD_MARKET_DATA",
+        Plan((S1, S2)),
+        _reply(("window_stats", WS)),
+        _reply(("window_stats", WS)),
+    )
+    assert detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
+    assert "duplicates_asked" not in detail and len(client.seen) == 2
+
+
+def test_no_duplicate_question_without_a_second_attempt():
+    detail, client, _ = _condition_state(
+        "RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        Plan((EV1, EV2)),
+        _reply(("scan_events", SCAN)),
+        _reply(("scan_events", SCAN)),
+        max_attempts=1,
+    )
+    assert detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
+    assert "duplicates_asked" not in detail and len(client.seen) == 2

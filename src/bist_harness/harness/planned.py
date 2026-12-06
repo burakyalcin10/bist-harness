@@ -356,6 +356,17 @@ def turn_subquestions(state: str, plan: Plan) -> list[SubQuestion]:
     return [s for s in plan.tool_subquestions() if state in KIND_STATES.get(s.kind, ())]
 
 
+# G-40 (set 7 X08: the death cross was "answered" with the golden cross's call): in the
+# condition states, a reply whose every call is already linked to another sub-question is asked
+# about once. The second reply is taken as it is (K-163): a repeat links, a new call runs.
+DUPLICATE_STATES = ("RUN_PATTERN_AND_REVERSAL_ANALYSIS", "RUN_BACKTEST")
+DUPLICATE_NOTE = (
+    "This is the same call {earlier} used. If {sub} asks for something {earlier} does not "
+    "(another condition, direction, ticker or period), make that call; if the same call "
+    "answers {sub}, repeat it."
+)
+
+
 def run_planned_state(
     run,
     client,
@@ -384,6 +395,7 @@ def run_planned_state(
     links: dict[str, list[int]] = {}
     no_call: list[str] = []
     failed: list[str] = []
+    duplicates_asked: list[str] = []
     attempts = rejected = 0
     for sub in turn_subquestions(state, plan):
         messages = [
@@ -391,7 +403,7 @@ def run_planned_state(
             {"role": "user", "content": _turn_text(question, sub, found_ranges(analysis))},
         ]
         linked: list[int] = []
-        for _ in range(max_attempts):
+        for attempt in range(max_attempts):
             attempts += 1
             result = client.chat(
                 messages, tools=tools, temperature=session.TEMPERATURE, seed=session.SEED
@@ -446,6 +458,33 @@ def run_planned_state(
                     executed[key] = record.seq
                 if executed[key] not in linked:
                     linked.append(executed[key])
+            earlier = [s for s, seqs in links.items() if set(linked) & set(seqs)]
+            shared = {seq for seqs in links.values() for seq in seqs}
+            if (
+                state in DUPLICATE_STATES
+                and attempt == 0
+                and attempt + 1 < max_attempts
+                and linked
+                and set(linked) <= shared
+            ):
+                duplicates_asked.append(sub.id)
+                linked = []
+                messages = [
+                    *messages,
+                    {
+                        "role": "assistant",
+                        "content": result.content or "",
+                        "tool_calls": [
+                            {"function": {"name": p.name, "arguments": dict(p.arguments)}}
+                            for p in result.tool_calls
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": DUPLICATE_NOTE.format(earlier=", ".join(earlier), sub=sub.id),
+                    },
+                ]
+                continue
             if linked:
                 break
             if refused:
@@ -496,6 +535,7 @@ def run_planned_state(
         no_call=no_call,
         failed=failed,
         **({"topped_up": topped_up} if topped_up else {}),
+        **({"duplicates_asked": duplicates_asked} if duplicates_asked else {}),
     )
 
 
