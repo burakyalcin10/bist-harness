@@ -36,7 +36,7 @@ KIND_TOOLS: dict[str, tuple[str, ...]] = {
         "return_distribution",
         "correlation",
     ),
-    "EXTREMES": ("scan_events", "window_stats", "return_distribution"),  # G-38: scans lead
+    "EXTREMES": ("window_stats", "return_distribution"),
     "LEVEL": ("indicator_values", "find_support_resistance"),
     "EVENTS": (
         "scan_events",

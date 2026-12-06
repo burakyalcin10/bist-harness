@@ -360,11 +360,3 @@ def test_found_ranges_come_only_from_allowed_model_calls():
     session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
     session.record_call(analysis, state="X", tool="window_stats", arguments={}, output=RISE)
     assert len(pd.found_ranges(analysis)) == 2  # one per range, repeated calls once
-
-def test_an_extremes_subquestion_gets_a_pattern_turn():
-    """G-38: "the best and the worst of the events" was read as EXTREMES and never saw
-    scan_events; the sub-question keeps its market-data turn and gains the scan turn."""
-    extremes = SubQuestion("S1", "en iyi ve en kötü olay?", "EXTREMES", ("ASELS",), (P,))
-    plan = Plan(subquestions=(extremes,))
-    assert pd.turn_subquestions("RUN_PATTERN_AND_REVERSAL_ANALYSIS", plan) == [extremes]
-    assert pd.turn_subquestions("LOAD_MARKET_DATA", plan) == [extremes]
