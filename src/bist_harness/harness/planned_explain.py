@@ -33,6 +33,7 @@ the question is dropped, unless every chunk says so. A judgement turn sees at mo
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from collections.abc import Sequence
 
@@ -90,6 +91,92 @@ def _sub_prompt(eligible: Sequence[str], language: str) -> str:
     )
 
 
+# A judgement sub-question's turn (decision G-35). Variant "A" adds these rules to the
+# explanation prompt; variant "B" also asks for the verdict in its own JSON field, which the
+# schema makes the model fill (Ollama keeps a reply to the schema). The harness puts the
+# fixed disclaimer line on in both, so the two differ only in the verdict field.
+_JUDGEMENT_RULES = {
+    "A": (
+        "This question asks for a judgement. Write the explanation as follows:",
+        "a. The first sentence answers the question directly (yes or no, which one, the same "
+        "or not) and ends with the labels of the items it rests on.",
+        "b. Then give at most three sentences of reasons, each with its labels. Do not restate "
+        "the evidence items one by one.",
+    ),
+    "B": (
+        "This question asks for a judgement. Fill the two fields as follows:",
+        "a. verdict: one sentence that answers the question directly (yes or no, which one, "
+        "the same or not) and ends with the labels of the items it rests on.",
+        "b. reasons: at most three sentences of reasons, each with its labels. Do not restate "
+        "the evidence items one by one.",
+    ),
+}
+_JUDGEMENT_COMMON = (
+    "c. Write only about the past (rose, fell, worked, did not work); no advice and no prediction.",
+    "d. If the evidence covers only one side of a comparison, say that the comparison cannot "
+    "be made and which evidence is missing.",
+    "e. If the question asks for a definition or a method, answer from the 'Tool definition' "
+    "items and cite them.",
+)
+_EXPLANATION_JSON = 'Answer with one JSON object: {"action": <label>, "explanation": <text>}.'
+_VERDICT_JSON = (
+    'Answer with one JSON object: {"action": <label>, "verdict": <text>, "reasons": <text>}.'
+)
+NOT_VERDICT = (
+    "the reply is not a JSON object with a string action, a non-empty string verdict and "
+    "string reasons"
+)
+
+
+def judgement_prompt(eligible: Sequence[str], language: str, variant: str) -> str:
+    """The judgement turn's system prompt: the explanation prompt and the verdict rules; in
+    variant "B" the JSON line and the not-computed line name the verdict field instead."""
+    base = _sub_prompt(eligible, language)
+    if variant == "B":
+        base = base.replace(_EXPLANATION_JSON, _VERDICT_JSON).replace(
+            "the explanation is exactly:", "the verdict is exactly:"
+        )
+    return "\n".join([base, *_JUDGEMENT_RULES[variant], *_JUDGEMENT_COMMON])
+
+
+def verdict_schema(eligible: Sequence[str]) -> dict:
+    """JSON schema of a variant "B" judgement reply."""
+    return {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(eligible)},
+            "verdict": {"type": "string"},
+            "reasons": {"type": "string"},
+        },
+        "required": ["action", "verdict", "reasons"],
+    }
+
+
+def _with_disclaimer(text: str, language: str) -> str:
+    """The text with the disclaimer line once, at the end (harness text, not the model's)."""
+    body, _ = v._strip_line(text, DISCLAIMER[language])
+    lines = [line for line in body.splitlines() if line.strip()]
+    return "\n".join([*lines, DISCLAIMER[language]])
+
+
+def verdict_reply(content: str, language: str) -> tuple[str, str] | None:
+    """``(action, text)`` of a variant "B" reply: the verdict line, the reasons, the
+    disclaimer; ``None`` unless action, verdict and reasons are strings and the verdict is not
+    empty."""
+    try:
+        data = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    action, verdict, reasons = data.get("action"), data.get("verdict"), data.get("reasons")
+    if not (isinstance(action, str) and isinstance(verdict, str) and isinstance(reasons, str)):
+        return None
+    if not verdict.strip():
+        return None
+    return action, _with_disclaimer(f"{verdict.strip()}\n{reasons.strip()}", language)
+
+
 def _view(evidence: Sequence[Evidence], labels: Sequence[str]) -> list[Evidence]:
     keep = set(labels)
     return [dataclasses.replace(e, committed=e.label in keep) for e in evidence]
@@ -105,26 +192,38 @@ def _turn(
     language: str,
     question: str,
     scenario: str | None,
+    judgement: str | None = None,
 ) -> tuple[str | None, list[list[str]]]:
     """One sub-question's explanation: its text without the disclaimer, or ``None`` after a
-    second rejection; and the problems of the rejected replies."""
+    second rejection; and the problems of the rejected replies. ``judgement`` ("A" or "B")
+    makes it a judgement turn (G-35)."""
     view = _view(evidence, labels)
     committed = [e for e in view if e.committed]
+    if judgement is None:
+        system, schema = _sub_prompt(eligible, language), v.explanation_schema(eligible)
+    else:
+        system = judgement_prompt(eligible, language, judgement)
+        schema = verdict_schema(eligible) if judgement == "B" else v.explanation_schema(eligible)
     messages = [
-        {"role": "system", "content": _sub_prompt(eligible, language)},
+        {"role": "system", "content": system},
         {"role": "user", "content": v._user_prompt(ask, committed)},
     ]
     problems: list[list[str]] = []
     for _ in (1, 2):
         result = client.chat(
             messages,
-            response_format=v.explanation_schema(eligible),
+            response_format=schema,
             temperature=session.TEMPERATURE,
             seed=session.SEED,
         )
-        parsed = v._parse(result.content)
+        if judgement == "B":
+            parsed = verdict_reply(result.content, language)
+        else:
+            parsed = v._parse(result.content)
+            if parsed is not None and judgement == "A":
+                parsed = parsed[0], _with_disclaimer(parsed[1], language)
         if parsed is None:
-            found = [v.NOT_JSON]
+            found = [NOT_VERDICT if judgement == "B" else v.NOT_JSON]
         else:
             action, text = parsed
             body, _ = v._strip_line(text, DISCLAIMER[language])

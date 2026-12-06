@@ -7,7 +7,8 @@ import pytest
 
 from bist_harness.harness import planned_evidence as pe
 from bist_harness.harness import planned_explain as px
-from bist_harness.harness.evidence import DISCLAIMER
+from bist_harness.harness import validator as v
+from bist_harness.harness.evidence import DISCLAIMER, Evidence
 from bist_harness.harness.gate import GateResult
 from bist_harness.harness.plan import UNKNOWN_TICKER, Plan, SubQuestion
 from bist_harness.mcp_server import server as srv
@@ -30,10 +31,11 @@ def offline_history(monkeypatch):
 
 class Script:
     def __init__(self, *replies):
-        self.replies, self.seen = list(replies), []
+        self.replies, self.seen, self.kwargs = list(replies), [], []
 
     def chat(self, messages, **kwargs):
         self.seen.append(messages)
+        self.kwargs.append(kwargs)
         reply = self.replies.pop(0)
         content = reply(messages) if callable(reply) else reply
         return SimpleNamespace(content=content)
@@ -301,3 +303,111 @@ def test_the_pointer_names_the_earlier_paragraphs_in_plan_order():
         Plan((S1, s5, s6)),
     )
     assert out.text.split("\n\n")[2].startswith("S6: " + px.PART_SHOWN["tr"].format(sub="S1, S5"))
+
+
+# --- the judgement turn (G-35): variants A (prompt only) and B (prompt and a verdict field) ---
+ELIGIBLE = ["INVESTIGATE"]
+
+
+def _ev(label, sentence):
+    return Evidence(label, "window_stats", "r1", "x", None, sentence, True)
+
+
+JUDGE_EV = [_ev("E1", "Getiri 12,5 oldu."), _ev("E2", "Düşüş 3,1 oldu.")]
+
+
+def _judge(client, judgement):
+    return px._turn(
+        client,
+        ask="yorum?",
+        labels=["E1", "E2"],
+        evidence=JUDGE_EV,
+        eligible=ELIGIBLE,
+        language="tr",
+        question="yorum?",
+        scenario=None,
+        judgement=judgement,
+    )
+
+
+def _verdict(verdict, reasons, action="INVESTIGATE"):
+    return json.dumps({"action": action, "verdict": verdict, "reasons": reasons})
+
+
+def test_judgement_prompt_keeps_the_rules_and_asks_for_the_answer_first():
+    for variant in ("A", "B"):
+        text = px.judgement_prompt(ELIGIBLE, "tr", variant)
+        assert "directly" in text and "past" in text and "missing" in text
+        assert "Tool definition" in text
+    assert px.judgement_prompt(ELIGIBLE, "tr", "A").startswith(px._sub_prompt(ELIGIBLE, "tr"))
+
+
+def test_the_b_prompt_asks_for_the_verdict_object_only():
+    text = px.judgement_prompt(ELIGIBLE, "tr", "B")
+    assert '"verdict"' in text and '"reasons"' in text
+    assert '"explanation": <text>' not in text
+    # every other line of the explanation prompt stays
+    for line in px._sub_prompt(ELIGIBLE, "tr").splitlines():
+        if not line.startswith("Answer with one JSON object") and "explanation is" not in line:
+            assert line in text.splitlines()
+
+
+def test_verdict_schema_requires_a_verdict():
+    schema = px.verdict_schema(["WATCH"])
+    assert schema["required"] == ["action", "verdict", "reasons"]
+    assert schema["properties"]["action"]["enum"] == ["WATCH"]
+
+
+def test_the_disclaimer_appears_once():
+    content = _verdict("Hayır [E1].", f"Gerekçe [E2].\n{DISCLAIMER['tr']}", action="WATCH")
+    action, text = px.verdict_reply(content, "tr")
+    assert action == "WATCH"
+    assert text == f"Hayır [E1].\nGerekçe [E2].\n{DISCLAIMER['tr']}"
+
+
+def test_an_empty_verdict_is_not_a_reply():
+    assert px.verdict_reply(_verdict(" ", "x [E1]."), "tr") is None
+    assert px.verdict_reply(json.dumps({"action": "WATCH", "verdict": "Evet [E1]."}), "tr") is None
+    assert px.verdict_reply(_verdict("Evet [E1].", ["x"]), "tr") is None
+    assert px.verdict_reply("not json", "tr") is None
+
+
+def test_turn_b_sends_the_verdict_schema_and_validates_the_joined_text():
+    client = Script(_verdict("Evet, getiri düşüşten büyüktü [E1, E2].", "Getiri 12,5 oldu [E1]."))
+    text, problems = _judge(client, "B")
+    assert text == "Evet, getiri düşüşten büyüktü [E1, E2].\nGetiri 12,5 oldu [E1]."
+    assert problems == []
+    assert client.kwargs[0]["response_format"] == px.verdict_schema(ELIGIBLE)
+    assert client.seen[0][0]["content"] == px.judgement_prompt(ELIGIBLE, "tr", "B")
+
+
+def test_turn_b_rejects_an_empty_verdict_and_says_why():
+    client = Script(_verdict("", "Getiri 12,5 oldu [E1]."), _verdict("Evet [E1].", ""))
+    text, problems = _judge(client, "B")
+    assert text == "Evet [E1]."
+    assert problems == [[px.NOT_VERDICT]]
+
+
+def test_turn_b_still_rejects_a_number_outside_the_evidence():
+    bad = _verdict("Evet, getiri 98,7 oldu [E1].", "")
+    text, problems = _judge(Script(bad, bad), "B")
+    assert text is None and any("98" in p for p in problems[0])
+
+
+def test_turn_a_adds_the_disclaimer_the_model_left_out():
+    client = Script(_reply("Evet, getiri büyüktü [E1]."))
+    text, problems = _judge(client, "A")
+    assert (text, problems) == ("Evet, getiri büyüktü [E1].", [])
+    assert client.kwargs[0]["response_format"] == v.explanation_schema(ELIGIBLE)
+    assert client.seen[0][0]["content"] == px.judgement_prompt(ELIGIBLE, "tr", "A")
+
+
+def test_turn_without_judgement_is_unchanged():
+    client = Script(
+        _reply("Getiri 12,5 oldu [E1]."), _reply(f"Getiri 12,5 oldu [E1].\n{DISCLAIMER['tr']}")
+    )
+    text, problems = _judge(client, None)
+    assert text == "Getiri 12,5 oldu [E1]."
+    assert len(problems) == 1 and "disclaimer" in problems[0][0]
+    assert client.seen[0][0]["content"] == px._sub_prompt(ELIGIBLE, "tr")
+    assert client.kwargs[0]["response_format"] == v.explanation_schema(ELIGIBLE)
