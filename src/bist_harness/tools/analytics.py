@@ -256,13 +256,22 @@ def _stats(
         drawdown = close / close.cummax() - 1
         trough = drawdown.idxmin()
         peak = close.loc[:trough].idxmax()
+        # G-36: the first close back at the peak after the trough, inside the period
+        back = close.loc[trough:].iloc[1:]
+        back = back[back >= close.loc[peak]]
         out["max_drawdown"] = {
             "pct": _r(drawdown.min() * 100),
             "peak_date": _d(peak),
             "peak_close": _r(close.loc[peak]),
             "trough_date": _d(trough),
             "trough_close": _r(close.loc[trough]),
+            "recovery_date": _d(back.index[0]) if drawdown.min() < 0 and len(back) else None,
         }
+        # G-36: a risk measure, given with the drawdown only
+        returns = close.pct_change().dropna()
+        out["volatility_pct"] = (
+            _r(returns.std(ddof=1) * np.sqrt(252) * 100) if len(returns) > 1 else None
+        )
     if "RISE_FROM_LOW" in measures:
         low = close.idxmin()
         after = close.loc[low:]
@@ -302,10 +311,12 @@ def window_stats(
 ) -> dict:
     """Return, peak, trough, maximum drawdown, rise from the low, per ticker and period.
 
-    ``frames`` is ordered: the first ticker is the subject; ``compare_with`` tickers (also in
-    ``frames``) are compared with it."""
+    ``frames`` is ordered: the first ticker is the subject. With ``compare_with`` (tickers also
+    in ``frames``), every other ticker is compared with each of them (G-36); without it, the
+    subject is compared with the rest."""
     tickers = list(frames)
     others = [t for t in (compare_with or []) if t in frames and t != tickers[0]]
+    subjects = [t for t in tickers if t not in others] if others else tickers[:1]
     if not others and len(tickers) > 1:
         others = tickers[1:]
     results = []
@@ -328,18 +339,19 @@ def window_stats(
                     ],
                 }
             )
-        subject = next((r for r in rows if r["ticker"] == tickers[0]), None)
-        for other in others:
-            row = next((r for r in rows if r["ticker"] == other), None)
-            if subject is not None and row is not None:
-                excess.append(
-                    {
-                        "period": label,
-                        "ticker": tickers[0],
-                        "versus": other,
-                        "excess_pp": _r(subject["return_pct"] - row["return_pct"]),
-                    }
-                )
+        for name in subjects:
+            subject = next((r for r in rows if r["ticker"] == name), None)
+            for other in others:
+                row = next((r for r in rows if r["ticker"] == other), None)
+                if subject is not None and row is not None:
+                    excess.append(
+                        {
+                            "period": label,
+                            "ticker": name,
+                            "versus": other,
+                            "excess_pp": _r(subject["return_pct"] - row["return_pct"]),
+                        }
+                    )
     return {
         "results": results,
         "ranking": ranking,
@@ -350,7 +362,16 @@ def window_stats(
             "= period's lowest close to the highest close after it, in trading days (a rise or "
             "fall also gives RSI(14), %B and the volume / 20-day average volume on its low and "
             "high day, and the mean volume ratio over it); excess "
-            "= subject's return minus the other's, in percentage points."
+            "= a ticker's return minus the other's, in percentage points (with compare_with, "
+            "every other ticker against each compare_with ticker)."
+            + (
+                " With the maximum drawdown: recovery date = the first day after the trough, "
+                "inside the period, whose close is at or above the peak close (none if it did "
+                "not get back); volatility = sample standard deviation of the period's daily "
+                "close-to-close returns x sqrt(252) x 100, annualised, in percent."
+                if "MAX_DRAWDOWN" in measures
+                else ""
+            )
             + (
                 f" Best / worst window = the {window_days}-trading-day close-to-close span "
                 "inside the period with the highest / lowest return (first one on a tie)."

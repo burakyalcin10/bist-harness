@@ -600,3 +600,72 @@ def test_sma_100_series():
     assert np.isnan(frame["SMA_100"].iloc[98])
     expected = history["Close"].iloc[30:130].mean()
     assert frame["SMA_100"].iloc[129] == pytest.approx(expected)
+
+
+# --- G-36: excess for every ticker, the drawdown's recovery date, volatility ---------------
+def _three():
+    a = _flat_then([100, 104, 108, 112, 116, 120])  # +20 %
+    b = _flat_then([50, 52, 48, 51, 49, 50])  # 0 %
+    x = _flat_then([10, 10, 10.5, 10.5, 11, 11])  # +10 %
+    frames = {t: an.series_frame(f) for t, f in (("AAA", a), ("BBB", b), ("XU100", x))}
+    return frames, _period(a)
+
+
+def test_excess_for_every_ticker_against_the_benchmark():
+    frames, period = _three()
+    out = an.window_stats(frames, [period], ["RETURN"], compare_with=["XU100"])
+    assert [(r["ticker"], r["versus"], r["excess_pp"]) for r in out["excess"]] == [
+        ("AAA", "XU100", 10.0),
+        ("BBB", "XU100", -10.0),
+    ]
+
+
+def test_without_compare_with_the_first_ticker_stays_the_subject():
+    frames, period = _three()
+    out = an.window_stats(frames, [period], ["RETURN"])
+    assert [(r["ticker"], r["versus"]) for r in out["excess"]] == [
+        ("AAA", "BBB"),
+        ("AAA", "XU100"),
+    ]
+
+
+def test_recovery_date_and_volatility_with_max_drawdown():
+    frame = _flat_then([10, 12, 9, 11, 12.5, 12])
+    out = an.window_stats({"AAA": an.series_frame(frame)}, [_period(frame)], ["MAX_DRAWDOWN"])
+    row = out["results"][0]
+    assert row["max_drawdown"]["pct"] == -25.0
+    assert row["max_drawdown"]["recovery_date"] == str(frame.index[4].date())
+    returns = frame["Close"].pct_change().dropna()
+    assert row["volatility_pct"] == pytest.approx(returns.std(ddof=1) * 252**0.5 * 100, abs=0.01)
+    assert "252" in out["definition"]
+
+
+def test_volatility_comes_only_with_max_drawdown():
+    frame = _flat_then([10, 12, 9, 11, 12.5, 12])
+    out = an.window_stats({"AAA": an.series_frame(frame)}, [_period(frame)], ["RETURN"])
+    assert "volatility_pct" not in out["results"][0]
+
+
+def test_a_drawdown_that_never_recovers_has_no_recovery_date():
+    frame = _flat_then([10, 12, 9, 10, 11, 11.5])
+    out = an.window_stats({"AAA": an.series_frame(frame)}, [_period(frame)], ["MAX_DRAWDOWN"])
+    assert out["results"][0]["max_drawdown"]["recovery_date"] is None
+
+
+def test_a_period_that_never_fell_has_no_recovery_date():
+    frame = _flat_then([10, 11, 12, 13, 14, 15])
+    out = an.window_stats({"AAA": an.series_frame(frame)}, [_period(frame)], ["MAX_DRAWDOWN"])
+    assert out["results"][0]["max_drawdown"]["recovery_date"] is None
+
+
+def test_one_day_period_has_no_volatility():
+    import json
+
+    frame = _flat_then([10, 12, 9, 11, 12.5, 12])
+    out = an.window_stats(
+        {"AAA": an.series_frame(frame)}, [_period(frame, a=2, b=2)], ["MAX_DRAWDOWN"]
+    )
+    row = out["results"][0]
+    assert row["volatility_pct"] is None
+    assert row["max_drawdown"]["recovery_date"] is None
+    json.dumps(out, allow_nan=False)  # no NaN reaches the output

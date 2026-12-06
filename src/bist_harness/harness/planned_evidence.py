@@ -155,16 +155,41 @@ def _window_items(out: dict, lang: str) -> list[Item]:
                 items.append((f"{key}.{name}", point["close"], text))
         dd = row.get("max_drawdown")
         if dd:
+            back = dd.get("recovery_date")
+            if tr:
+                after = (
+                    f"; zirve kapanışına {back} tarihinde döndü"
+                    if back
+                    else "; dönem sonuna kadar zirve kapanışına dönmedi"
+                )
+            else:
+                after = (
+                    f"; it closed back at the peak on {back}"
+                    if back
+                    else "; it did not close back at the peak by the period's end"
+                )
+            if "recovery_date" not in dd:  # an output from before G-36
+                after = ""
             text = (
                 f"{t}, {label} döneminde en büyük düşüş (maksimum düşüş) {_pct(dd['pct'], lang)}: "
                 f"{dd['peak_date']} zirvesinden ({_num(dd['peak_close'], lang)}) "
-                f"{dd['trough_date']} dibine ({_num(dd['trough_close'], lang)})."
+                f"{dd['trough_date']} dibine ({_num(dd['trough_close'], lang)}){after}."
                 if tr
                 else f"{t}'s maximum drawdown in period {label} was {_pct(dd['pct'], lang)}, "
                 f"from the {dd['peak_date']} peak ({_num(dd['peak_close'], lang)}) to the "
-                f"{dd['trough_date']} trough ({_num(dd['trough_close'], lang)})."
+                f"{dd['trough_date']} trough ({_num(dd['trough_close'], lang)}){after}."
             )
             items.append((f"{key}.max_drawdown", dd["pct"], text))
+        if row.get("volatility_pct") is not None:
+            vol = _pct(row["volatility_pct"], lang)
+            text = (
+                f"{t}, {label} döneminde yıllıklandırılmış volatilite {vol} (günlük kapanış "
+                "getirilerinin standart sapmasından)."
+                if tr
+                else f"{t}'s annualised volatility in period {label} was {vol} (from the "
+                "standard deviation of the daily close-to-close returns)."
+            )
+            items.append((f"{key}.volatility_pct", row["volatility_pct"], text))
         for name in ("rise_from_low", "fall_from_high"):
             move = row.get(name)
             if not move:
@@ -243,7 +268,8 @@ def _window_items(out: dict, lang: str) -> list[Item]:
             else f"In period {row['period']}, {row['ticker']}'s return minus {row['versus']}'s "
             f"= {_num(row['excess_pp'], lang)} percentage points (excess return)."
         )
-        items.append((f"excess[{row['period']}|{row['versus']}]", row["excess_pp"], text))
+        key = f"excess[{row['period']}|{row['ticker']}|{row['versus']}]"
+        items.append((key, row["excess_pp"], text))
     return items
 
 

@@ -314,3 +314,78 @@ def test_indicator_summary_is_whole_when_every_indicator_is_asked():
         "hacmin",
     ):
         assert fragment in text
+
+
+# --- G-36: window_stats outputs added to the sentences only ---------------------------------
+def _dd_row(recovery):
+    return {
+        "ticker": "AAA",
+        "label": "p1",
+        "max_drawdown": {
+            "pct": -25.0,
+            "peak_date": "2024-01-02",
+            "peak_close": 12.0,
+            "trough_date": "2024-01-03",
+            "trough_close": 9.0,
+            "recovery_date": recovery,
+        },
+        "volatility_pct": 41.27,
+    }
+
+
+@pytest.mark.parametrize(
+    ("language", "back", "not_back"),
+    [
+        ("tr", "zirve kapanışına 2024-01-08 tarihinde döndü", "zirve kapanışına dönmedi"),
+        ("en", "closed back at the peak on 2024-01-08", "did not close back at the peak"),
+    ],
+)
+def test_the_drawdown_sentence_names_the_recovery(language, back, not_back):
+    (dd,) = [
+        i
+        for i in pe._window_items({"results": [_dd_row("2024-01-08")]}, language)
+        if i[0].endswith(".max_drawdown")
+    ]
+    assert back in dd[2]
+    (dd,) = [
+        i
+        for i in pe._window_items({"results": [_dd_row(None)]}, language)
+        if i[0].endswith(".max_drawdown")
+    ]
+    assert not_back in dd[2]
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_volatility_has_its_own_sentence(language):
+    items = pe._window_items({"results": [_dd_row(None)]}, language)
+    (vol,) = [i for i in items if i[0] == "results[AAA|p1].volatility_pct"]
+    assert vol[1] == 41.27 and pe._pct(41.27, language) in vol[2]
+    assert "252" not in vol[2]  # a sentence holds only the output's numbers
+
+
+def test_no_volatility_sentence_without_a_value():
+    row = {**_dd_row(None), "volatility_pct": None}
+    assert not [i for i in pe._window_items({"results": [row]}, "tr") if "volatility" in i[0]]
+
+
+def test_two_excess_items_against_one_benchmark_get_distinct_keys():
+    out = {
+        "excess": [
+            {"period": "p1", "ticker": "AAA", "versus": "XU100", "excess_pp": 10.0},
+            {"period": "p1", "ticker": "BBB", "versus": "XU100", "excess_pp": -10.0},
+        ]
+    }
+    keys = [key for key, _, _ in pe._window_items(out, "tr")]
+    assert keys == ["excess[p1|AAA|XU100]", "excess[p1|BBB|XU100]"]
+
+
+def test_window_stats_schema_text_is_unchanged():
+    """G-36 adds outputs only: the tool-calling prompt stays byte for byte (K-176)."""
+    import hashlib
+    import json
+
+    from bist_harness.tools.schemas import to_ollama_tools
+
+    tools = to_ollama_tools(("window_stats",), planned=True)
+    digest = hashlib.sha256(json.dumps(tools, sort_keys=True).encode()).hexdigest()
+    assert digest[:16] == "5da5d26e7c3d04c7"
