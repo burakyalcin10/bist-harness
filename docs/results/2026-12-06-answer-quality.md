@@ -258,3 +258,25 @@ koşu gürültüsünü de katıyor. Bu bulgu kararları şöyle etkiliyor:
   - G-38'de retler yeni turda.
 - **G-36:** +16'nın ne kadarının gerçek olduğunu ayırmak için G-36'dan önceki kod (`2a613c4`) aynı 20
   soruda, aynı sırayla bir kez daha koşuldu (kontrol). Sonuç aşağıda.
+
+### G-36 kontrolü
+
+- Kayıtlar: `runs/sprint10/ctl36/`.
+- Kod tabanla aynı. `2a613c4`'ün main'den tek farkı, kullanılmayan yargı varyantı kodu.
+
+| 20 sorunun toplamı | Taban (eski koşu) | Kontrol (`2a613c4`) | G-36 (`1ab3895`) |
+|---|---|---|---|
+| Sayı eşleşmesi | 146 | 147 | 162 |
+
+- **Kontrol ile taban:** kod aynı. Plan 7 soruda farklı çıktı (H05, N01, N09, N12, T02, T10, U06), ama
+  puan farkı yalnız N04'te 1. Koşu gürültüsü puanda küçük.
+- **G-36 ile kontrol:** +15. Yükselen sorular:
+  - H08 +2, N01 +3, N12 +2;
+  - T04 +2, T10 +1;
+  - U07 +2, U10 +3.
+
+  Kontrolün altına düşen soru yok. G-36'nın kazancı gerçek.
+- **Ret:** kontrolde toplam 18 (tabanla aynı), G-36'da 21. N09'un ret sayısı aynı kodla bile 4 ve 5
+  çıkıyor; G-36'da 8. G-36'ya yazılan yeni retlerin bir kısmı bu gürültü.
+- **Kural:** bundan sonraki adımlar (G-40, G-39) önceki kodla aynı sırada art arda koşulur. Değişiklik
+  bu kontrolle karşılaştırılır.
