@@ -84,12 +84,16 @@ SPLIT_LEVELS = ("SMA_20", "SMA_50", "SMA_100", "SMA_200", "BB_MIDDLE")
 _SPLIT = {
     "type": "object",
     "description": (
-        "Optional: split the events into two groups by whether another ticker closed above "
-        'a moving average on the event day, e.g. {"ticker": "XU100", "close_above": '
-        '"SMA_200"} for the market above or below its 200-day average.'
+        "Optional: split the events into two groups by whether a ticker closed above a moving "
+        "average on the event day: the scanned stock itself (above or below its own 200-day "
+        "average) or another ticker such as XU100 (the market above or below its 200-day "
+        "average)."
     ),
     "properties": {
-        "ticker": {"type": "string", "description": "Ticker or index, e.g. XU100."},
+        "ticker": {
+            "type": "string",
+            "description": "The scanned stock itself, or another ticker or index.",
+        },
         "close_above": {"type": "string", "enum": list(SPLIT_LEVELS)},
     },
     "required": ["ticker", "close_above"],

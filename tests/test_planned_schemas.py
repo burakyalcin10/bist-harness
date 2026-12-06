@@ -280,3 +280,17 @@ def test_window_stats_description_does_not_list_the_move_indicators():
     description = spec["function"]["description"]
     assert "RSI" not in description and "%B" not in description
     assert "volume ratio" not in description
+
+
+def test_split_description_names_the_stock_itself_and_the_market():
+    """G-39: set 7 X02 split a stock's regime by XU100, the schema's only example; the
+    example now names the scanned stock itself and the market, and no stock code to copy."""
+    import re
+
+    from bist_harness.harness.planned import known_symbol
+
+    split = PLANNED_SCHEMAS["scan_events"]["parameters"]["properties"]["split"]
+    text = " ".join([split["description"], split["properties"]["ticker"]["description"]])
+    assert "itself" in split["description"] and "XU100" in split["description"]
+    codes = {w for w in re.findall(r"\b[A-Z][A-Z0-9]{2,5}\b", text) if known_symbol(w)}
+    assert codes == {"XU100"}
