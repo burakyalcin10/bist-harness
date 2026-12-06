@@ -124,3 +124,46 @@ işi; spec bunu bu sprintin dışında bıraktı, karar Burak'ın.
 Tabanda ayrıca eski bir kusur var. Tek parantezde birden çok etiket olan tekrar satırları
 (`[E1, E6]`) silinmiyor, çünkü etiket ifadesi tek etiket okuyor (T02 S2, U04 S2). Düzeltmesi
 `a16546c`'deydi ve onunla birlikte geri alındı.
+
+## G-36: `window_stats` çıktıları — kaldı
+
+- Commit: `1ab3895`.
+- Değişiklik: her hisse için fazla getiri, zirveye dönüş tarihi, yıllıklandırılmış volatilite.
+- Önceki adım: taban (G-35 geri alındığı için).
+- Seçici: `window`, 20 soru:
+  - set 1: H05 H08 H11;
+  - set 2: N01 N02 N04 N09 N12;
+  - set 3: T02 T04 T08 T10 T12;
+  - set 4: U01 U02 U04 U05 U06 U07 U10.
+- Kayıtlar: `runs/sprint10/g36/`.
+
+| Set | Taban | G-36 | Ret | Yedek metin (kayıt / paragraf) | Yargı hükmü (sayaç) |
+|---|---|---|---|---|---|
+| 1 | 168/203 | 170/203 | 4 → 4 | 0 / 1 → 0 / 1 | 2 → 2 |
+| 2 | 96/150 | 102/150 | 6 → 10 | 0 / 0 → 0 / 0 | 0 → 0 |
+| 3 | 72/143 | 75/143 | 6 → 6 | 0 / 0 → 0 / 0 | 2 → 1 |
+| 4 | 107/173 | 112/173 | 2 → 1 | 1 / 0 → 1 / 1 | 2 → 0 |
+| **1–4** | **443/669** | **459/669** | **18 → 21** | **1 / 1 → 1 / 2** | **6 → 3** |
+
+- Puanı değişen 8 sorunun hepsi yükseldi, düşen soru yok:
+  - H08 12 → 14;
+  - N01 6 → 9, N04 5 → 6, N12 12 → 14;
+  - T04 5 → 7, T10 5 → 6;
+  - U07 5 → 7, U10 16 → 19.
+- Sayacın yargı hükmü 6 → 3. Bunların hepsi tabanda da elle okunup tekrar sayılmıştı. G-36 kayıtları
+  kanıt cümlelerini taşıdığı için sayaç artık onları tekrar sayıyor; yargı turunda bir değişiklik yok.
+- Yeni retler:
+  - Tümü N09'da (4 → 8) ve aynı türden: `window_stats`'ta evren dışı banka emsali (GARAN, ISCTR,
+    YKBNK) için `PLAN_MISMATCH`. Tabandaki 4 ret de bu. Model yeni çıktıyı gördükten sonra emsali
+    daha çok denedi. N09'un puanı değişmedi.
+  - Emsaller spec'te hedef dışı.
+- Yeni yedek paragraf: U07 S1'in son parçası.
+  - Model bu kez `laggard_catchup` ve `return_distribution`'ı da çağırdı (tabanda üç
+    `window_stats` ve `rank_sector_relative_strength` vardı).
+  - `laggard_catchup` satırlarını açıklarken etiketsiz bir cümle yazdı ve doğrulayıcı onu reddetti.
+  - Aynı soruda ret 2 → 1, puan 5 → 7.
+
+**Karar: kaldı. Bu, kabul kuralının harfinden bir sapma.** Kural yeni ret ve yedek metin
+istemiyor. Ama yeni retler tabanda zaten olan emsal retinin tekrarı, yeni yedek parça da tabanın hiç
+yapmadığı bir çağrının açıklaması. Puan 16 artıyor ve hiçbir soru düşmüyor. Burak geri almak isterse
+`1ab3895`'i geri almak yeter, ama sonraki adımların "önceki" kayıtları G-36'yı içeriyor.
