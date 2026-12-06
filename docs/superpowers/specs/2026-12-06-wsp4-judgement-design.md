@@ -2,7 +2,7 @@
 
 CSE-481 Mühendislik Ekonomisi — yalnız eğitim amaçlıdır, yatırım tavsiyesi değildir.
 
-Durum: taslak, Burak'ın onayını bekliyor. Onaydan sonra plan
+Durum: Burak onayladı (6 Aralık). Plan
 (`docs/superpowers/plans/2026-12-06-wsp4.md`) ve ön kayıt (`docs/wsp4-preregistration.md`)
 yazılır. Ön kayıt, set 8'in herhangi bir koşusundan önce commit'lenir.
 
