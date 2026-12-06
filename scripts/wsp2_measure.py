@@ -7,7 +7,8 @@ Runs on the GPU machine (train group):
 
 Loads the merged model 4-bit (``forward.KEEP_BF16`` kept bf16), generates every prompt
 greedily in batches, and scores the replies with ``conditions.condition_review`` on the
-snapshot the harness reads. Writes ``<out>.outputs.jsonl`` and ``<out>.json`` (the review,
+snapshot the harness reads (``--review incomplete``: ``incomplete.incomplete_review``, WSP-3).
+Writes ``<out>.outputs.jsonl`` and ``<out>.json`` (the review,
 peak VRAM, seconds). Not a budgeted session pass: no ``practice.Session``.
 """
 
@@ -19,6 +20,19 @@ import time
 from pathlib import Path
 
 
+def review_function(name: str):
+    """The detector of ``--review``: WSP-2 condition defects or WSP-3 incomplete conditions."""
+    if name == "conditions":
+        from bist_harness.wsp.conditions import condition_review
+
+        return condition_review
+    if name == "incomplete":
+        from bist_harness.wsp.incomplete import incomplete_review
+
+        return incomplete_review
+    raise ValueError(f"unknown review {name!r}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
@@ -28,12 +42,13 @@ def main(argv=None) -> int:
     parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--max-new-tokens", type=int, default=384)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--review", choices=("conditions", "incomplete"), default="conditions")
     args = parser.parse_args(argv)
 
     import torch
     from safetensors.torch import load_file
 
-    from bist_harness.wsp.conditions import condition_review, harness_frames
+    from bist_harness.wsp.conditions import harness_frames
     from bist_harness.wsp.forward import Model
     from bist_harness.wsp.planned_prompts import prompt_from_dict
 
@@ -50,7 +65,7 @@ def main(argv=None) -> int:
             outputs += model.generate(
                 prompts[first : first + args.batch], max_new_tokens=args.max_new_tokens
             )
-    review = condition_review(prompts, outputs, harness_frames)
+    review = review_function(args.review)(prompts, outputs, harness_frames)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.with_suffix(".outputs.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
@@ -63,6 +78,7 @@ def main(argv=None) -> int:
         "model": str(args.model),
         "edits": args.edits,
         "prompts": args.prompts,
+        "review_kind": args.review,
         "review": review.to_dict(),
         "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
         "load_seconds": round(loaded),

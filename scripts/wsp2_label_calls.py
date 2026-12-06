@@ -19,7 +19,8 @@ from pathlib import Path
 from bist_harness.wsp.conditions import _call_defects, _Unevaluable, harness_frames
 
 # Every planned-path run of dev and sets 1-4 (several harness versions: more calls to label).
-EXCLUDED = ("legacy", "unavailable", "exp_", "heldout5")
+# heldout5-8 are measurement sets (WSP-2, WSP-3) and never enter practice.
+EXCLUDED = ("legacy", "unavailable", "exp_", "heldout5", "heldout6", "heldout7", "heldout8")
 
 
 def practice_files() -> list[str]:
