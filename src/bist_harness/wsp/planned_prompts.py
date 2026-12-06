@@ -96,7 +96,9 @@ def planned_turn_prompts(
             if not subs:
                 out.skipped["no_turn"] += 1
                 continue
-            system = pd.planned_state_prompt(state, today=today, data_end=data_end)
+            system = pd.planned_state_prompt(
+                state, today=today, data_end=data_end, ranges=bool(found)
+            )
             tools = to_ollama_tools(pd.PLANNED_STATE_TOOLS[state], planned=True)
             original = [c for c in record.get("model_calls") or [] if c.get("state") == state]
             for sub in subs:
