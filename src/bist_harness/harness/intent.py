@@ -424,27 +424,19 @@ _CUE_AFTER = re.compile(
 )
 
 
-# At most this many words between two dates for them to be read as one written range
-# ("2025-06-12 until 2024-11-05", "2025-08-29 down to 2024-02-01", "2025-06-12'den 2024-11-05'e").
-_RANGE_GAP_WORDS = 2
-
-
 def _scan_dates(question: str, *, years: bool) -> tuple[list[list[str]], set[str]]:
-    in_text, raw, _, _ = _scan_cued(question, years=years)
+    in_text, raw, _ = _scan_cued(question, years=years)
     return in_text, raw
 
 
-def _scan_cued(
-    question: str, *, years: bool
-) -> tuple[list[list[str]], set[str], list[bool], list[bool]]:
+def _scan_cued(question: str, *, years: bool) -> tuple[list[list[str]], set[str], list[bool]]:
     """Dates of a question, one list of ISO dates per match, in text order.
 
     A match that names a period (a month) lists its first and last day. Each match leaves a
     marker word in the text, so the markers keep the order of the question across forms.
     ``years`` adds the bounds of a year named alone, which have no place in a written order.
-    Also returns the raw spelling of numeric ISO dates, for each match whether an
-    "as of" / "since" cue is attached to it, and whether it follows the previous match with
-    at most ``_RANGE_GAP_WORDS`` words between them (so the two can be a written range).
+    Also returns the raw spelling of numeric ISO dates, and for each match whether an
+    "as of" / "since" cue is attached to it.
     """
     matches: list[list[str]] = []
     raw: set[str] = set()
@@ -485,14 +477,11 @@ def _scan_cued(
     cues = {int(m[1]) for m in _CUE_BEFORE.finditer(folded)}
     cues |= {int(m[1]) for m in _CUE_AFTER.finditer(folded)}
     cued = [n in cues for n in order]
-    gaps = re.split(r"qzq\d+qzq", folded)[1:-1]
-    joined = [False] + [len(gap.split()) <= _RANGE_GAP_WORDS for gap in gaps]
     if years:
         for year in _YEAR.findall(folded):
             in_text.append([f"{year}-{bound}" for bound in _YEAR_BOUNDS])
             cued.append(False)
-            joined.append(False)
-    return in_text, raw, cued, joined
+    return in_text, raw, cued
 
 
 def named_dates(question: str) -> set[str]:
@@ -514,18 +503,19 @@ def named_dates_in_order(question: str) -> list[str]:
 def written_range_reversed(question: str) -> bool:
     """The question writes two dates as a range in descending order ("from 2025-09-30 to
     2024-03-01"). The start of the first is compared with the *last* day of the second, so
-    "from 2025-03-20 to the end of March 2025" is in order. Only two dates written next to
-    each other (at most ``_RANGE_GAP_WORDS`` words apart) are a range: the end of one part of
-    a question and the start of a later range are not (K-174). A date with an "as of" or
-    "since" cue ("as of D1 ... since D2", "D1 itibarıyla D2'den bu yana") is a reference
-    point, not a range end: such a pair is never judged reversed."""
-    in_text, _, cued, joined = _scan_cued(question, years=False)
-    for k in range(1, len(in_text)):
-        if not joined[k] or cued[k - 1] or cued[k]:
-            continue
-        if in_text[k - 1][0] > in_text[k][-1]:
-            return True
-    return False
+    "from 2025-03-20 to the end of March 2025" is in order. A date with an "as of" or "since"
+    cue ("as of D1 ... since D2", "D1 itibarıyla D2'den bu yana") is a reference point, not a
+    range end: such a question is never judged reversed."""
+    in_text, _, cued = _scan_cued(question, years=False)
+    seen: set[str] = set()
+    items = []
+    for dates, flag in zip(in_text, cued, strict=True):
+        if dates[0] not in seen:
+            seen.add(dates[0])
+            items.append((dates, flag))
+    if len(items) < 2 or items[0][1] or items[1][1]:
+        return False
+    return items[0][0][0] > items[1][0][-1]
 
 
 def _company_names() -> dict[str, tuple[str, ...]]:

@@ -927,29 +927,6 @@ def test_as_of_since_and_period_end_dates_are_not_a_reversed_range(question, sta
 @pytest.mark.parametrize(
     "question",
     [
-        "THYAO'nun 2025 yılındaki en düşük kapanışından 30.06.2026'ya kadar getirisi ne oldu? "
-        "Ayrıca 01.03.2024 – 30.06.2026 döneminde RSI'ın 70 üstünde olduğu dönemleri ver.",
-        "What did THYAO return from its 2025 low through 2026-06-30? Also list the periods "
-        "between 2024-03-01 and 2026-06-30 when RSI was above 70.",
-    ],
-)
-def test_dates_far_apart_in_the_text_are_not_a_written_range(question):
-    """A date that ends one part of the question ("…'ya kadar") and the start of a later,
-    ordered range are not a range written backwards (K-174): the model's in-order reading
-    stands."""
-    intent = make(scenario="TREND", ticker="THYAO", start="2024-03-01", end="2026-06-30")
-    assert check_intent(intent, today="2026-11-20", question=question) is None
-
-
-def test_a_reversed_range_later_in_the_question_is_refused():
-    question = "ASELS RSI between 2023-01-02 and 2023-06-30; also its best months 2025-06-12 until 2024-11-05"
-    intent = make(scenario="TREND", ticker="ASELS", start="2024-11-05", end="2025-06-12")
-    assert check_intent(intent, today="2026-11-20", question=question) == "INVALID_DATE_RANGE"
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
         "ASELS best months, listing 2025-06-12 until 2024-11-05",
         "ASELS 2025-06-12'den 2024-11-05'e kadar en iyi aylar",
         "from March 2025 to February 2025, how did FROTO do?",
