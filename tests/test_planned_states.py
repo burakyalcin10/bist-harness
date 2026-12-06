@@ -456,3 +456,32 @@ def test_no_duplicate_question_without_a_second_attempt():
     )
     assert detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
     assert "duplicates_asked" not in detail and len(client.seen) == 2
+
+
+def test_a_re_asked_turn_with_no_call_keeps_its_first_call():
+    """Set 1-4 (G-40 measurement): asked about a legitimate share, the 9B made no call
+    instead of repeating it (N03 S3 lost the event lines it asked for); the first reply,
+    the model's own reading, stays linked."""
+    detail, client, ran = _condition_state(
+        "RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        Plan((EV1, EV2)),
+        _reply(("scan_events", SCAN)),
+        _reply(("scan_events", SCAN)),
+        _reply(),  # no call after the note
+    )
+    assert ran == [SCAN]
+    assert detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
+    assert detail["no_call"] == [] and detail["duplicates_asked"] == ["S2"]
+
+
+def test_a_re_asked_turn_whose_new_call_is_rejected_keeps_its_first_call():
+    detail, _, ran = _condition_state(
+        "RUN_PATTERN_AND_REVERSAL_ANALYSIS",
+        Plan((EV1, EV2)),
+        _reply(("scan_events", SCAN)),
+        _reply(("scan_events", SCAN)),
+        _reply(("scan_events", dict(OTHER, ticker="KCHOL"))),  # outside the plan
+    )
+    assert ran == [SCAN]
+    assert detail["subquestion_calls"] == {"S1": [1], "S2": [1]}
+    assert detail["failed"] == [] and detail["rejected"] == 1

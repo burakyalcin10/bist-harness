@@ -84,7 +84,15 @@ def _keep_evidence(kept: dict):
 
 
 def _brief(detail: dict) -> dict:
-    keys = ("subquestion_calls", "no_call", "failed", "rejected", "topped_up", "reason")
+    keys = (
+        "subquestion_calls",
+        "no_call",
+        "failed",
+        "rejected",
+        "topped_up",
+        "duplicates_asked",
+        "reason",
+    )
     return {k: detail[k] for k in keys if k in detail}
 
 

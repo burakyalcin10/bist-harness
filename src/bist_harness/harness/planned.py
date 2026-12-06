@@ -403,6 +403,7 @@ def run_planned_state(
             {"role": "user", "content": _turn_text(question, sub, found_ranges(analysis))},
         ]
         linked: list[int] = []
+        repeat_of: list[int] = []  # G-40: the first reply's links while it is asked again
         for attempt in range(max_attempts):
             attempts += 1
             result = client.chat(
@@ -423,7 +424,8 @@ def run_planned_state(
                 rejected += 1
                 errors.append(message)
             elif not result.tool_calls:
-                no_call.append(sub.id)
+                if not repeat_of:
+                    no_call.append(sub.id)
                 break
             for proposal in result.tool_calls if not result.malformed_tool_call else ():
                 arguments = _clean(dict(proposal.arguments))
@@ -468,7 +470,7 @@ def run_planned_state(
                 and set(linked) <= shared
             ):
                 duplicates_asked.append(sub.id)
-                linked = []
+                repeat_of, linked = linked, []
                 messages = [
                     *messages,
                     {
@@ -511,8 +513,12 @@ def run_planned_state(
                     {"role": "user", "content": "Rejected: " + " ".join(errors)},
                 ]
         else:
-            if not linked:
+            if not linked and not repeat_of:
                 failed.append(sub.id)
+        if not linked:
+            # G-40: asked again, the model offered no other valid call (the 9B answers
+            # "the same call" with no call): its first reading stays linked
+            linked = repeat_of
         if linked:
             links[sub.id] = linked
     topped_up: list[str] = []

@@ -201,3 +201,9 @@ def test_the_eval_record_keeps_the_committed_evidence_sentences():
         N(label=None, sentence="Üç.", committed=True),
     ]
     assert eval_mod.evidence_map(evidence) == {"E1": "Bir."}
+
+
+def test_the_trail_brief_keeps_the_re_asked_sub_questions():
+    """G-40: the record lists the sub-questions asked again about a repeated call."""
+    brief = eval_mod._brief({"subquestion_calls": {"S1": [1]}, "duplicates_asked": ["S2"], "x": 1})
+    assert brief == {"subquestion_calls": {"S1": [1]}, "duplicates_asked": ["S2"]}
