@@ -73,8 +73,7 @@ LABEL_REST = {
     "tr": "Diğer {n} kontrol kanıtı satırı kayıtta: {labels}.",
     "en": "{n} more control evidence lines are in the record: {labels}.",
 }
-# one label or several in one bracket ("[E1]", "[E1, E6]"), at the end of a line
-_CITES = re.compile(r"(\s*\[E\d+(?:,\s*E\d+)*\][,;]?)+\s*$")
+_CITES = re.compile(r"(\s*\[E\d+\][,;]?)+\s*$")
 _CITE = re.compile(r"\[E\d+\]")
 
 
@@ -127,12 +126,6 @@ NOT_VERDICT = (
     "the reply is not a JSON object with a string action, a non-empty string verdict and "
     "string reasons"
 )
-QUESTION_VERDICT = (
-    "the verdict is a question; answer it instead: yes or no, which one, the same or not, or "
-    "which evidence is missing"
-)
-# The probe (set 1-4, 6 Dec) chose B: A gave no verdict that was not a copy (K-179, G-35).
-JUDGEMENT_VARIANT = "B"
 
 
 def judgement_prompt(eligible: Sequence[str], language: str, variant: str) -> str:
@@ -216,7 +209,7 @@ def _turn(
         {"role": "user", "content": v._user_prompt(ask, committed)},
     ]
     problems: list[list[str]] = []
-    for attempt in (1, 2):
+    for _ in (1, 2):
         result = client.chat(
             messages,
             response_format=schema,
@@ -236,15 +229,6 @@ def _turn(
             body, _ = v._strip_line(text, DISCLAIMER[language])
             if body.strip().startswith(NOT_COMPUTED[language]):
                 return NOT_COMPUTED[language], problems
-            lines = [line for line in body.splitlines() if line.strip()]
-            if judgement is not None and attempt == 1 and lines and _is_question(lines[0]):
-                problems.append([QUESTION_VERDICT])
-                messages = [
-                    *messages,
-                    {"role": "assistant", "content": result.content},
-                    {"role": "user", "content": f"Rejected: {QUESTION_VERDICT}."},
-                ]
-                continue
             found = v.validate_explanation(
                 text,
                 action=action,
@@ -274,61 +258,22 @@ def _sentences(evidence: Sequence[Evidence], labels: Sequence[str]) -> list[str]
     return [f"{label}: {by_label[label].sentence}" for label in labels if label in by_label]
 
 
-# A line about one day, one event or one trade (``episodes[2022-01-10]``, ``values[...]``,
-# a divergence pivot): detail that a judgement over the summaries does not need first.
-_DETAIL = re.compile(r"\[\d{4}-\d{2}-\d{2}|^checked\[")
-
-
-def _tier(item: Evidence | None) -> int:
-    if item is None:
-        return 0
-    if item.field == "definition":
-        return 1
-    return 2 if _DETAIL.search(item.field) else 0
-
-
-def _judgement_labels(
-    plan: Plan,
-    groups: dict[str, list[str]],
-    sub: SubQuestion,
-    evidence: Sequence[Evidence] = (),
-) -> list[str]:
+def _judgement_labels(plan: Plan, groups: dict[str, list[str]], sub: SubQuestion) -> list[str]:
     """The other groups' lines in turn (each group's first line, then each second line...),
-    at most ``CHUNK_LINES``. With the evidence, every group's summary lines come first, then
-    the tool definitions, then the per-day lines (G-35: the probe's N03 S4 saw one period's
-    events and not the other period's summary), and a sentence is taken once."""
-    by_label = {e.label: e for e in evidence}
-    others = [
+    at most ``CHUNK_LINES``: a group leads with its summary lines."""
+    queues = [
         list(groups.get(other.id, []))
         for other in plan.subquestions
         if other.id != sub.id and other.kind != "JUDGEMENT"
     ]
     labels: list[str] = []
-    seen: set[str] = set()
-    for tier in (0, 1, 2):
-        queues = [[label for label in q if _tier(by_label.get(label)) == tier] for q in others]
-        while any(queues) and len(labels) < CHUNK_LINES:
-            for queue in queues:
-                while queue and len(labels) < CHUNK_LINES:
-                    label = queue.pop(0)
-                    item = by_label.get(label)
-                    sentence = item.sentence if item else label
-                    if label in labels or sentence in seen:
-                        continue
+    while any(queues) and len(labels) < CHUNK_LINES:
+        for queue in queues:
+            if queue and len(labels) < CHUNK_LINES:
+                label = queue.pop(0)
+                if label not in labels:
                     labels.append(label)
-                    seen.add(sentence)
-                    break
     return labels
-
-
-def _is_question(line: str) -> bool:
-    return _CITES.sub("", line).strip().endswith("?")
-
-
-def _drop_questions(text: str) -> str:
-    """A judgement reply without the lines that are questions (the model's copy of the
-    question it was asked; G-35 probe)."""
-    return "\n".join(line for line in text.splitlines() if not _is_question(line)).strip()
 
 
 def _new_labels(
@@ -425,7 +370,7 @@ def planned_explanation(
             paragraphs.append(sub.id)  # the label turn's text, filled in below
             continue
         if sub.kind == "JUDGEMENT":
-            labels = _judgement_labels(plan, groups, sub, evidence)
+            labels = _judgement_labels(plan, groups, sub)
         else:
             labels = groups.get(sub.id, [])
         if not labels:
@@ -450,7 +395,6 @@ def planned_explanation(
                 language=language,
                 question=analysis.question,
                 scenario=scenario,
-                judgement=JUDGEMENT_VARIANT if sub.kind == "JUDGEMENT" else None,
             )
             attempts += len(found) + (0 if text is None else 1)
             problems += [[f"{sub.id}: {p}" for p in rejected] for rejected in found]
@@ -458,7 +402,7 @@ def planned_explanation(
                 parts.append("\n".join([FALLBACK_HEAD[language], *_sentences(evidence, chunk)]))
             elif text != NOT_COMPUTED[language]:
                 if sub.kind == "JUDGEMENT":
-                    text, earlier = _drop_restated(_drop_questions(text), shown)
+                    text, earlier = _drop_restated(text, shown)
                     text = text or JUDGEMENT_COPIED[language].format(sub=named(earlier))
                 parts.append(text)
             else:

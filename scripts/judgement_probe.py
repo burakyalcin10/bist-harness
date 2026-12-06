@@ -60,8 +60,6 @@ def is_verdict(text: str | None, language: str, sentences: set[str]) -> bool:
     if px.JUDGEMENT_COPIED[language].split("{")[0] in body:
         return False
     lines = [_LABELS.sub("", line).strip() for line in body.splitlines() if line.strip()]
-    if px._is_question(lines[0]):
-        return False  # the ask echoed back answers nothing
     return not all(line in sentences for line in lines)
 
 
@@ -146,7 +144,7 @@ def run(inputs: Path, variant: str, out: Path, model: str | None) -> dict:
         for sub in plan.subquestions:
             if sub.kind != "JUDGEMENT" or sub.unanswerable:
                 continue
-            labels = px._judgement_labels(plan, groups, sub, evidence)
+            labels = px._judgement_labels(plan, groups, sub)
             if not labels:
                 continue  # the harness writes the not-computed line without a turn
             raw, problems = px._turn(
@@ -163,7 +161,7 @@ def run(inputs: Path, variant: str, out: Path, model: str | None) -> dict:
             text = raw
             if raw is not None and raw != px.NOT_COMPUTED[language]:
                 shown = shown_before(plan, groups, sentence_of, sub.id)
-                text, earlier = px._drop_restated(px._drop_questions(raw), shown)
+                text, earlier = px._drop_restated(raw, shown)
                 text = text or px.JUDGEMENT_COPIED[language].format(sub=", ".join(earlier))
             rows.append(
                 {

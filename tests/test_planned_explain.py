@@ -45,27 +45,10 @@ def _reply(text, action="INVESTIGATE"):
     return json.dumps({"action": action, "explanation": text})
 
 
-def _wants_verdict(messages) -> bool:
-    return '"verdict": <text>' in messages[0]["content"]
-
-
-def _judgement_reply(text):
-    """A judgement turn's reply in the shape of ``px.JUDGEMENT_VARIANT``: in "B" the first
-    line is the verdict and the rest the reasons."""
-    if px.JUDGEMENT_VARIANT != "B":
-        return _reply(text)
-    first, _, rest = text.partition("\n")
-    return json.dumps({"action": "INVESTIGATE", "verdict": first, "reasons": rest})
-
-
 def _cite_first(messages):
     """A valid reply: one sentence citing the first evidence item it was given."""
     label = messages[1]["content"].split("Evidence:\n", 1)[1].split(":", 1)[0]
-    text = f"Kanıt bunu gösteriyor [{label}].\n{DISCLAIMER['tr']}"
-    if _wants_verdict(messages):
-        first, _, rest = text.partition("\n")
-        return json.dumps({"action": "INVESTIGATE", "verdict": first, "reasons": rest})
-    return _reply(text)
+    return _reply(f"Kanıt bunu gösteriyor [{label}].\n{DISCLAIMER['tr']}")
 
 
 def _run(*replies, plan=None):
@@ -278,40 +261,16 @@ def test_a_partly_shown_group_gets_only_its_new_sentences_and_a_pointer():
 def test_a_judgement_that_only_restates_shown_sentences_says_so():
     first = _lines("ASELS", 3)
     copy = "\n".join(f"{e.sentence} [{e.label}]" for e in first)
-    client = Script(_cite_first, _judgement_reply(f"{copy}\n{DISCLAIMER['tr']}"))
+    client = Script(_cite_first, _reply(f"{copy}\n{DISCLAIMER['tr']}"))
     out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
     s3 = out.text.split("\n\n")[1]
     assert s3 == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S1")
 
 
-def test_a_judgement_turn_uses_the_judgement_variant():
-    """G-35: only the JUDGEMENT sub-question's turn gets the verdict prompt (and, in "B",
-    the verdict schema); the other turns are as before."""
-    first = _lines("ASELS", 3)
-    client = Script(_cite_first, _cite_first)
-    _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
-    s1_system, s3_system = (messages[0]["content"] for messages in client.seen)
-    assert "asks for a judgement" in s3_system and "asks for a judgement" not in s1_system
-    assert s3_system.endswith(
-        px.judgement_prompt(["X"], "tr", px.JUDGEMENT_VARIANT).split("\n")[-1]
-    )
-    required = client.kwargs[1]["response_format"]["required"]
-    assert ("verdict" in required) == (px.JUDGEMENT_VARIANT == "B")
-    assert "verdict" not in client.kwargs[0]["response_format"]["required"]
-
-
-def test_a_verdict_that_restates_a_shown_line_counts_as_copied():
-    first = _lines("ASELS", 3)
-    reply = f"{first[0].sentence} [E1]\n{first[1].sentence} [E2]"
-    client = Script(_cite_first, _judgement_reply(reply))
-    out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
-    assert out.text.split("\n\n")[1] == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S1")
-
-
 def test_a_judgement_keeps_its_own_sentences_and_drops_the_copies():
     first = _lines("ASELS", 3)
     reply = f"{first[0].sentence} [E1]\nKanıt bunu gösteriyor [E2].\n{DISCLAIMER['tr']}"
-    client = Script(_cite_first, _judgement_reply(reply))
+    client = Script(_cite_first, _reply(reply))
     out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
     assert out.text.split("\n\n")[1] == "S3: Kanıt bunu gösteriyor [E2]."
 
@@ -452,58 +411,3 @@ def test_turn_without_judgement_is_unchanged():
     assert len(problems) == 1 and "disclaimer" in problems[0][0]
     assert client.seen[0][0]["content"] == px._sub_prompt(ELIGIBLE, "tr")
     assert client.kwargs[0]["response_format"] == v.explanation_schema(ELIGIBLE)
-
-
-# --- the judgement turn's window and a question given as the verdict (G-35, probe) ---------
-def _item(label, field, sentence=None):
-    return Evidence(label, "scan_events", "r", field, None, sentence or f"{label} cümlesi.", True)
-
-
-def test_the_judgement_window_takes_every_groups_summaries_before_details():
-    """The probe's N03 S4: period a's 17 event lines filled the window before period b's
-    summary; a judgement compares the summaries, so per-day lines come last."""
-    s1 = [_item("E1", "periods[a].event_days"), _item("E2", "periods[a].episodes[2022-01-10]")]
-    s4 = [
-        _item("E3", "periods[a].horizon[5].mean_pct"),
-        *(_item(f"E{10 + i}", f"periods[a].episodes[2022-02-{10 + i}]") for i in range(12)),
-        _item("E4", "periods[b].event_days"),
-        _item("E5", "periods[b].horizon[5].mean_pct"),
-        _item("E6", "definition"),
-    ]
-    evidence = s1 + s4
-    groups = {"S1": [e.label for e in s1], "S4": [e.label for e in s4]}
-    labels = px._judgement_labels(Plan((S1, S4, S3)), groups, S3, evidence)
-    assert labels[:6] == ["E1", "E3", "E4", "E5", "E6", "E2"]
-    assert len(labels) == px.CHUNK_LINES
-
-
-def test_the_judgement_window_skips_a_sentence_it_already_has():
-    a = [_item("E1", "x", "Aynı cümle."), _item("E2", "y", "Başka cümle.")]
-    b = [_item("E7", "x", "Aynı cümle."), _item("E8", "z", "Üçüncü cümle.")]
-    groups = {"S1": ["E1", "E2"], "S4": ["E7", "E8"]}
-    labels = px._judgement_labels(Plan((S1, S4, S3)), groups, S3, a + b)
-    assert labels == ["E1", "E8", "E2"]
-
-
-def test_a_question_given_as_the_verdict_is_asked_again():
-    """The probe: the fine-tuned model often copies the question into the verdict field."""
-    echo = _verdict("Getiri düşüşten büyük müydü? [E1, E2]", "")
-    client = Script(echo, _verdict("Evet, getiri büyüktü [E1].", ""))
-    text, problems = _judge(client, "B")
-    assert text == "Evet, getiri büyüktü [E1]."
-    assert problems == [[px.QUESTION_VERDICT]]
-
-
-def test_a_second_question_is_dropped_from_the_judgement_paragraph():
-    first = _lines("ASELS", 3)
-    echo = _judgement_reply(f"Yorum nedir? [E1]\n{first[0].sentence} [E1]")
-    client = Script(_cite_first, echo, echo)
-    out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
-    assert out.text.split("\n\n")[1] == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S1")
-
-
-def test_a_restated_line_with_several_labels_in_one_bracket_is_dropped():
-    """Base T02 S2 and U04 S2 kept "... [E1, E6]" lines: the label pattern read one label."""
-    shown = {"AAA getirisi 1,5 oldu.": "S1"}
-    text, earlier = px._drop_restated("AAA getirisi 1,5 oldu. [E1, E6]\nKendi okuması [E2].", shown)
-    assert (text, earlier) == ("Kendi okuması [E2].", ["S1"])
