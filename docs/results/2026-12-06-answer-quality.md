@@ -53,3 +53,74 @@ bölünme düzeltmesi açık, Bollinger std ddof=1, `EPISODE_GAP=3`.
 
 X05'teki banka emsalleri evren dışında (Burak'ın 3 Aralık kararı). Sistem onları hesaplamayacak;
 yalnız karşılaştırma için buradalar.
+
+## G-35: yargı turu — denendi, kalmadı
+
+Set 1–4'ün yargı alt soruları (`select judgement`, 27 tur) bir kez kaydedildi
+(`runs/sprint10/probe/inputs_heldout*.pkl`, `scripts/judgement_probe.py capture`). Bütün turlar bu
+aynı girdilerle koştu, yani farklar yalnız istemden ve harness kuralından geliyor.
+
+### Tur 1: A ve B (`0914f77`)
+
+| Varyant | Hüküm (sayaç) | Hüküm (elle) | Doğru | Yanlış | Ret | Yedek metin |
+|---|---|---|---|---|---|---|
+| taban | 0 | 0 | 0 | 0 | 0 | 0 |
+| A (yalnız istem) | 5 | 0 | 0 | 0 | 2 | 1 |
+| B (istem + `verdict` alanı) | 14 | 4 | 1 | 3 | 0 | 0 |
+
+- A'nın 5 "hükmü" sorunun kopyası.
+- B'nin sayaçtaki 14 hükmünden:
+  - 10'u soruyu soru olarak tekrar ediyor;
+  - 1'i kanıt parçası (U03 S2);
+  - 4'ü gerçek hüküm:
+    - H06 S3 "Hayır": doğru, ama gerekçesi yok;
+    - N03 S4: yanlış. Yalnız a dönemini görüp "aynı şekilde çalışıyor" dedi;
+    - N03 S5: yanlış. Bollinger'i trend göstergesi saydı;
+    - T11 S10: yanlış. İki koşul varyantını iki rejim sandı.
+- Kök neden: yargı penceresi gruplardan sırayla 10 satır alıyor. Bir tarafın olay olay satırları
+  öbür tarafın özetini dışarıda bırakıyor. 9B de "eksik tarafı söyle" kuralına uymuyor.
+
+Planın kuralı B'yi seçer (1 doğruya 0). Ama B'nin gerçek hükümlerinden üçü, kanıtın kapsamadığı
+bir tarafa verilmiş. Spec bunu başarısızlık sayıyor. Bu yüzden B'yi iki harness kuralıyla
+denedim. İkisi de hükmü yazmıyor:
+- katmanlı pencere: önce her grubun özet satırları, sonra tanımlar, en son olay satırları;
+- soru biçiminde verilen hüküm bir kez yeniden sorulur, soru satırları paragraftan atılır.
+
+### Tur 2: B + pencere + soru kuralı (`a16546c`)
+
+| Varyant | Hüküm (sayaç) | Hüküm (elle) | Doğru | Yanlış | Ret | Yedek metin |
+|---|---|---|---|---|---|---|
+| B2 | 9 | 5 | 2 | 3 | 11 | 4 |
+
+- Doğru:
+  - H06 S3 "Hayır" (gerekçesiz);
+  - N08 S2: strateji iki dönemde de al-tut'un çok gerisinde, gerekçe etiketli.
+- Yanlış ya da desteksiz:
+  - H09 S2: pencerede yalnız THYAO'nun ayları vardı, ama model "havacılık hisselerinde tutarlı bir
+    mevsimsellik gözleniyor" dedi. Ağustos ortalamasını tek bir yıl taşıyor (2022-08 %45,04).
+  - U07 S4: "sektörüne göre güçlü" diyor. Kanıtta emsal yok; model XU100 ile kıyasladı (%103,78'e
+    karşı %47,71). Referansta AKBNK emsal ortalamasının 26,93 puan gerisinde.
+  - T11 S10: aynı yanlış hüküm ("iki rejimde aynı etkinlikle"). Pencere bu kez rejim ayrımının
+    yalnız "sağlanırken" tarafını gösterdi. İki koşul varyantı 10 satırı paylaştı.
+- Cevap değil:
+  - U03 S3 "neden" sorusuna öncülü tekrarlıyor;
+  - N11 S3 iki koşullu varsayım yazıyor;
+  - N03 S4 ve U03 S2 yalnız etiket listesi.
+- Yeni yedek metin: H01 S3, H10 S3, T02 S2, U04 S2.
+  - İlk cevap soru olduğu için reddedildi.
+  - İkinci cevap H10, T02 ve U04'te gerçek bir hüküm, ama etiketsiz; doğrulayıcı reddetti.
+    H01'de ikinci cevap şemaya uymadı.
+  - Tek tekrar hakkı soru kuralına gitti.
+- Yanlış Bollinger hükmü (N03 S5) bu turda yok; tekrar notuna döndü.
+
+### Karar
+
+Kabul kuralı yeni ret ve yedek metin istemiyor. Bu tur ise 11 ret ve 4 yedek metin getirdi.
+Gerçek hükümlerin 3'ü 5'te kanıtın kapsamadığı tarafa verilmiş. Bu yüzden G-35 kalmadı:
+`a16546c` geri alındı, planlı yolun yargı turu tabandaki gibi. Hükmü harness yazamaz, yani istemle
+gidilecek yol burada bitiyor. 9B'ye "eksik tarafı söyle" davranışını öğretmek ince ayar ya da WSP
+işi; spec bunu bu sprintin dışında bıraktı, karar Burak'ın.
+
+Tabanda ayrıca eski bir kusur var. Tek parantezde birden çok etiket olan tekrar satırları
+(`[E1, E6]`) silinmiyor, çünkü etiket ifadesi tek etiket okuyor (T02 S2, U04 S2). Düzeltmesi
+`a16546c`'deydi ve onunla birlikte geri alındı.
