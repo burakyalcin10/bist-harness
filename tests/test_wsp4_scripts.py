@@ -308,3 +308,139 @@ def test_steps_run_end_to_end_on_the_tiny_model(tiny_model, tmp_path, monkeypatc
     assert [r["record_id"] for r in tuned] == ["T01:S2:0"] and tuned[0]["config"] == "L1-a2"
     assert steer_script._guard(tiny_model, args)["L1-a2"]["of"] == 1
     assert steer_script._save(tiny_model, args)["W"]["sha256"]
+
+
+# --- Task 5: wsp4_blind and wsp4_export ---------------------------------------------------------
+def _blind_item(qid, text):
+    return {
+        "qid": qid,
+        "sub": "S2",
+        "ask": "Ayni mi?",
+        "evidence": {"E1": "Satir 1."},
+        "text": text,
+    }
+
+
+def test_blind_sheet_hides_the_arms():
+    blind = _script("wsp4_blind")
+    arms = {
+        "W": [_blind_item("Q01", "Evet [E1].")],
+        "R": [_blind_item("Q02", "Hayir [E1].")],
+        "Lstar": [_blind_item("Q03", "Belki.")],
+    }
+    sheet, key = blind.blind_sheet(arms, seed=7)
+    assert "Lstar" not in sheet and "W" not in sheet.split("J0")[0] and len(key) == 3
+    assert sorted(key) == ["J001", "J002", "J003"] and sorted(key.values()) == ["Lstar", "R", "W"]
+    assert blind.blind_sheet(arms, seed=7) == (sheet, key)  # seeded
+    assert "E1: Satir 1." in sheet and "Ayni mi?" in sheet
+
+
+def test_tally_needs_every_mark():
+    with pytest.raises(ValueError, match="J002"):
+        _script("wsp4_blind").tally({"J001": "W", "J002": "R"}, {"J001": "dogru"})
+
+
+def test_tally_refuses_an_unknown_mark():
+    with pytest.raises(ValueError, match="belki"):
+        _script("wsp4_blind").tally({"J001": "W"}, {"J001": "belki"})
+
+
+def test_tally_counts_net_per_arm():
+    key = {f"J00{i}": "W" for i in range(1, 6)} | {"J006": "R"}
+    marks = {"J001": "dogru", "J002": "dogru", "J003": "dogru", "J004": "yanlis"}
+    marks |= {"J005": "cevap_degil", "J006": "yanlis"}
+    result = _script("wsp4_blind").tally(key, marks)
+    assert result["W"] == {"dogru": 3, "yanlis": 1, "cevap_degil": 1, "net": 2}
+    assert result["R"]["net"] == -1
+
+
+def test_harness_items_keep_only_counted_verdicts():
+    blind = _script("wsp4_blind")
+    record = {
+        "id": "Q01",
+        "answer": "S1: Satir 1. [E1]\n\nS2: Hayir, ikinci donem zayif [E1].\n\nS3: Satir 1. [E1]",
+        "evidence": {"E1": "Satir 1."},
+        "plan": {
+            "subquestions": [
+                {"id": "S1", "kind": "RETURN", "ask": "Getiri?"},
+                {"id": "S2", "kind": "JUDGEMENT", "ask": "Ayni mi?"},
+                {"id": "S3", "kind": "JUDGEMENT", "ask": "Guclu mu?"},
+            ]
+        },
+    }
+    items = blind.harness_items([record])
+    assert [(i["qid"], i["sub"]) for i in items] == [("Q01", "S2")]
+    assert items[0]["evidence"] == {"E1": "Satir 1."} and items[0]["ask"] == "Ayni mi?"
+
+
+def test_rows_items_keep_verdict_rows_of_one_config():
+    blind = _script("wsp4_blind")
+    rows = [
+        {
+            "config": "L14-a2",
+            "qid": "T01",
+            "sub": "S2",
+            "ask": "a",
+            "evidence": {},
+            "text": "x",
+            "verdict": True,
+        },
+        {
+            "config": "L14-a2",
+            "qid": "T02",
+            "sub": "S2",
+            "ask": "a",
+            "evidence": {},
+            "text": "y",
+            "verdict": False,
+        },
+        {
+            "config": "L",
+            "qid": "T01",
+            "sub": "S2",
+            "ask": "a",
+            "evidence": {},
+            "text": "z",
+            "verdict": True,
+        },
+    ]
+    assert [i["text"] for i in blind.rows_items(rows, config="L14-a2")] == ["x"]
+
+
+def test_export_calls_in_order_and_skips_apply_without_edits(monkeypatch, tmp_path):
+    exporter = _script("wsp4_export")
+    calls = []
+
+    def fake(name, result):
+        def call(*args, **kwargs):
+            calls.append((name, args, kwargs))
+            if name == "apply_edits":
+                Path(args[2]).mkdir(parents=True, exist_ok=True)
+            return result(*args) if callable(result) else result
+
+        return call
+
+    monkeypatch.setattr(exporter.ex, "apply_edits", fake("apply_edits", {"tensors": 1}))
+    monkeypatch.setattr(exporter.ex, "convert_to_gguf", fake("convert", lambda m, g: Path(g)))
+    monkeypatch.setattr(exporter.ex, "quantize_gguf", fake("quantize", lambda f, o, q: Path(o)))
+    monkeypatch.setattr(exporter.ex, "register_gguf", fake("register", tmp_path / "Modelfile"))
+    merged = tmp_path / "merged"
+    exporter.export_arm(
+        merged, None, tmp_path / "L", "bist-r16-e2l", llama_cpp=tmp_path, llama_quantize=tmp_path
+    )
+    assert [c[0] for c in calls] == ["convert", "quantize", "register"]
+    assert calls[0][1][0] == merged
+    assert calls[1][1][2] == "Q4_K_M" and calls[1][2]["tensor_types"] == {"ffn_down": "q8_0"}
+    assert calls[2][2] == {"name": "bist-r16-e2l", "template_from": "bist-r16-e2", "num_ctx": 4096}
+    calls.clear()
+    exporter.export_arm(
+        merged,
+        tmp_path / "W.safetensors",
+        tmp_path / "W",
+        "bist-r16-e2wsp4",
+        llama_cpp=tmp_path,
+        llama_quantize=tmp_path,
+    )
+    assert [c[0] for c in calls] == ["apply_edits", "convert", "quantize", "register"]
+    assert calls[1][1][0] == tmp_path / "W" / "merged"
+    assert not (tmp_path / "W" / "merged").exists()  # the edited copy is removed after use
