@@ -205,3 +205,56 @@ yapmadığı bir çağrının açıklaması. Puan 16 artıyor ve hiçbir soru d�
 - Dönem cümlesinin değişmesi modeli çağrıdan vazgeçirdi. Bu, K-176'daki şema ekinin X02'de yaptığının
   aynısı: 9B, araç çağıran istemin metnine çok hassas.
 - T02 ve U04'ün "aynı tarih aralığında" sorusu G-34'ün aralık satırıyla kalıyor.
+
+## G-38: EXTREMES için tarama turu — kalmadı
+
+- Commit: `e70da62`.
+- Değişiklik:
+  - EXTREMES alt sorusu `RUN_PATTERN_AND_REVERSAL_ANALYSIS` turunu da alıyor;
+  - `scan_events` satırları grubun başına geçiyor.
+- Önceki adım: G-36.
+- Seçici: `extremes`, 12 soru:
+  - set 1: H05;
+  - set 2: N02 N04 N09 N12;
+  - set 3: T02 T10 T12;
+  - set 4: U02 U04 U06 U10.
+- Kayıtlar: `runs/sprint10/g38/`.
+- Puan: dört sette de G-36 ile aynı, **459/669**.
+- Yeni tarama turunda `scan_events` hiç çağrılmadı. Yapılan çağrılar:
+  - `seasonality` (H05, N02, U02);
+  - `detect_reversal_events` (N04, N09, T02, U10'da dört kez);
+  - `indicator_agreement` (N12'de iki kez).
+- T10, U04 ve U06'da tarama turu çağrısız geçti (çağrısız tur 0 → 3).
+- Ret 21 → 29: N12 +5, U10 +4, U04 +1, U06 +1, N09 −3.
+
+**Karar: kalmadı.** `82acd99` ile geri alındı.
+- Spec'in adını koyduğu risk (G-11'in gürültü çağrıları) çıktı; hedeflenen `scan_events` çağrısı
+  çıkmadı.
+- X07'deki tür hatası planda kalıyor. Bu yolla düzelmiyor.
+
+## Belirlenimcilik: planlayıcı koşudan koşuya değişiyor
+
+G-38'de yargı alt sorusu sayısı 29'dan 28'e indi, oysa G-38 planlayıcıya dokunmuyor. Planları
+karşılaştırdım. Planlayıcı istemi ve kodu hiç değişmediği hâlde aynı soru farklı koşularda farklı
+plan aldı:
+- G-36'nın yeniden koşusu tabana göre 6 soruda (H11, N09, N12, T02, T10, U06);
+- G-37'ninki G-36'ya göre 4 soruda (H05, H11, N09, N12).
+
+Örnekler:
+- H11'in dönem adı bir koşuda "p1", ötekinde "2021 – 2025";
+- N09'un alt soru sayısı sırayla 6, 10, 6;
+- H05'in S3'ü LEVEL'den EXTREMES'e döndü.
+
+Sıcaklık 0, seed 42. Fark büyük olasılıkla Ollama'nın önek önbelleğinden: aynı istem, önceki
+isteklere göre farklı yığın düzeniyle işlenince küçük sayısal farklar çıkıyor ve açgözlü seçim yer
+yer başka sözcüğe kayıyor. Spec'in "istemi değişmeyen soru aynı çıkar" varsayımı (K-177) planlayıcı
+için tutmuyor.
+
+Bu yüzden yalnız etkilenen soruları yeniden koşup önceki kayda birleştirmek, değişikliğin etkisine
+koşu gürültüsünü de katıyor. Bu bulgu kararları şöyle etkiliyor:
+- **G-35, G-37 ve G-38:** kararları yapısal bulgulara dayanıyor, gürültüyle açıklanamaz:
+  - G-35'te yedek metinler soru kuralından;
+  - G-37'de çağrısız turlar yeni cümleyi gören turlarda;
+  - G-38'de retler yeni turda.
+- **G-36:** +16'nın ne kadarının gerçek olduğunu ayırmak için G-36'dan önceki kod (`2a613c4`) aynı 20
+  soruda, aynı sırayla bir kez daha koşuldu (kontrol). Sonuç aşağıda.
