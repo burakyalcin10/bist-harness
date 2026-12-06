@@ -19,7 +19,6 @@ harness calls come in as arguments.
 from __future__ import annotations
 
 import json
-from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from datetime import date
 
@@ -85,27 +84,16 @@ def planned_route(route: Sequence[str], plan: Plan, *, index_subject: bool) -> t
 
 
 # --- prompt -----------------------------------------------------------------------------
-PERIOD_LINE = "Use the sub-question's tickers and periods."
-# G-37: with found ranges listed, the period sentence no longer overrules them (set 7 X05, X12)
-RANGE_PERIOD_LINE = (
-    "Use the sub-question's tickers; for its period use the sub-question's periods, or a date "
-    "range listed in the user message when the sub-question asks about that move or range."
-)
-
-
-def planned_state_prompt(
-    state: str, *, today: str, data_end: str | None, ranges: bool = False
-) -> str:
+def planned_state_prompt(state: str, *, today: str, data_end: str | None) -> str:
     tools = ", ".join(PLANNED_STATE_TOOLS[state])
     end = f" Price data ends {data_end}." if data_end else ""
-    period = RANGE_PERIOD_LINE if ranges else PERIOD_LINE
     return "\n".join(
         [
             TOOL_STATE_PROMPT,
             f"Current state: {state}. The tools of this state: {tools}.",
             "Call the tools of this state that compute the sub-question below; if none of "
             "them does, answer with no tool call.",
-            f"Today is {today}.{end} {period}",
+            f"Today is {today}.{end} Use the sub-question's tickers and periods.",
             "Answer with tool calls only (or no call), never with text.",
         ]
     )
@@ -135,38 +123,10 @@ RANGE_KEYS = (
 )
 
 
-CALENDAR_OFFSETS = (5, 10, 20, 30, 60)
-
-
-def trading_days_after(
-    day: str, offsets: Sequence[int] = CALENDAR_OFFSETS
-) -> list[tuple[int, str]]:
-    """The dates ``offsets`` XU100 trading days after ``day`` (G-37): a calendar help for "the
-    30 trading days after the low", which no tool period can say. Offsets past the data's
-    end are left out; without the index data there is no calendar."""
-    try:
-        index = snapshot.load_history(BENCHMARK).index
-    except (snapshot.DataUnavailableError, OSError, ValueError):
-        return []
-    days = [str(d.date()) for d in index]
-    position = bisect_right(days, day) - 1
-    if position < 0:
-        return []
-    return [(n, days[position + n]) for n in offsets if position + n < len(days)]
-
-
-def _calendar(end: str) -> str:
-    after = trading_days_after(end)
-    if not after:
-        return ""
-    return f"\n  trading days after {end}: " + ", ".join(f"+{n} {d}" for n, d in after)
-
-
 def found_ranges(analysis) -> list[str]:
     """The date ranges that earlier allowed model calls found (decision G-34): a later
     sub-question about "this move" or "the same date range" cannot have them in the plan,
-    which is written before any tool runs. Each range carries the trading days after its
-    end (G-37)."""
+    which is written before any tool runs."""
     lines: list[str] = []
     for call in analysis.tool_calls:
         if call.tool != "window_stats" or not call.allowed or call.source != "model":
@@ -178,7 +138,7 @@ def found_ranges(analysis) -> list[str]:
                     continue
                 line = (
                     f"{row.get('ticker')} {row.get('label')}: {words} {move[first]} → "
-                    f"{move[last]} ({move.get('pct')}%){_calendar(str(move[last]))}"
+                    f"{move[last]} ({move.get('pct')}%)"
                 )
                 if line not in lines:
                     lines.append(line)
@@ -415,6 +375,7 @@ def run_planned_state(
     analysis = run.analysis
     offered = PLANNED_STATE_TOOLS[state]
     tools = to_ollama_tools(offered, planned=True)
+    system = planned_state_prompt(state, today=today, data_end=data_end)
     executed: dict[str, int] = {
         call_key(c.tool, c.arguments): c.seq
         for c in analysis.tool_calls
@@ -425,11 +386,9 @@ def run_planned_state(
     failed: list[str] = []
     attempts = rejected = 0
     for sub in turn_subquestions(state, plan):
-        ranges = found_ranges(analysis)
-        system = planned_state_prompt(state, today=today, data_end=data_end, ranges=bool(ranges))
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": _turn_text(question, sub, ranges)},
+            {"role": "user", "content": _turn_text(question, sub, found_ranges(analysis))},
         ]
         linked: list[int] = []
         for _ in range(max_attempts):
