@@ -39,7 +39,7 @@ DEFECTS = ("degenerate", "flattened_or")
 DEGENERATE_SHARE = 0.9  # a condition set that holds on at least this share of days
 CONDITION_TOOLS = ("scan_events", "backtest_rule")
 PRICE_LEVELS = re.compile(
-    r"^(CLOSE|OPEN|HIGH|LOW|BB_UPPER|BB_MIDDLE|BB_LOWER|[SE]MA_\d+|CHANNEL_\w+)$"
+    r"^(CLOSE|OPEN|HIGH|LOW|BB_UPPER|BB_MIDDLE|BB_LOWER|SMA_\d+|CHANNEL_\w+)$"
 )
 PRICES = ("CLOSE", "OPEN", "HIGH", "LOW")
 BANDS = re.compile(r"^(BB_UPPER|BB_LOWER|CHANNEL_\w+)$")

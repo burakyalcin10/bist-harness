@@ -43,11 +43,6 @@ SERIES = (
     "SMA_50",
     "SMA_100",
     "SMA_200",
-    # exponential moving averages (decision K-176): ewm(span=n, adjust=False) of the close
-    "EMA_20",
-    "EMA_50",
-    "EMA_100",
-    "EMA_200",
     "MACD",
     "MACD_SIGNAL",
     # price channels (decision G-19): the highest high / lowest low of the N trading days
@@ -117,8 +112,6 @@ def series_frame(history: pd.DataFrame) -> pd.DataFrame:
     frame["BB_WIDTH"] = span / df["BB_Middle"]
     for window in (20, 50, 100, 200):
         frame[f"SMA_{window}"] = close.rolling(window).mean()
-    for window in (20, 50, 100, 200):
-        frame[f"EMA_{window}"] = close.ewm(span=window, adjust=False).mean()
     frame["MACD"] = df["MACD"]
     frame["MACD_SIGNAL"] = df["MACD_Signal"]
     for window in CHANNEL_WINDOWS:
