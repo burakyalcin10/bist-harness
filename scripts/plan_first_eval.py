@@ -65,6 +65,24 @@ def summary(analysis, latency: float) -> dict:
     }
 
 
+def evidence_map(evidence) -> dict[str, str]:
+    """The committed evidence sentences by label, so a judgement paragraph that only restates
+    them can be told from a verdict (``plan_first_judgements.py``, K-179)."""
+    return {e.label: e.sentence for e in evidence if e.committed and e.label}
+
+
+def _keep_evidence(kept: dict):
+    """Wrap ``machine.planned_evidence`` to keep what the explanation was given."""
+    original = machine.planned_evidence
+
+    def wrapped(*args, **kwargs):
+        evidence, groups = original(*args, **kwargs)
+        kept["evidence"] = evidence
+        return evidence, groups
+
+    return wrapped
+
+
 def _brief(detail: dict) -> dict:
     keys = ("subquestion_calls", "no_call", "failed", "rejected", "topped_up", "reason")
     return {k: detail[k] for k in keys if k in detail}
@@ -81,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     client = demo._make_client(args.model)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     questions = [(i, q) for i, q in read_set(args.set_file) if not args.only or i in args.only]
+    kept: dict = {}
+    machine.planned_evidence = _keep_evidence(kept)
     with args.out.open("a", encoding="utf-8") as out:
         for qid, question in questions:
             started = time.perf_counter()
@@ -93,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             record = {"id": qid, "path": args.path, "question": question}
             record.update(summary(analysis, time.perf_counter() - started))
+            record["evidence"] = evidence_map(kept.pop("evidence", []))
             out.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
             out.flush()
             print(f"[{qid}] {record['outcome']} {record['latency_s']}s", flush=True)
