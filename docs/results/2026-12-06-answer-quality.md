@@ -167,3 +167,41 @@ Tabanda ayrıca eski bir kusur var. Tek parantezde birden çok etiket olan tekra
 istemiyor. Ama yeni retler tabanda zaten olan emsal retinin tekrarı, yeni yedek parça da tabanın hiç
 yapmadığı bir çağrının açıklaması. Puan 16 artıyor ve hiçbir soru düşmüyor. Burak geri almak isterse
 `1ab3895`'i geri almak yeter, ama sonraki adımların "önceki" kayıtları G-36'yı içeriyor.
+
+## G-37: dönem bağlama ve işlem günü takvimi — kalmadı
+
+- Commit: `6d50c3c`.
+- Değişiklik:
+  - bulunan bir aralık sonraki alt sorunun dönemi olabilir;
+  - aralık satırlarına, bitişten +5/+10/+20/+30/+60 işlem günü sonraki tarihler eklendi.
+- Önceki adım: G-36.
+- Seçici: `ranges`, 17 soru:
+  - set 1: H05 H08 H11;
+  - set 2: N02 N04 N09 N12;
+  - set 3: T02 T04 T08 T10 T12;
+  - set 4: U02 U04 U06 U07 U10.
+- Kayıtlar: `runs/sprint10/g37/`.
+
+| Set | G-36 | G-37 |
+|---|---|---|
+| 1 | 170/203 | 170/203 |
+| 2 | 102/150 | 96/150 |
+| 3 | 75/143 | 75/143 |
+| 4 | 112/173 | 111/173 |
+| **1–4** | **459/669** | **452/669** |
+
+- Hedef ölçü: bulunan bir aralığı dönem olarak kullanan sonraki çağrılar. Önce 0, sonra 0.
+  - Sayım: dönemi plan dönemi olmayan, ama başlangıcı ya da bitişi kanıtta görünen bir tarih olan
+    çağrılar.
+- Çağrısız tur 0 → 14. Hepsi aralık satırlarını gören `LOAD_MARKET_DATA` turlarında:
+  - N12: 8 alt sorunun 7'si;
+  - U10: 4;
+  - H08, N04, T10: birer.
+- Puan değişimi: N12 14 → 8, U10 19 → 18.
+- Ret 21 → 19, yedek paragraf 2 → 1.
+
+**Karar: kalmadı.** `d548247` ile geri alındı.
+- Hedef ölçü hiç hareket etmedi, puan düştü.
+- Dönem cümlesinin değişmesi modeli çağrıdan vazgeçirdi. Bu, K-176'daki şema ekinin X02'de yaptığının
+  aynısı: 9B, araç çağıran istemin metnine çok hassas.
+- T02 ve U04'ün "aynı tarih aralığında" sorusu G-34'ün aralık satırıyla kalıyor.
