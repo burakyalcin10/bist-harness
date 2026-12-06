@@ -66,6 +66,9 @@ def explain(messages, kwargs):
     action = kwargs["response_format"]["properties"]["action"]["enum"][0]
     note = re.search(r"Include this line exactly: (.+)", messages[0]["content"])
     text = f"The evidence item states it [{label}].\n" + (f"{note[1]}\n" if note else "")
+    if "verdict" in kwargs["response_format"]["properties"]:  # a judgement turn (G-35)
+        first, _, rest = text.partition("\n")
+        return json.dumps({"action": action, "verdict": first, "reasons": rest})
     return json.dumps({"action": action, "explanation": text + DISCLAIMER["en"]})
 
 

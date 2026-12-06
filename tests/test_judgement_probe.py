@@ -34,6 +34,11 @@ def test_a_verdict_followed_by_restated_lines_still_counts():
     assert probe.is_verdict(text, "tr", SENTENCES)
 
 
+def test_a_question_given_as_the_verdict_is_not_a_verdict():
+    """B's echo of the ask ("... mı? [E1, E2]") answers nothing."""
+    assert not probe.is_verdict("Getiri daha yüksek miydi? [E1, E2]", "tr", SENTENCES)
+
+
 def test_shown_holds_the_earlier_non_judgement_groups_only():
     plan = Plan(
         (
