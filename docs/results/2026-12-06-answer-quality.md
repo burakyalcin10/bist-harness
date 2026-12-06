@@ -232,6 +232,47 @@ yapmadığı bir çağrının açıklaması. Puan 16 artıyor ve hiçbir soru d�
   çıkmadı.
 - X07'deki tür hatası planda kalıyor. Bu yolla düzelmiyor.
 
+## G-40: yinelenen çağrıda bir kez sorma — kaldı
+
+- Commit'ler: `411c876` (ilk sürüm), `7a37c7b` (düzeltme).
+- Değişiklik: koşul turunda (`RUN_PATTERN_AND_REVERSAL_ANALYSIS`, `RUN_BACKTEST`) bir alt sorunun
+  bütün çağrıları başka bir alt sorunun çağrısıyla aynıysa, model bir kez yeniden sorulur.
+- Önceki adım: G-36. Kontrol: `62376a5` (G-36 kodu), aynı sorular, aynı sırada.
+- Seçici: `shared`, 13 soru:
+  - set 1: H02 H04 H06;
+  - set 2: N03 N05 N07 N11;
+  - set 3: T03 T05 T06;
+  - set 4: U05 U08 U11.
+- Kayıtlar: `runs/sprint10/ctl40/`, `runs/sprint10/g40/` (ilk sürüm), `runs/sprint10/g40b/`
+  (düzeltme).
+
+| 13 sorunun toplamı | Kontrol (`62376a5`) | İlk sürüm (`411c876`) | Düzeltme (`7a37c7b`) |
+|---|---|---|---|
+| Sayı eşleşmesi | 103/155 | 109/155 | 109/155 |
+| Çağrısız tur | 0 | 4 | 0 |
+| Ret | 1 | 1 | 1 |
+| Yeniden sorulan tur | — | kayıtta yok | 18 |
+
+- **İlk sürüm:** spec'e göre ikinci cevapta çağrı yoksa tur çağrısız sayılıyordu. 9B, meşru
+  paylaşımlarda (H06 S2, N03 S3, N07 S2, N11 S2) notu çağrısız cevapladı; bu dört alt soru
+  çağrısını kaybetti.
+- **Düzeltme:** yeniden sorulan tur başka geçerli çağrı önermezse ilk cevabın çağrısı kalır. Bu çağrı
+  modelin kendi çağrısı; harness okumayı yeniden yazmıyor.
+- **Yeniden sorulan 18 tur:**
+  - 3'ünde model kendi çağrısını yaptı: T03 S2, U05 S2, U11 S2.
+  - 15'inde aynı çağrıyı tekrarladı ve bugünkü gibi bağlandı.
+- **Soru soru (kontrole göre):**
+  - U11 +6: S2 kendi çağrısını yaptı. Kazanç iki ayrı koşuda (ilk sürüm ve düzeltme) aynı çıktı.
+  - N07 +1.
+  - T06 −1: planlar farklı (kontrolde 4 alt soru, düzeltmede 5); yeniden sorulan iki tur da aynı
+    çağrıyı tekrarladı. Fark planlayıcı gürültüsü ("Belirlenimcilik").
+- Set 1–4 (G-36 kayıtlarına birleştirilmiş): 459 → **464/669**.
+- İlk G-40b koşusu yarıda kaldı: 5070'li makinede ekran kartı düştü, Ollama işlemciye geçti (H02 ve
+  H04 `MODEL_UNAVAILABLE`). Kart geri gelince 13 soru baştan koşuldu; `UNAVAILABLE` kaydı yok.
+
+**Karar: kaldı (`7a37c7b`).** Hedef tuttu: yeniden sorulan turların bir kısmı farklı çağrı yaptı.
+Puan kontrolün altına düşmedi, ret aynı kaldı.
+
 ## Belirlenimcilik: planlayıcı koşudan koşuya değişiyor
 
 G-38'de yargı alt sorusu sayısı 29'dan 28'e indi, oysa G-38 planlayıcıya dokunmuyor. Planları
