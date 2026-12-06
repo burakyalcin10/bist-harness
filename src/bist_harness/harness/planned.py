@@ -342,7 +342,7 @@ def call_key(tool: str, arguments: dict) -> str:
 # for a return question). Every other state still runs its harness calls.
 KIND_STATES: dict[str, tuple[str, ...]] = {
     "RETURN": ("LOAD_MARKET_DATA",),
-    "EXTREMES": ("LOAD_MARKET_DATA",),
+    "EXTREMES": ("LOAD_MARKET_DATA", "RUN_PATTERN_AND_REVERSAL_ANALYSIS"),  # G-38
     "LEVEL": ("CALCULATE_TECHNICALS",),
     "EVENTS": ("CALCULATE_TECHNICALS", "RUN_PATTERN_AND_REVERSAL_ANALYSIS"),
     "PATTERN": ("RUN_PATTERN_AND_REVERSAL_ANALYSIS",),

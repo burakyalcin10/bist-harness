@@ -389,3 +389,16 @@ def test_window_stats_schema_text_is_unchanged():
     tools = to_ollama_tools(("window_stats",), planned=True)
     digest = hashlib.sha256(json.dumps(tools, sort_keys=True).encode()).hexdigest()
     assert digest[:16] == "5da5d26e7c3d04c7"
+
+
+def test_scan_events_items_lead_an_extremes_group():
+    """G-38: an EXTREMES sub-question that scanned events shows the scan first and keeps
+    the window lines after it."""
+    analysis = _analysis([CALLS[0], CALLS[2]])
+    _link(analysis, {"S1": [1, 2]})
+    plan = _plan(SubQuestion("S1", "en iyi olay?", "EXTREMES", ("ASELS",), ()))
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    by_label = {e.label: e for e in evidence}
+    tools = [by_label[label].tool for label in groups["S1"]]
+    assert tools[0] == "scan_events"
+    assert set(tools) == {"scan_events", "window_stats"}
