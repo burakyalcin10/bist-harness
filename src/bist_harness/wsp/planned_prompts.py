@@ -119,6 +119,15 @@ def planned_turn_prompts(
                             "tickers": list(sub.tickers),
                             "periods": [dict(p) for p in sub.periods],
                             "original_calls": original,
+                            # what harness.planned.check_planned_call needs (WSP-3)
+                            "plan": record["plan"],
+                            "intent": {
+                                "scenario": record.get("scenario"),
+                                "ticker": record.get("ticker"),
+                            },
+                            "sub_id": sub.id,
+                            "kind": sub.kind,
+                            "today": today,
                         },
                     )
                 )

@@ -158,3 +158,20 @@ def test_prompts_round_trip_through_json():
     ).prompts
     again = prompt_from_dict(json.loads(json.dumps(prompt_to_dict(prompt), ensure_ascii=False)))
     assert again == prompt
+
+
+def test_reference_carries_plan_intent_and_sub():
+    record = _record(Plan((EV,)), [PATTERN])
+    record.update({"scenario": "TECHNICAL_REVERSAL", "ticker": "ASELS"})
+    ref = planned_turn_prompts([record], today=TODAY, data_end=None).prompts[0].reference
+    assert ref["plan"] == record["plan"]
+    assert ref["intent"] == {"scenario": "TECHNICAL_REVERSAL", "ticker": "ASELS"}
+    assert ref["sub_id"] == "S1"
+    assert ref["kind"] == "EVENTS"
+    assert ref["today"] == TODAY
+
+
+def test_reference_intent_is_none_when_record_has_no_intent():
+    record = _record(Plan((EV,)), [PATTERN])
+    ref = planned_turn_prompts([record], today=TODAY, data_end=None).prompts[0].reference
+    assert ref["intent"] == {"scenario": None, "ticker": None}
