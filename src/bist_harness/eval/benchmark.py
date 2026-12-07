@@ -402,7 +402,7 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
     for gid, label in benchmark_models.GROUPS.items():
         rows = []
         for entry in (m for m in benchmark_models.MODELS if m.group == gid):
-            path = run_dir / benchmark_models.model_dir(entry.tag)
+            path = run_dir / benchmark_models.entry_dir(entry)
             records, configs, skipped, dropped, limits = _runs(
                 path, benchmark_set.SEALED_SHA256, questions=sealed, experiment=EXPERIMENT
             )
@@ -420,6 +420,7 @@ def build(run_dir: Path, *, now: datetime | None = None) -> dict:
                     "tag": entry.tag,
                     "role": entry.role,
                     "delivered": entry.delivered,
+                    "path": "planned" if entry.planned else "legacy",
                     "source": entry.source,
                     "endpoint": safe_endpoint(endpoint),
                     "status": status,
@@ -567,12 +568,26 @@ def _endpoints(bench: dict) -> list[tuple[str, str]]:
 def _lede(bench: dict) -> str:
     models = _models(bench)
     run = sum(1 for m in models if m["status"] != "not_run")
+    planned = any(m.get("path") == "planned" and m["status"] != "not_run" for m in models)
+    path = (
+        " The plan-first row is the delivered model on the path the CLI and UI run; the other"
+        " rows ran the harness's legacy path."
+        if planned
+        else ""
+    )
     return (
         f"{run} of {len(models)} models run, one sealed "
         f"{bench['question_set']['questions']}-question "
-        f"set, the unchanged harness (experiment {EXPERIMENT}). Each rate is k / n (percent); "
-        f"{DASH} means no eligible record; ↓ means lower is better."
+        f"set, the unchanged harness (experiment {EXPERIMENT}).{path} Each rate is k / n "
+        f"(percent); {DASH} means no eligible record; ↓ means lower is better."
     )
+
+
+def _delivered_suffix(model: dict) -> str:
+    """Column heading suffix: the two delivered rows (legacy, plan-first) stay apart."""
+    if not model["delivered"]:
+        return ""
+    return " (delivered, plan-first path)" if model.get("path") == "planned" else " (delivered)"
 
 
 def _notes(group: dict) -> list[tuple[str, str]]:
@@ -607,7 +622,7 @@ def render_markdown(bench: dict) -> str:
     for group in bench["groups"]:  # one table per group: 9B and 0.8B are never side by side
         models = group["models"]
         out += ["", f"### {group['label']}", ""]
-        heads = [f"`{m['tag']}`" + (" (delivered)" if m["delivered"] else "") for m in models]
+        heads = [f"`{m['tag']}`" + _delivered_suffix(m) for m in models]
         out.append(_md_row(["Category", *heads]))
         out.append("|" + " --- |" * (1 + len(models)))
         for cat in bench["question_set"]["by_category"]:
@@ -771,8 +786,7 @@ def render_html(bench: dict, *, back_href: str | None = None) -> str:
     for group in bench["groups"]:  # one table per group: 9B and 0.8B are never side by side
         models = group["models"]
         cat_head = ["Category"] + [
-            f"<code>{_e(m['tag'])}</code>" + (" (delivered)" if m["delivered"] else "")
-            for m in models
+            f"<code>{_e(m['tag'])}</code>" + _e(_delivered_suffix(m)) for m in models
         ]
         cat_rows = [
             f'<tr><th scope="row">{_e(cat)}</th>'

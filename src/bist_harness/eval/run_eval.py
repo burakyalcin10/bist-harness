@@ -484,6 +484,7 @@ def run_one(
     replay_options: dict | None = None,
     constrained_tools: bool = False,
     roles: bool = False,
+    planned: bool = False,
 ) -> dict:
     """Run one question once under one experiment and return its record.
 
@@ -492,7 +493,9 @@ def run_one(
 
     ``constrained_tools`` (EC-056) reaches the state machine of C, D and E; the record
     then carries ``params.constrained_tools``. ``roles`` (EC-046) does the same for the agent-role
-    prompts (``params.roles``). Off, the record is unchanged (no ``params``).
+    prompts (``params.roles``). ``planned`` runs D and E on the plan-first path the CLI and
+    UI run (``params.planned``; never with ``constrained_tools``, as in ``demo``). Off, the
+    record is unchanged (no ``params``).
     """
     text = question["question"]
     today = question.get("today") or today
@@ -523,6 +526,7 @@ def run_one(
             memory=experiment == "E",
             constrained_tools=constrained_tools,
             roles=roles,
+            planned=planned and not constrained_tools,
         )
     else:
         raise ValueError(f"unknown experiment: {experiment}")
@@ -543,6 +547,7 @@ def run_one(
     params = {
         **({"constrained_tools": True} if constrained_tools else {}),
         **({"roles": True} if roles else {}),
+        **({"planned": True} if planned and not constrained_tools else {}),
     }
     if params:
         record["params"] = params
@@ -587,6 +592,7 @@ def run_eval(
     backtest_accuracy: bool = False,
     constrained_tools: bool = False,
     roles: bool = False,
+    planned: bool = False,
 ) -> dict:
     """Run every experiment on every question ``repeats`` times; write ``records.jsonl``
     and ``summary.json`` under ``out_dir`` and return the summary.
@@ -597,7 +603,7 @@ def run_eval(
     metrics (slow, so off by default). ``constrained_tools`` (EC-056) runs every tool
     turn under the intent-bound schema; the summary's config and every record then say
     so, and off they are unchanged. ``roles`` (EC-046) adds the agent-role prompts the same
-    way."""
+    way; ``planned`` runs D and E on the plan-first path (``run_one``)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC).isoformat(timespec="seconds")
     # E's episodic memory starts empty: the command line writes to a new timestamped
@@ -622,6 +628,7 @@ def run_eval(
                                 replay_options=replay_options,
                                 constrained_tools=constrained_tools,
                                 roles=roles,
+                                planned=planned,
                             )
                         except Exception as exc:  # one broken run must not stop the grading
                             record = _error_record(experiment, question, repeat, exc)
@@ -647,6 +654,7 @@ def run_eval(
             "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
             **({"constrained_tools": True} if constrained_tools else {}),
             **({"roles": True} if roles else {}),
+            **({"planned": True} if planned and not constrained_tools else {}),
         },
         "metrics": summarize_records(
             records, call_tool=call_tool, backtest_accuracy=backtest_accuracy
@@ -748,6 +756,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="add the instruction of the state's agent role to the intent, tool-state and "
         "explanation prompts (EC-046; off by default)",
     )
+    parser.add_argument(
+        "--planned",
+        action="store_true",
+        help="run D and E on the plan-first path the CLI and UI run (off by default)",
+    )
     return parser
 
 
@@ -802,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
         backtest_accuracy=args.backtest_accuracy,
         constrained_tools=args.constrained_tools,
         roles=args.roles,
+        planned=args.planned,
         question_set_sha256=(
             question_set.file_sha256(args.questions_file) if args.questions_file else None
         ),

@@ -24,15 +24,16 @@ REMOTE_URL = "https://gateway.example.test"
 
 
 def test_lineup_is_exact():
-    got = [(m.tag, m.group, m.source, m.role, m.delivered) for m in bm.MODELS]
+    got = [(m.tag, m.group, m.source, m.role, m.delivered, m.planned) for m in bm.MODELS]
     assert got == [
-        ("bist-r16-e2", "9b", "remote", "delivered", True),
-        ("bist-r32-e3", "9b", "remote", "fine-tuned (r32)", False),
-        ("bist-base-9b", "9b", "remote", "control", False),
-        ("qwen3.5:9b-q4_K_M", "9b", "remote", "ready-made", False),
-        ("bist-0p8b-base", "0p8b", "local", "B0 base", False),
-        ("bist-0p8b-r16", "0p8b", "local", "L LoRA", False),
-        ("bist-0p8b-defect-w3", "0p8b", "local", "W3 WSP", False),
+        ("bist-r16-e2", "9b", "remote", "delivered", True, False),
+        ("bist-r16-e2", "9b", "remote", "plan-first path", True, True),
+        ("bist-r32-e3", "9b", "remote", "fine-tuned (r32)", False, False),
+        ("bist-base-9b", "9b", "remote", "control", False, False),
+        ("qwen3.5:9b-q4_K_M", "9b", "remote", "ready-made", False, False),
+        ("bist-0p8b-base", "0p8b", "local", "B0 base", False, False),
+        ("bist-0p8b-r16", "0p8b", "local", "L LoRA", False, False),
+        ("bist-0p8b-defect-w3", "0p8b", "local", "W3 WSP", False, False),
     ]
     assert bm.GROUPS == {
         "9b": "9B models (remote RTX 5070)",
@@ -58,7 +59,7 @@ def test_environment_local_points_at_local_ollama_and_remote_is_untouched():
 
 
 def test_command_runs_run_eval_with_benchmark_settings(tmp_path):
-    entry = bm.MODELS[3]
+    entry = next(m for m in bm.MODELS if m.tag == "qwen3.5:9b-q4_K_M")
     cmd = rb.command(entry, tmp_path, benchmark_set.PATH)
     assert cmd[0] == sys.executable
     assert cmd[1:3] == ["-m", "bist_harness.eval.run_eval"]
@@ -86,7 +87,7 @@ def test_plan_skips_complete_models_and_filters_group(tmp_path):
     _fake_run(tmp_path, "bist-r32-e3", 10)
     _fake_run(tmp_path, "bist-base-9b", 36, experiment="A")
     todo = rb.plan(tmp_path, None, bm.MODELS)
-    tags = [m.tag for m in todo]
+    tags = [m.tag for m in todo if not m.planned]  # the plan-first row has its own dir
     assert "bist-r16-e2" not in tags
     assert {"bist-r32-e3", "bist-base-9b", "bist-0p8b-base"} <= set(tags)
     only = rb.plan(tmp_path, "0p8b", bm.MODELS)
@@ -166,7 +167,8 @@ def test_error_record_makes_run_incomplete(tmp_path):
 
 def test_truncated_last_line_is_skipped(tmp_path):
     _write(tmp_path, "bist-r16-e2", [_rec(i) for i in range(36)], tail='{"experiment": "D", "qu')
-    assert "bist-r16-e2" not in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
+    legacy = [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS) if not m.planned]
+    assert "bist-r16-e2" not in legacy
     _write(tmp_path, "bist-r32-e3", [_rec(i) for i in range(35)], tail='{"experi')
     assert "bist-r32-e3" in [m.tag for m in rb.plan(tmp_path, "9b", bm.MODELS)]
 
@@ -186,3 +188,29 @@ def test_exit_zero_with_unavailable_model_is_printed_not_run(monkeypatch, tmp_pa
     assert rb.main(["--run-dir", str(tmp_path), "--group", "0p8b"]) == 0
     out = capsys.readouterr().out
     assert out.count("not run") == 3 and "done" not in out
+
+
+# --- the plan-first row (7 Dec): the delivered model on the path the CLI and UI run ---------
+PLANNED = next(m for m in bm.MODELS if m.planned)
+LEGACY = next(m for m in bm.MODELS if m.tag == PLANNED.tag and not m.planned)
+
+
+def test_entry_dir_keeps_legacy_dirs_and_suffixes_the_planned_row():
+    assert bm.entry_dir(LEGACY) == "bist-r16-e2"
+    assert bm.entry_dir(PLANNED) == "bist-r16-e2-planned"
+    assert all(bm.entry_dir(m) == bm.model_dir(m.tag) for m in bm.MODELS if not m.planned)
+
+
+def test_command_passes_planned_only_for_the_planned_row(tmp_path):
+    planned = rb.command(PLANNED, tmp_path, benchmark_set.PATH)
+    legacy = rb.command(LEGACY, tmp_path, benchmark_set.PATH)
+    assert "--planned" in planned and "--planned" not in legacy
+    assert planned[planned.index("--model") + 1] == "bist-r16-e2"
+    assert planned[planned.index("--out") + 1] == str(tmp_path / "bist-r16-e2-planned")
+    assert legacy[legacy.index("--out") + 1] == str(tmp_path / "bist-r16-e2")
+
+
+def test_plan_treats_the_planned_row_apart_from_the_legacy_run(tmp_path):
+    _fake_run(tmp_path, "bist-r16-e2", 36)  # the 29 Nov legacy run is complete
+    todo = rb.plan(tmp_path, "9b", bm.MODELS)
+    assert PLANNED in todo and LEGACY not in todo

@@ -60,7 +60,7 @@ def plan(run_dir: Path, group: str | None, models: tuple[ModelEntry, ...]) -> li
         m
         for m in models
         if (group is None or m.group == group)
-        and not _complete(run_dir / benchmark_models.model_dir(m.tag))
+        and not _complete(run_dir / benchmark_models.entry_dir(m))
     ]
 
 
@@ -80,7 +80,8 @@ def command(entry: ModelEntry, run_dir: Path, questions: Path) -> list[str]:
         "--model",
         entry.tag,
         "--out",
-        str(run_dir / benchmark_models.model_dir(entry.tag)),
+        str(run_dir / benchmark_models.entry_dir(entry)),
+        *(["--planned"] if entry.planned else []),
     ]
 
 
@@ -124,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result.returncode != 0:
             print(f"{entry.tag}: not run (exit {result.returncode})")
-        elif not _complete(args.run_dir / benchmark_models.model_dir(entry.tag)):
+        elif not _complete(args.run_dir / benchmark_models.entry_dir(entry)):
             print(f"{entry.tag}: not run (model unavailable or errors in the records)")
         else:
             print(f"{entry.tag}: done")

@@ -17,6 +17,7 @@ class ModelEntry:
     source: str
     role: str
     delivered: bool = False
+    planned: bool = False  # run_eval --planned: the plan-first path the CLI and UI run
 
 
 GROUPS: dict[str, str] = {
@@ -26,6 +27,7 @@ GROUPS: dict[str, str] = {
 
 MODELS: tuple[ModelEntry, ...] = (
     ModelEntry("bist-r16-e2", "9b", "remote", "delivered", True),
+    ModelEntry("bist-r16-e2", "9b", "remote", "plan-first path", True, True),
     ModelEntry("bist-r32-e3", "9b", "remote", "fine-tuned (r32)"),
     ModelEntry("bist-base-9b", "9b", "remote", "control"),
     ModelEntry("qwen3.5:9b-q4_K_M", "9b", "remote", "ready-made"),
@@ -38,3 +40,8 @@ MODELS: tuple[ModelEntry, ...] = (
 def model_dir(tag: str) -> str:
     """Directory name for a model tag: ``:`` and ``/`` become ``-``."""
     return tag.replace(":", "-").replace("/", "-")
+
+
+def entry_dir(entry: ModelEntry) -> str:
+    """Directory of one lineup row: the tag's, with ``-planned`` for the plan-first row."""
+    return model_dir(entry.tag) + ("-planned" if entry.planned else "")

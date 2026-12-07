@@ -591,3 +591,50 @@ def test_the_command_line_has_an_opt_in_roles_flag(monkeypatch, tmp_path):
     monkeypatch.setattr(run_eval, "run_eval", fake_run_eval)
     run_eval.main(["--limit", "1", "--out", str(tmp_path), "--roles"])
     assert seen["roles"] is True
+
+
+# --- the plan-first path behind --planned (benchmark row, 7 Dec) ------------------------------
+def test_planned_reaches_the_machine_and_the_records(chosen, tmp_path, monkeypatch):
+    seen = []
+    real = run_eval.machine.run_analysis
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("planned"))
+        return real(*args, **{**kwargs, "planned": False})
+
+    monkeypatch.setattr(run_eval.machine, "run_analysis", spy)
+    question = chosen[0]
+    client = RuleClient({question["question"]: INTENTS[question["id"]]})
+    summary = run_eval.run_eval(
+        [question],
+        client,
+        experiments=("D",),
+        call_tool=GoldenTools(),
+        today=TODAY,
+        repeats=1,
+        out_dir=tmp_path / "on",
+        replay_options={"verify": lambda snapshot_id: []},
+        planned=True,
+    )
+    assert seen == [True]
+    assert [r["params"] for r in _records(tmp_path / "on")] == [{"planned": True}]
+    assert summary["config"]["planned"] is True
+    off = run_eval.run_one("D", question, 0, client, call_tool=GoldenTools(), today=TODAY)
+    assert seen[-1] is False and "params" not in off
+
+
+def test_the_command_line_has_an_opt_in_planned_flag(monkeypatch, tmp_path):
+    parser = run_eval.build_parser()
+    assert parser.parse_args([]).planned is False
+    assert parser.parse_args(["--planned"]).planned is True
+    seen = {}
+
+    def fake_run_eval(questions, client, **kwargs):
+        seen.update(kwargs)
+        return {"metrics": {}}
+
+    monkeypatch.setattr(run_eval, "run_eval", fake_run_eval)
+    run_eval.main(["--limit", "1", "--out", str(tmp_path), "--planned"])
+    assert seen["planned"] is True
+    run_eval.main(["--limit", "1", "--out", str(tmp_path)])
+    assert seen["planned"] is False

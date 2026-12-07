@@ -428,8 +428,8 @@ def test_groups_follow_lineup_order_and_delivered_flag(tmp_path):
     assert [g["label"] for g in bench["groups"]] == list(bm.GROUPS.values())
     tags = [m["tag"] for g in bench["groups"] for m in g["models"]]
     assert tags == [m.tag for m in bm.MODELS]
-    delivered = [m["tag"] for g in bench["groups"] for m in g["models"] if m["delivered"]]
-    assert delivered == ["bist-r16-e2"]
+    delivered = [m["role"] for g in bench["groups"] for m in g["models"] if m["delivered"]]
+    assert delivered == ["delivered", "plan-first path"]
     first = model(bench, "bist-r16-e2")
     assert (first["role"], first["source"], first["endpoint"]) == ("delivered", "remote", LABEL)
     assert model(bench, "bist-0p8b-base")["endpoint"] is None
@@ -644,3 +644,27 @@ def test_docs_build_keeps_the_hand_written_reading(tmp_path, monkeypatch):
     md_path.write_text("# no reading here\n", encoding="utf-8")
     assert benchmark.main(["build", str(run_dir), "--docs"]) == 0
     assert benchmark.READING_MARK not in md_path.read_text(encoding="utf-8")
+
+
+# --- the plan-first row (7 Dec) --------------------------------------------------------------
+def test_the_planned_row_reads_its_own_dir_and_is_labelled(tmp_path):
+    write_run(tmp_path, "bist-r16-e2", known_records())
+    planned = next(m for m in bm.MODELS if m.planned)
+    out = tmp_path / bm.entry_dir(planned) / "eval-20261207T010000Z"
+    out.mkdir(parents=True)
+    rows = full_set()[:10]
+    out.joinpath("records.jsonl").write_text(
+        "".join(json.dumps(r) + chr(10) for r in rows), encoding="utf-8"
+    )
+    bench = benchmark.build(tmp_path)
+    nine = bench["groups"][0]["models"]
+    legacy, plan_first = nine[0], nine[1]
+    assert (legacy["path"], plan_first["path"]) == ("legacy", "planned")
+    assert legacy["records"] == len(known_records()) and plan_first["records"] == 10
+    md, page = benchmark.render_markdown(bench), benchmark.render_html(bench)
+    for text in (md, page):
+        assert "delivered, plan-first path" in text
+        assert "plan-first path" in text.split("Outcome match by category", 1)[1]
+        assert "the path the CLI and UI run" in text
+    empty = benchmark.build(tmp_path / "none")
+    assert "the path the CLI and UI run" not in benchmark.render_markdown(empty)
