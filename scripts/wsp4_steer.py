@@ -37,7 +37,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from bist_harness.wsp import steer
-from bist_harness.wsp.edits import edit_stats, random_control
+from bist_harness.wsp.edits import check_edit, edit_stats, random_control
 from bist_harness.wsp.forward import Model, render_prompt
 from bist_harness.wsp.planned_prompts import prompt_from_dict
 from bist_harness.wsp.practice import TurnPrompt
@@ -159,7 +159,8 @@ def _sha256(path: Path) -> str:
 
 def save_arms(model: Model, config: dict, fit: dict, checkpoint_dir: Path, out_dir: Path) -> dict:
     """Write W (the edit as the weights will hold it), R (its random control) and
-    ``arms.json``; ``KeyError`` when the edited tensor is not in the checkpoint."""
+    ``arms.json``; ``KeyError`` when the edited tensor is not in the checkpoint,
+    ``ValueError`` (``check_edit``) for an arm the rules forbid, before anything is written."""
     from safetensors.torch import save_file
 
     name = steer.down_proj_name(model.model, config["layer"])
@@ -173,6 +174,8 @@ def save_arms(model: Model, config: dict, fit: dict, checkpoint_dir: Path, out_d
         weight, fit["u"], fit["k"], fit["key"], config["alpha"], seed=0
     )
     control = random_control({name: new}, {name: weight}, seed=CONTROL_SEED)[name]
+    for tensor in (new, control):
+        check_edit(name, weight, tensor)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {"name": name, "config": config, "rounding": rounding}

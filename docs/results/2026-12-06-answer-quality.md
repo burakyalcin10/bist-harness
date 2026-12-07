@@ -419,18 +419,21 @@ Bağımsız cevaplarla karşılaştırma:
 | Adım | Karar | Ölçü |
 |---|---|---|
 | G-35 yargı turu | kalmadı | 27 turda 2 doğru, 3 yanlış, 11 ret |
-| G-36 `window_stats` çıktıları | kaldı | kontrole göre +15 (20 soru) |
+| G-36 `window_stats` çıktıları | kaldı, kabul kuralından sapma (Burak'ın onayı bekliyor) | kontrole göre +15 (20 soru) |
 | G-37 dönem bağlama | geri alındı | 459 → 452, çağrısız tur 0 → 14 |
 | G-38 EXTREMES tarama turu | geri alındı | puan aynı, ret 21 → 29 |
-| G-40 yinelenen çağrı | kaldı | kontrole göre +6 (13 soru), çağrısız tur 0 |
+| G-40 yinelenen çağrı | kaldı, spec kısıtından sapma (Burak'ın onayı bekliyor) | kontrole göre +6 (13 soru), çağrısız tur 0 |
 | G-39 `split` örneği | kaldı (Burak) | kontrole göre −1 (34 soru); X02'nin ayrımı düzeldi |
 
 - **Set 1–4:** 443 → 460/669. Bunlar birleştirilmiş kayıtlar; aynı kodla bile adım başına birkaç
   puan koşu gürültüsü var.
 - **Set 8 (temiz):** main 279 → sprint 10 **294/459** (+15).
-- **Set 7:** 98 → **116/178**.
+- **Set 7:** 98 → **116/178**. Değişiklikler set 7'nin kayıplarından türetildi; bu bir teşhis
+  setidir, temiz kanıt değildir.
 - **Hüküm oranı:** elle okunan hüküm tabanda 0/39, set 8'de iki kolda da 0/8. Yargı sorunu
   çözülmedi:
   - istem yolu kalmadı (G-35);
   - WSP-4 ön koşul kapısından geçmedi (`docs/results/2026-12-07-wsp4.md`).
-- **Bekleyen karar:** `sprint-10-dev`'i main'e birleştirmek Burak'ın kararı.
+- **Bekleyen kararlar (Burak):** `sprint-10-dev`'i main'e birleştirmek; G-36'nın kabul kuralından
+  sapması; G-40 düzeltmesinin (`7a37c7b`) spec'in "ikinci cevabı olduğu gibi kabul eder" kısıtından
+  sapması (ikinci cevap geçerli çağrı önermezse ilk cevabın çağrısı kalıyor). Karar günlüğü madde 20.

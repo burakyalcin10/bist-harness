@@ -131,6 +131,8 @@ def read_outputs(items_by_set: dict[int, list[dict]], outputs: list[dict]) -> di
     grouped: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
     for row in outputs:
         qid, sub_id, chunk = row["record_id"].split(":")
+        if not chunk.isdigit():  # a tool turn of base.jsonl (qid:TOOL:sub)
+            continue
         grouped.setdefault((row["config"], qid, sub_id), []).append((int(chunk), row["reply"]))
     result: dict[str, dict] = {}
     for (config, qid, sub_id), replies in sorted(grouped.items()):

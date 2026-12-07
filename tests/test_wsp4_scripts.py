@@ -91,6 +91,15 @@ def test_read_counts_unparsed_replies_apart():
     assert out["L"]["subs"] == 1 and out["L"]["unparsed"] == 1 and out["L"]["verdicts"] == 0
 
 
+def test_read_skips_tool_turn_rows_of_base():
+    rows = [
+        {"config": "L", "record_id": "Q01:S2:0", "reply": "duz metin"},
+        {"config": "L", "record_id": "Q01:LOAD_MARKET_DATA:S1", "reply": "<function=x>"},
+    ]
+    out = _script("wsp4_turns").read_outputs({2: [_item()]}, rows)
+    assert out["L"]["subs"] == 1 and out["L"]["unparsed"] == 1
+
+
 def test_read_counts_a_verdict_and_not_a_restatement():
     rows = [
         {
@@ -251,6 +260,19 @@ def test_save_arms_writes_w_and_a_matching_control(tiny_model, tmp_path):
     w, r = load_file(str(out / "W.safetensors")), load_file(str(out / "R.safetensors"))
     assert list(w) == [name] and list(r) == [name] and not w[name].equal(r[name])
     assert json.loads((out / "arms.json").read_text(encoding="utf-8"))["W"]["sha256"]
+
+
+def test_save_arms_refuses_an_arm_that_check_edit_rejects(tiny_model, tmp_path, monkeypatch):
+    steer_script = _script("wsp4_steer")
+    name = "model.layers.1.mlp.down_proj.weight"
+    ckpt = _checkpoint(tmp_path, [name])
+    out = tmp_path / "arms"
+    monkeypatch.setattr(
+        steer_script, "random_control", lambda edits, base, seed: {n: 2 * base[n] for n in base}
+    )
+    with pytest.raises(ValueError, match="constant"):
+        steer_script.save_arms(tiny_model, {"layer": 1, "alpha": 2.0}, _fit(), ckpt, out)
+    assert not (out / "R.safetensors").exists() and not (out / "W.safetensors").exists()
 
 
 def test_steps_run_end_to_end_on_the_tiny_model(tiny_model, tmp_path, monkeypatch):
