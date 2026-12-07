@@ -18,22 +18,28 @@ Sunumda çalışan sistem: `main` (sprint 10 birleştirildi, K-179). Model `bist
 
 | Komut | Ne açar |
 |---|---|
-| `bist --lock-model` | Terminal arayüzü: ana checkout, `bist-r16-e2`, referans tarih 2026-11-28; model oturumdan değiştirilemez |
-| `bist-ui --lock-model` | Web arayüzü, aynı ayarlarla; tarayıcı kendiliğinden açılır |
+| `bist` | Terminal arayüzü: ana checkout, `bist-r16-e2`, referans tarih 2026-11-28; `/model` ile başka modele geçilebilir |
+| `bist-ui` | Web arayüzü, aynı ayarlarla; tarayıcı kendiliğinden açılır |
+
+Burak'ın kararı (7 Aralık gece): `--lock-model` kullanılmıyor; denenen diğer modeller (WSP
+denemesi dahil) `/model` ile canlı gösterilecek. Teslim modeli dışındaki modele geçince "Not the
+delivered model" uyarısı çıkar; o modelin cevabı teslim sisteminin cevabı değildir. Hoca
+sorularından önce `/model` ile `bist-r16-e2`'ye dön. `/report` her cevabın modelini kayıttan
+yazar.
 
 Arayüz `--today` olmadan açılırsa varsayılan tarih 2024-06-28 olur. O zaman 2025–2026
 soruları "gelecek tarih" diye reddedilir. `bist-ui` bunu kendisi ayarlıyor.
 
 ## Hocanın göndereceği sorular: cevabı iletme
 
-1. `bist --lock-model` aç, soruyu yapıştır, cevabı bekle.
+1. `bist` aç (model `bist-r16-e2` olmalı; `/model` ile kontrol et), soruyu yapıştır, cevabı bekle.
 2. `/report` yaz. Üç dosya çıkar: `runs/reports/<AN-…>.txt`, `.html` ve `.pdf`.
 3. Teams mesajına `.txt` dosyasının içeriğini yapıştır; `.pdf`'i ek olarak koy.
 
 Metin ve PDF cevabı kayıttan alır ve kelimelerini değiştirmez. Analiz kimliği (AN-…)
 ikisinde de yazar; hoca sorarsa `/replay` aynı araç çağrılarını yeniden koşar. Daha önceki
 bir cevap için `/report AN-…`. Kısa bir soruda tek komut da olur:
-`bist --lock-model --ask "<soru>" --report`. Uzun ve tırnak içeren sorularda etkileşimli yol
+`bist --ask "<soru>" --report`. Uzun ve tırnak içeren sorularda etkileşimli yol
 daha güvenli.
 
 ## İki yol: hazır örnekler ve canlı soru
