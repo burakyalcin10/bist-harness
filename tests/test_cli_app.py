@@ -361,6 +361,22 @@ def test_ask_flag_writes_the_answer_page_and_prints_its_path(offline_main, capsy
     assert (tmp_path / "repo" / "runs" / "cli-pages" / "a1.html").exists()
 
 
+def test_ask_with_report_writes_the_text_after_the_answer(offline_main, capsys, tmp_path):
+    from bist_harness.cli import report
+
+    offline_main.setattr(report, "find_browser", lambda: None)
+    assert cli_main.main(["--ask", QUESTION, "--no-color", "--report"]) == 0
+    out = capsys.readouterr().out
+    text = tmp_path / "repo" / "runs" / "reports" / "a1.txt"
+    assert ANSWER.strip() in text.read_text(encoding="utf-8")
+    assert out.index(ANSWER.strip()) < out.index("runs/reports/a1.txt")
+
+
+def test_report_without_ask_is_refused(offline_main, capsys):
+    assert cli_main.main(["--report", "--no-color"]) == 2
+    assert "--report needs --ask" in capsys.readouterr().err
+
+
 def test_cli_job_marks_the_surface_as_cli(offline_main, capsys):
     SURFACES_SEEN.clear()
     assert cli_main.main(["--ask", QUESTION, "--no-color"]) == 0

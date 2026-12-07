@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from rich.console import Console
 
 from bist_harness import demo
-from bist_harness.cli import render, status
+from bist_harness.cli import commands, render, status
 from bist_harness.cli.app import CliSession
 from bist_harness.cli.theme import theme_for
 from bist_harness.config import REPO_ROOT, Settings
@@ -180,6 +180,11 @@ def _main(argv: Sequence[str] | None) -> int:
     parser.add_argument("--no-color", action="store_true", help="plain text, ASCII logo")
     parser.add_argument("--ask", metavar="QUESTION", help="ask one question, print the answer")
     parser.add_argument(
+        "--report",
+        action="store_true",
+        help="with --ask: also write the answer as text to paste and a short PDF (runs/reports/)",
+    )
+    parser.add_argument(
         "--images",
         choices=("auto", "sixel", "link", "off"),
         default="auto",
@@ -191,6 +196,9 @@ def _main(argv: Sequence[str] | None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if not _valid_date(args.today):
         print("error: --today must be a date as YYYY-MM-DD", file=sys.stderr)
+        return 2
+    if args.report and args.ask is None:
+        print("error: --report needs --ask (in a session, type /report)", file=sys.stderr)
         return 2
 
     _utf8_streams()
@@ -285,7 +293,11 @@ def _main(argv: Sequence[str] | None) -> int:
     )
     cli.model_status = model_status
     if args.ask is not None:
-        return 0 if cli.ask(args.ask, charts=False) is not None else 1  # no chart, no hint
+        if cli.ask(args.ask, charts=False) is None:  # no chart, no hint
+            return 1
+        if args.report:
+            commands.dispatch(cli, "/report")
+        return 0
     if _isatty(sys.stdin) and _isatty(sys.stdout):
         cli.read_line, cli.read_key, cli.read_reason = _terminal_input(cli)
     return cli.run()

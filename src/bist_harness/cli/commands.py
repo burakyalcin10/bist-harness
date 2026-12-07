@@ -46,7 +46,7 @@ from rich.style import Style
 from rich.text import Text
 
 from bist_harness import demo, trace_export
-from bist_harness.cli import answer_page, render, status
+from bist_harness.cli import answer_page, render, report, status
 from bist_harness.cli import app as cli_app
 from bist_harness.config import REPO_ROOT
 from bist_harness.eval import benchmark
@@ -54,6 +54,8 @@ from bist_harness.harness import model_card, replay
 from bist_harness.harness import session as harness_session
 from bist_harness.harness.machine import MODEL_UNAVAILABLE, _failure
 from bist_harness.ui import series as ui_series
+from bist_harness.ui import view as ui_view
+from bist_harness.ui.labels import data_until as capped_until
 from bist_harness.ui.server import REPLAY_FAILED, _replay_payload
 
 if TYPE_CHECKING:
@@ -70,6 +72,8 @@ NOT_REPLAYABLE = (
 LOCKED = "Model is locked for the presentation."
 MODEL_USAGE = "Usage: /model <source> <model>  (type /model to see them)"
 EXPORT_DIR = ("runs", "cli-exports")  # the default /export folder, under the repository
+REPORT_DIR = ("runs", "reports")  # where /report writes, under the repository
+_ANALYSIS_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # never a path
 EXAMPLE_TITLE = "Recorded example (no model call)"
 CHART_DIR = ("runs", "cli-charts")  # chart PNGs, under the repository (runs/ is outside git)
 NO_CHART = "No chart for this analysis."
@@ -402,6 +406,44 @@ def _export_cmd(session: CliSession, args: list[str]) -> None:
     # the format of ``python -m bist_harness.trace_export``
     target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     _say(session, f"Trace written to {_shown_path(target)}", "ok")
+
+
+# --- /report -------------------------------------------------------------------------------------
+def _report_cmd(session: CliSession, args: list[str]) -> None:
+    """The stored answer as text to paste and a short PDF (``cli.report``), from its record."""
+    if args:
+        analysis_id = args[0].strip()
+        if not _ANALYSIS_ID.match(analysis_id):
+            _say(session, "Report refused: not an analysis id (AN-...).", "bad")
+            return
+    else:
+        analysis_id = _last_id(session)
+        if analysis_id is None:
+            return
+    conn = session.store()
+    try:
+        analysis = harness_session.load(analysis_id, conn)
+    except KeyError:
+        _say(session, NOT_FOUND, "bad")
+        return
+    finally:
+        conn.close()
+    today = analysis.today or session.today
+    last_price = getattr(session.runner, "data_until", None)
+    view = ui_view.build_view(analysis, today=today, data_until=last_price)
+    if last_price:  # the view keeps it for its steps only; the report names it
+        view["data_until"] = capped_until(today, last_price)
+    files = report.write(view, REPO_ROOT.joinpath(*REPORT_DIR))
+    _say(session, f"Text written to {_shown_path(files.text)} (paste it as it is)", "ok")
+    if files.pdf is not None:
+        _say(session, f"PDF written to {_shown_path(files.pdf)}", "ok")
+    else:
+        _say(
+            session,
+            f"No PDF: neither Edge nor Chrome printed it; print {_shown_path(files.html)} "
+            "from a browser instead.",
+            "muted",
+        )
 
 
 # --- /chart --------------------------------------------------------------------------------------
@@ -884,6 +926,12 @@ COMMANDS: dict[str, Command] = {
             "[path]",
             "write the last trace as JSON (default runs/cli-exports/<analysis_id>.trace.json)",
             _export_cmd,
+        ),
+        Command(
+            "/report",
+            "[analysis_id]",
+            "the last (or a stored) answer as text to paste and a short PDF (runs/reports/)",
+            _report_cmd,
         ),
         Command("/facts", "", "the recorded project facts", _facts),
         Command("/history", "", "the questions of this session and their outcomes", _history),

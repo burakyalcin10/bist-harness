@@ -234,6 +234,7 @@ def test_commands_table_has_every_command():
         "/benchmark",
         "/examples",
         "/export",
+        "/report",
         "/facts",
         "/history",
         "/clear",
@@ -595,6 +596,68 @@ def test_export_through_a_link_out_of_the_repo_is_refused(tmp_path, repo):
     out = _text(console)
     assert out.count("Export refused") == 2
     assert list(outside.iterdir()) == []
+
+
+# --- report ----------------------------------------------------------------------------------
+def test_report_writes_the_last_answer_from_its_record(tmp_path, repo, monkeypatch):
+    from bist_harness.cli import report
+
+    monkeypatch.setattr(report, "find_browser", lambda: None)
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    commands.dispatch(s, "/report")
+    folder = repo / "runs" / "reports"
+    text = (folder / f"{analysis.analysis_id}.txt").read_text(encoding="utf-8")
+    assert (folder / f"{analysis.analysis_id}.html").is_file()
+    assert TRACED_QUESTION in text and analysis.analysis_id in text
+    first_words = analysis.answer.splitlines()[0].split("[")[0].strip()
+    assert first_words and first_words in text
+    out = _flat(_text(console))
+    assert f"runs/reports/{analysis.analysis_id}.txt" in out
+    assert "No PDF" in out
+
+
+def test_report_names_the_date_the_data_runs_to(tmp_path, repo, monkeypatch):
+    from bist_harness.cli import report
+
+    monkeypatch.setattr(report, "find_browser", lambda: None)
+    s, console, path = _session(tmp_path)
+    s.runner.data_until = "2026-11-13"
+    analysis = _traced(s, path)
+    commands.dispatch(s, "/report")
+    text = (repo / "runs" / "reports" / f"{analysis.analysis_id}.txt").read_text(encoding="utf-8")
+    assert "2026-11-13" in text
+
+
+def test_report_takes_a_stored_analysis_id(tmp_path, repo, monkeypatch):
+    from bist_harness.cli import report
+
+    monkeypatch.setattr(report, "find_browser", lambda: None)
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    s.last_view = None
+    commands.dispatch(s, f"/report {analysis.analysis_id}")
+    assert (repo / "runs" / "reports" / f"{analysis.analysis_id}.txt").is_file()
+
+
+def test_report_of_an_unknown_id_writes_nothing(tmp_path, repo):
+    s, console, _ = _session(tmp_path)
+    commands.dispatch(s, "/report AN-nothere")
+    assert "was not found in the records" in _text(console)
+    assert not (repo / "runs" / "reports").exists()
+
+
+def test_report_refuses_an_id_that_is_a_path(tmp_path, repo):
+    s, console, _ = _session(tmp_path)
+    commands.dispatch(s, "/report ../../evil")
+    assert "not an analysis id" in _text(console)
+    assert not (repo / "runs" / "reports").exists()
+
+
+def test_report_without_an_answer_asks_for_one(tmp_path, repo):
+    s, console, _ = _session(tmp_path)
+    commands.dispatch(s, "/report")
+    assert NO_ANALYSIS in _text(console)
 
 
 # --- model -----------------------------------------------------------------------------------
