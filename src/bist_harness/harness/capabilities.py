@@ -532,6 +532,39 @@ def asks_about_system(question: str) -> bool:
     return previous and bool(_AGAIN.search(folded) or _EVIDENCE.search(folded))
 
 
+# G-44: the words of the system's own analysis output (the project document's output sections,
+# the analytic labels, the gate statuses, evidence ids). A question the model reads as out of
+# scope that asks for this output about study stocks is an analysis request.
+_OUTPUT_PHRASES = re.compile(
+    r" (?:gozlenen baglam[a-z]*|observed context|kanit set[a-z]*|evidence set|analitik durum[a-z]*"
+    r"|analytic state|analiz cikti[a-z]*|analysis output|kalite[a-z]* kapi[a-z]*|quality gate"
+    r"|risk gate|risk kapi[a-z]*|pass with warnings|hard block|analysis unsafe|reject signal"
+    r"|potential catch up candidate|technical reversal candidate"
+    r"|fundamental improvement candidate)(?= )"
+)
+_OUTPUT_CODES = re.compile(r"\b(?:PASS|INVESTIGATE|E\d{1,2})\b")
+_CANDIDATE_SCENARIO = {
+    "POTENTIAL_CATCH_UP_CANDIDATE": "SECTOR_LAGGARD",
+    "TECHNICAL_REVERSAL_CANDIDATE": "TECHNICAL_REVERSAL",
+    "FUNDAMENTAL_IMPROVEMENT_CANDIDATE": "FUNDAMENTAL_REACTION",
+}
+OUTPUT_DEFAULT_SCENARIO = "PRICE_SUMMARY"
+
+
+def analysis_output_scenario(question: str) -> str | None:
+    """The scenario of a question asking for the analysis output about study stocks (G-44):
+    the scenario of the first candidate label it names, else ``PRICE_SUMMARY``; None when it
+    names no study stock or uses none of the output's words."""
+    if not any(is_in_universe(t) for t in named_stocks(question)):
+        return None
+    if not (_OUTPUT_PHRASES.search(fold_text(question)) or _OUTPUT_CODES.search(question)):
+        return None
+    named = [
+        (question.find(label), s) for label, s in _CANDIDATE_SCENARIO.items() if label in question
+    ]
+    return min(named)[1] if named else OUTPUT_DEFAULT_SCENARIO
+
+
 SYSTEM_ANSWERS = {
     "en": (
         "This is a question about the system itself, not about market data, so no analysis "

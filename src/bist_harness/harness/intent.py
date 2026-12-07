@@ -1155,6 +1155,16 @@ def parse_intent(
     return intent
 
 
+def rescope_intent(intent: Intent, scenario: str, question: str, *, today: str) -> Intent:
+    """The intent of an out-of-scope reading that asks for the system's analysis output (G-44):
+    the given scenario with its default (or relative) period; ``grounded`` keeps the model's
+    reading."""
+    grounded = {**intent.grounded, "scenario": [intent.scenario, scenario]}
+    again = replace(intent, scenario=scenario, grounded=grounded)
+    again = _apply_default_period(again, today)
+    return _apply_relative_period(again, question, today)
+
+
 # --- relative periods ("yıllık", "son 6 ay", "last year", "2025'te") ---------------------
 # Read from the folded question, only when the period is the scenario default and the question
 # names no date. The window ends today (the run's ``today`` is already capped to the data end).

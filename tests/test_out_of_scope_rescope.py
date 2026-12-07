@@ -1,0 +1,60 @@
+"""G-44: a question the model reads as out of scope but that asks for the system's own analysis
+output (labels, gate status, evidence set) about study stocks runs on the planned path."""
+
+from __future__ import annotations
+
+import pytest
+
+from bist_harness.harness import machine
+from bist_harness.harness.plan import PLAN_PROMPT
+
+from .test_machine import FakeTools, ScriptedClient, intent, private_store  # noqa: F401
+
+TODAY = "2026-11-28"
+OUTPUT_QUESTION = (
+    "15.06.2026 itibarıyla ASELS için gözlenen bağlamı, kanıt setini (E1, E2) ve kapı sonucunu "
+    "ver. TECHNICAL_REVERSAL_CANDIDATE verilebilir mi?"
+)
+OUT = intent(
+    scenario="OUT_OF_SCOPE", ticker=None, start=None, end=None, as_of="2026-06-15", language="tr"
+)
+PLAN_HEAD = PLAN_PROMPT.split("{", 1)[0][:60]
+
+
+def _run(question, client, *, planned):
+    return machine.run_analysis(
+        question,
+        client,
+        call_tool=FakeTools(),
+        today=TODAY,
+        explain_fn=lambda *a: None,
+        planned=planned,
+    )
+
+
+def test_an_output_request_read_out_of_scope_goes_to_the_plan_turn():
+    client = ScriptedClient(OUT)  # the plan turn is not scripted: asking for it ends the test
+    with pytest.raises(AssertionError, match="more often than scripted"):
+        _run(OUTPUT_QUESTION, client, planned=True)
+    assert len(client.requests) == 2
+    assert client.requests[1]["messages"][0]["content"].startswith(PLAN_HEAD)
+
+
+def test_the_rescoped_intent_keeps_the_model_reading_and_the_as_of_period():
+    from bist_harness.harness import intent as im
+
+    first = im.Intent("OUT_OF_SCOPE", None, None, None, None, "2026-06-15", "tr")
+    again = im.rescope_intent(first, "TECHNICAL_REVERSAL", OUTPUT_QUESTION, today=TODAY)
+    assert again.scenario == "TECHNICAL_REVERSAL"
+    assert again.grounded["scenario"] == ["OUT_OF_SCOPE", "TECHNICAL_REVERSAL"]
+    assert again.end == "2026-06-15" and again.start is not None
+
+
+def test_without_the_planned_path_an_out_of_scope_reading_stays_out_of_scope():
+    analysis = _run(OUTPUT_QUESTION, ScriptedClient(OUT), planned=False)
+    assert analysis.outcome == "OUT_OF_SCOPE"
+
+
+def test_an_out_of_scope_question_without_output_words_stays_out_of_scope():
+    analysis = _run("ASELS'in genel merkezi hangi şehirde?", ScriptedClient(OUT), planned=True)
+    assert analysis.outcome == "OUT_OF_SCOPE"

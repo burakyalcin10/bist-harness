@@ -59,6 +59,7 @@ from bist_harness.harness.intent import (
     fold_text,
     keyword_guard,
     parse_intent,
+    rescope_intent,
     reversal_grounding,
 )
 from bist_harness.harness.planned_evidence import label_evidence, planned_evidence
@@ -573,6 +574,20 @@ def run_analysis(
         run.close(GUARDED_ROUTE, OUT_OF_SCOPE, capabilities.system_answer(language))
         return analysis
 
+    # G-44: an out-of-scope reading of a question asking for the analysis output (a label, the
+    # gate status, the evidence set) about study stocks runs on the planned path; the plan, the
+    # tool calls, the label and the answer stay the model's. The wording decides only where
+    # the model's reading cannot run (K-163); a question about the system was answered above.
+    rescoped = None
+    if planned and intent.scenario == "OUT_OF_SCOPE" and keyword_guard(question) is None:
+        rescoped = capabilities.analysis_output_scenario(question)
+        if rescoped is not None:
+            intent = rescope_intent(intent, rescoped, question, today=today)
+            analysis.intent = dataclasses.asdict(intent)
+    rescope_note = (
+        {"model_scenario": "OUT_OF_SCOPE", "routed": "analysis_output"} if rescoped else {}
+    )
+
     guarded = _guarded_outcome(intent, question)
     informational = False
     if guarded is not None:
@@ -632,7 +647,10 @@ def run_analysis(
     ):
         # design §1: a stock the plan names fills the intent's missing ticker
         plan, plan_extra = _plan_turn(question, client, intent, today)
-        symbols = [t for s in plan.subquestions if s.unanswerable is None for t in s.tickers]
+        subs = plan.subquestions
+        if rescoped:  # G-44: the stock a LABEL sub-question asks about is the analysis's stock
+            subs = tuple(sorted(subs, key=lambda s: s.kind != "LABEL"))
+        symbols = [t for s in subs if s.unanswerable is None for t in s.tickers]
         if symbols:
             grounded = {**intent.grounded, "ticker": [intent.ticker, "plan"]}
             intent = dataclasses.replace(intent, ticker=symbols[0], grounded=grounded)
@@ -646,6 +664,7 @@ def run_analysis(
             scenario=intent.scenario,
             reason=problem,
             harness_version=HARNESS_VERSION,
+            **rescope_note,
         )
         if problem in CAPABILITY_MAP_REASONS:  # what was missing and what can be asked
             answer_text = capabilities.capability_answer(language, problem, intent, question)
@@ -687,6 +706,7 @@ def run_analysis(
             scenario=intent.scenario,
             harness_version=HARNESS_VERSION,
             **index_note,
+            **rescope_note,
             **(plan_extra if use_plan else {}),
         )
     run.save()

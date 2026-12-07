@@ -583,3 +583,38 @@ def test_the_page_notice_of_a_system_question_says_so():
     oos = run("Write me a poem", scenario="OUT_OF_SCOPE", ticker=None, start=None, end=None)
     texts = [n["text"] for n in build_view(oos, today=TODAY)["notices"]]
     assert any(t.startswith("The question is outside the system's scope") for t in texts)
+
+
+# --- G-44: a question asking for the system's own analysis output ---------------------------
+@pytest.mark.parametrize(
+    ("question", "scenario"),
+    [
+        (
+            "ASELS için TECHNICAL_REVERSAL_CANDIDATE etiketi verilebilir mi? Kanıtları E1, E2 diye ver.",
+            "TECHNICAL_REVERSAL",
+        ),
+        (
+            "EREGL ve KRDMD için POTENTIAL_CATCH_UP_CANDIDATE ya da TECHNICAL_REVERSAL_CANDIDATE?",
+            "SECTOR_LAGGARD",
+        ),
+        ("Produce the analysis output for TCELL with the quality gate result.", "PRICE_SUMMARY"),
+        ("BIMAS için gözlenen bağlamı ve kanıt setini çıkar; kapı PASS mı?", "PRICE_SUMMARY"),
+        ("FROTO: FUNDAMENTAL_IMPROVEMENT_CANDIDATE verilebilir mi?", "FUNDAMENTAL_REACTION"),
+    ],
+)
+def test_a_request_for_the_analysis_output_gets_its_scenario(question, scenario):
+    assert capabilities.analysis_output_scenario(question) == scenario
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "THYAO'nun genel müdürü kim?",  # names a study stock, no output vocabulary
+        "KRDMD hakkında kısa bir şiir yaz.",
+        "SISE için kanıt seti ve kapı sonucu (PASS / HARD_BLOCK) ver.",  # not a study stock
+        "Gözlenen bağlam ve kanıt seti nedir?",  # no stock at all
+        "Who won the derby? Pass the ball to THYAO fans.",  # 'Pass' is not the gate status
+    ],
+)
+def test_other_questions_get_no_analysis_output_scenario(question):
+    assert capabilities.analysis_output_scenario(question) is None
