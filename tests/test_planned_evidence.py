@@ -1,5 +1,7 @@
 """Evidence of the planned path (design 2026-12-02 §6)."""
 
+import calendar
+
 import pytest
 
 from bist_harness.eval.number_check import collect_numbers, extract_numbers, numbers_match
@@ -389,3 +391,88 @@ def test_window_stats_schema_text_is_unchanged():
     tools = to_ollama_tools(("window_stats",), planned=True)
     digest = hashlib.sha256(json.dumps(tools, sort_keys=True).encode()).hexdigest()
     assert digest[:16] == "5da5d26e7c3d04c7"
+
+
+# --- 7 Dec live test (PGSUS divergence): the divergence rows a sub-question sees follow its
+# period, and the cap counts a line shared by several sub-questions once.
+DIV_WIDE = (
+    "find_divergences",
+    {"ticker": "ASELS", "start": "2019-01-01", "end": "2023-12-31", "side": "BEARISH"},
+)
+
+
+def _div_dates(evidence, labels) -> set[str]:
+    by_label = {e.label: e for e in evidence}
+    return {
+        by_label[label].field[len("checked[") : -1]
+        for label in labels
+        if by_label[label].tool == "find_divergences"
+        and by_label[label].field.startswith("checked[")
+    }
+
+
+def _whole(out) -> tuple[dict, ...]:
+    return ({"label": "p1", "start": out["start"], "end": out["end"]},)
+
+
+def test_a_whole_period_subquestion_sees_only_the_divergence_candidates():
+    analysis = _analysis([DIV_WIDE])
+    _link(analysis, {"S1": [1]})
+    out = analysis.tool_calls[0].output
+    plan = _plan(SubQuestion("S1", "adaylar?", "PATTERN", ("ASELS",), _whole(out)))
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    listed = {r["date"] for r in out["checked"]}  # the tool lists at most 40 pivots
+    candidates = {c["date"] for c in out["candidates"]} & listed
+    assert candidates and len(candidates) < len(listed)  # the data has both kinds
+    assert _div_dates(evidence, groups["S1"]) == candidates
+    fields = {e.field for e in evidence if e.label in groups["S1"]}
+    assert {"candidate_count", "definition"} <= fields
+    for labels in groups.values():  # a dropped pivot line goes to no other group
+        assert _div_dates(evidence, labels) <= candidates
+
+
+def test_a_narrow_period_subquestion_sees_every_pivot_of_its_period():
+    analysis = _analysis([DIV_WIDE])
+    _link(analysis, {"S1": [1], "S3": [1]})
+    out = analysis.tool_calls[0].output
+    pivot = next(r for r in out["checked"] if r["reason"] != "CANDIDATE")
+    year, month = int(pivot["date"][:4]), int(pivot["date"][5:7])
+    last = calendar.monthrange(year, month)[1]
+    narrow = (
+        {"label": "p1", "start": f"{pivot['date'][:7]}-01", "end": f"{pivot['date'][:7]}-{last}"},
+    )
+    plan = _plan(
+        SubQuestion("S1", "adaylar?", "PATTERN", ("ASELS",), _whole(out)),
+        SubQuestion("S3", "o ayın tepesi uyumsuzluk muydu?", "PATTERN", ("ASELS",), narrow),
+    )
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    in_month = {r["date"] for r in out["checked"] if r["date"][:7] == pivot["date"][:7]}
+    assert pivot["date"] in _div_dates(evidence, groups["S3"])
+    assert _div_dates(evidence, groups["S3"]) == in_month
+
+
+def test_the_cap_counts_a_call_shared_by_subquestions_once():
+    scan = (
+        "scan_events",
+        {
+            "ticker": "ASELS",
+            "periods": [
+                {"label": f"y{y}", "start": f"{y}-01-01", "end": f"{y}-12-31"}
+                for y in (2020, 2021, 2022, 2023)
+            ],
+            "conditions": [{"series": "RSI_14", "op": "<", "value": 55}],
+            "match": "ALL",
+            "forward_days": [5, 20],
+        },
+    )
+    analysis = _analysis([scan])
+    _link(analysis, {"S1": [1], "S2": [1]})
+    plan = _plan(
+        SubQuestion("S1", "olaylar?", "EVENTS", ("ASELS",), ()),
+        SubQuestion("S2", "olaylardan sonra?", "EVENTS", ("ASELS",), ()),
+    )
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    call = analysis.tool_calls[0]
+    lines = [e.label for e in evidence if e.result_id == call.result_id]
+    assert len(lines) <= pe.MAX_LINES < 2 * len(lines)  # counted twice it would be cut
+    assert groups["S1"] == groups["S2"] == lines

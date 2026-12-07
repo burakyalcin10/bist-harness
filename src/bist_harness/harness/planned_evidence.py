@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Sequence
+from datetime import date
 
 from bist_harness.harness.evidence import Evidence, _Formatter, build_evidence
 from bist_harness.harness.plan import Plan
@@ -1200,10 +1201,56 @@ def _ordered(items: list[Evidence], kind: str) -> list[Evidence]:
     return sorted(own or items, key=lambda e: primary.index(e.tool) if e.tool in primary else 99)
 
 
+def _whole_period(periods: Sequence[dict], start, end) -> bool:
+    """No period, or one that spans at least 90 % of the call's ``start``..``end`` (a trading
+    day off at either end still reads as the whole period)."""
+    if not periods:
+        return True
+    try:
+        lo, hi = date.fromisoformat(str(start)), date.fromisoformat(str(end))
+    except ValueError:
+        return True
+    span = max((hi - lo).days, 1)
+    for period in periods:
+        try:
+            a = max(lo, date.fromisoformat(str(period.get("start") or start)))
+            b = min(hi, date.fromisoformat(str(period.get("end") or end)))
+        except ValueError:
+            return True
+        if (b - a).days >= 0.9 * span:
+            return True
+    return False
+
+
+def _period_rows(items: list[Evidence], sub, outputs: dict[str, dict]) -> list[Evidence]:
+    """The divergence pivot lines a sub-question sees (7 Dec live test): over the call's whole
+    period, the candidates only (the other pivots made the answer a copy of the pivot table);
+    over a narrower period, every pivot of that period ("was the March top a divergence?" is
+    answered by a non-candidate line)."""
+    kept: list[Evidence] = []
+    for e in items:
+        out = outputs.get(e.result_id)
+        if e.tool != "find_divergences" or not e.field.startswith("checked[") or not out:
+            kept.append(e)
+            continue
+        day = e.field[len("checked[") : -1]
+        if _whole_period(sub.periods, out.get("start"), out.get("end")):
+            if day in {c.get("date") for c in out.get("candidates") or []}:
+                kept.append(e)
+        elif any(
+            str(p.get("start") or "") <= day <= str(p.get("end") or "9999") for p in sub.periods
+        ):
+            kept.append(e)
+    return kept
+
+
 def _capped(groups: dict[str, list[Evidence]], plan: Plan) -> dict[str, list[Evidence]]:
-    """Drop rows beyond ``MAX_LINES``: secondary rows first, then primary ones; the first
-    item of every call (its summary or definition) always stays."""
-    total = sum(len(v) for v in groups.values())
+    """Drop lines beyond ``MAX_LINES``: secondary lines first, then primary ones; the first
+    item of every call (its summary or definition) always stays. A line in several groups (one
+    call linked to several sub-questions) is one line of the answer (G-21): it counts once and
+    is dropped from every group at once, in the secondary pass only when it is secondary in
+    every group that holds it."""
+    total = len({e.label for v in groups.values() for e in v})
     if total <= MAX_LINES:
         return groups
     kinds = {s.id: s.kind for s in plan.subquestions}
@@ -1217,15 +1264,24 @@ def _capped(groups: dict[str, list[Evidence]], plan: Plan) -> dict[str, list[Evi
                 first_of_call.add(e.label)
             elif e.field == "definition":
                 first_of_call.add(e.label)
+
+    def primary_in(sub_id: str, e: Evidence) -> bool:
+        return e.tool in KIND_TOOLS.get(kinds.get(sub_id, ""), ())
+
     for primary_pass in (False, True):
-        for sub_id, items in keep.items():
-            primary = KIND_TOOLS.get(kinds.get(sub_id, ""), ())
+        for items in keep.values():
             for e in reversed(list(items)):
                 if total <= MAX_LINES:
                     return keep
-                if e.label in first_of_call or (e.tool in primary) != primary_pass:
+                if e.label in first_of_call:
                     continue
-                items.remove(e)
+                holders = [g for g, its in keep.items() if any(x.label == e.label for x in its)]
+                if not holders:  # already dropped with another group
+                    continue
+                if not primary_pass and any(primary_in(g, e) for g in holders):
+                    continue
+                for g in holders:
+                    keep[g][:] = [x for x in keep[g] if x.label != e.label]
                 total -= 1
     return keep
 
@@ -1237,13 +1293,18 @@ def planned_evidence(
     ``{sub_id: [labels]}`` plus ``LABEL`` for the label evidence not in a group."""
     evidence = build_evidence(analysis, language=language)
     links = subquestion_links(analysis)
+    outputs = {
+        c.output["result_id"]: c.output
+        for c in analysis.tool_calls
+        if isinstance(c.output, dict) and isinstance(c.output.get("result_id"), str)
+    }
     groups: dict[str, list[Evidence]] = {}
     grouped: set[str] = set()
     for sub in plan.subquestions:
         ids = set(_result_ids(analysis, links.get(sub.id, [])))
         items = [e for e in evidence if e.result_id in ids]
-        groups[sub.id] = _ordered(items, sub.kind)
-        grouped |= {e.label for e in items}
+        groups[sub.id] = _ordered(_period_rows(items, sub, outputs), sub.kind)
+        grouped |= {e.label for e in items}  # a pivot line left out goes to no other group
     groups[LABEL_GROUP] = [e for e in evidence if e.committed and e.label not in grouped]
     groups = _capped(groups, plan)
     shown = {e.label for items in groups.values() for e in items}
