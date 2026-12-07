@@ -111,7 +111,13 @@ Hocaya baştan "bir cevap 1–2 dakika sürebilir" de.
   kaydında modelin ilk okuması (`model_scenario`) durur. Bu sözler olmadan sorulan bir soru
   yine kapsam dışı dönerse, soruyu "X için … analizi yap" diye yeniden sor.
 - **Soru sınırı** 2000 karakter (G-43; önceden 500'dü).
-- **Tutulmuş sette ölçülmedi:** 7 Aralık gece yapılan G-41–G-44 değişiklikleri canlı
+- **Plan turu her koşuda aynı çıkmıyor:** sıcaklık 0 ve sabit tohuma rağmen aynı soru iki
+  koşuda farklı alt sorular ve dönemler alabiliyor (KRDMD/PGSUS sorusu: `AN-69bf9461ca6a` ve
+  `AN-71d6ee621087`). Bir koşuda tek günlük dönem çıktığında bütün araçlar reddediyordu ve
+  alt sorular "hesaplanamıyor" diyordu; artık o gün itibarıyla senaryonun varsayılan
+  dönemiyle koşuyor (G-46). Bir alt soru yine "hesaplanamıyor" derse soruyu bir kez daha
+  sormak farklı bir plan verebilir; ikisi de kayıtta kalır.
+- **Tutulmuş sette ölçülmedi:** 7 Aralık gece yapılan G-41–G-46 değişiklikleri canlı
   koşular ve test takımıyla denendi, set 8 ölçümünden sonra geldi.
 
 ## Arıza yedeği
