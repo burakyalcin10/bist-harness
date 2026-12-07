@@ -25,3 +25,9 @@
 .ltool { display: block; font-size: 13px; color: var(--slate-ink); overflow-wrap: anywhere; }
 .foot .srcline { display: block; margin-bottom: 4px; }
 @media (max-width: 700px) { .loose { padding-left: 18px; padding-right: 18px; } }
+/* /report prints this page to PDF: the main chart, the steps and each card stay on one page
+ * where they fit, and a heading stays with what follows it (nothing is hidden or reworded) */
+@media print {
+  .horizon, .trace, .fig, .loosebox, .notices { break-inside: avoid; }
+  h2, .hcap, .hsub { break-after: avoid; }
+}

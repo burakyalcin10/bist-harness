@@ -187,3 +187,27 @@ def test_each_tool_is_named_with_the_labels_it_gave_runs_as_ranges():
     assert "window_stats: E20–E22, E24" in text
     assert "scan_events: E7" in text
     assert "window_stats" in report.report_html(_quoted_view())
+
+
+def test_a_given_page_is_written_as_the_report_page_and_printed_as_the_pdf(tmp_path):
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(args)
+        Path(next(a for a in args if a.startswith("--print-to-pdf=")).split("=", 1)[1]).write_bytes(
+            b"%PDF-1.4"
+        )
+
+        class Done:
+            returncode = 0
+
+        return Done()
+
+    page = "<!doctype html><p>the answer page</p>"
+    files = report.write(
+        VIEW, tmp_path, page_html=page, browser=Path("C:/edge/msedge.exe"), run=run
+    )
+    assert files.html.read_text(encoding="utf-8") == page
+    assert seen[0][-1] == files.html.resolve().as_uri()  # the PDF is that page, printed
+    assert files.pdf is not None
+    assert files.text.read_text(encoding="utf-8") == report.report_text(VIEW)

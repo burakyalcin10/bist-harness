@@ -617,6 +617,19 @@ def test_report_writes_the_last_answer_from_its_record(tmp_path, repo, monkeypat
     assert "No PDF" in out
 
 
+def test_report_page_is_the_full_answer_page_with_its_charts(tmp_path, repo, monkeypatch):
+    from bist_harness.cli import report
+
+    monkeypatch.setattr(report, "find_browser", lambda: None)
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    commands.dispatch(s, "/report")
+    page = (repo / "runs" / "reports" / f"{analysis.analysis_id}.html").read_text(encoding="utf-8")
+    # the page the terminal's "Open the full answer" link opens: view, price series, chart code
+    assert 'id="view-data"' in page and 'id="series-data"' in page
+    assert "Answer page" in page
+
+
 def test_report_names_the_date_the_data_runs_to(tmp_path, repo, monkeypatch):
     from bist_harness.cli import report
 

@@ -534,15 +534,23 @@ _AUTO = object()
 
 
 def write(
-    view: dict, folder: Path, *, browser: object = _AUTO, run: Callable = subprocess.run
+    view: dict,
+    folder: Path,
+    *,
+    page_html: str | None = None,
+    browser: object = _AUTO,
+    run: Callable = subprocess.run,
 ) -> ReportFiles:
-    """``<analysis_id>.txt``, ``.html`` and (when a browser prints it) ``.pdf`` in ``folder``."""
+    """``<analysis_id>.txt``, ``.html`` and (when a browser prints it) ``.pdf`` in ``folder``.
+
+    ``page_html`` is the page to keep and print (``/report`` gives the full answer page, so the
+    HTML and the PDF are one document, charts included); without it, the short print page."""
     name = _SAFE_NAME.sub("_", str(view.get("analysis_id") or "")) or "report"
     folder.mkdir(parents=True, exist_ok=True)
     text = folder / f"{name}.txt"
     page = folder / f"{name}.html"
     text.write_text(report_text(view), encoding="utf-8")
-    page.write_text(report_html(view), encoding="utf-8")
+    page.write_text(report_html(view) if page_html is None else page_html, encoding="utf-8")
     chosen = find_browser() if browser is _AUTO else browser
     pdf = folder / f"{name}.pdf"
     if isinstance(chosen, Path) and print_pdf(page, pdf, browser=chosen, run=run):

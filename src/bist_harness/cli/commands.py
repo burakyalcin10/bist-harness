@@ -433,7 +433,13 @@ def _report_cmd(session: CliSession, args: list[str]) -> None:
     view = ui_view.build_view(analysis, today=today, data_until=last_price)
     if last_price:  # the view keeps it for its steps only; the report names it
         view["data_until"] = capped_until(today, last_price)
-    files = report.write(view, REPO_ROOT.joinpath(*REPORT_DIR))
+    try:
+        series = _series(session, analysis)
+    except Exception:  # noqa: BLE001 - the page is written without its price chart
+        series = None
+    # the full answer page ("Open the full answer"), so the HTML and the PDF are one document
+    page = answer_page.page_html(view, series, source=_page_source(series))
+    files = report.write(view, REPO_ROOT.joinpath(*REPORT_DIR), page_html=page)
     _say(session, f"Text written to {_shown_path(files.text)} (paste it as it is)", "ok")
     if files.pdf is not None:
         _say(session, f"PDF written to {_shown_path(files.pdf)}", "ok")

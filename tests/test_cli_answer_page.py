@@ -600,3 +600,12 @@ def test_research_answer_headings_are_headings(tmp_path):
     answer = _section(_render(tmp_path, _html(view))["tree"], "answer")
     paragraphs = [n for n in answer["kids"] if "tag" in n]
     assert "heading" in _cls(paragraphs[0]) and "heading" not in _cls(paragraphs[1])
+
+
+def test_in_print_the_main_chart_the_steps_and_each_card_stay_on_one_page():
+    css = (answer_page.ASSETS / "answer_page.css").read_text(encoding="utf-8")
+    assert "@media print" in css
+    block = css.split("@media print", 1)[1]
+    for selector in (".horizon", ".trace", ".fig"):
+        assert selector in block
+    assert "break-inside: avoid" in block
