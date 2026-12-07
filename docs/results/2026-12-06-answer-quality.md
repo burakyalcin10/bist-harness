@@ -273,6 +273,48 @@ yapmadığı bir çağrının açıklaması. Puan 16 artıyor ve hiçbir soru d�
 **Karar: kaldı (`7a37c7b`).** Hedef tuttu: yeniden sorulan turların bir kısmı farklı çağrı yaptı.
 Puan kontrolün altına düşmedi, ret aynı kaldı.
 
+## G-39: `split` örneği — kaldı (Burak'ın kararı)
+
+- Commit: `dc3fb95`.
+- Değişiklik: `scan_events` şemasındaki `split` açıklaması artık iki seçenek sunuyor: taranan
+  hissenin kendisi ya da XU100. Eski açıklamadaki tek örnek XU100'dü; set 7 X02'de model hissenin
+  kendi rejimini sormak yerine bu örneği kopyalamıştı.
+- Önceki adım: G-40. Kontrol: `7a37c7b`, aynı sorular, aynı sırada.
+- Bu ölçümden itibaren koşular korumalı (`run_guarded.sh`): her soru tek başına koşuyor, kart her
+  sorudan önce kontrol ediliyor.
+- Seçici: `pattern`, 34 soru:
+  - set 1: H01 H02 H04 H05 H06 H10;
+  - set 2: N02 N03 N04 N05 N06 N07 N09 N10 N11 N12;
+  - set 3: T01 T02 T03 T05 T06 T07 T10 T11 T12;
+  - set 4: U02 U03 U04 U05 U06 U08 U10 U11 U12.
+- Kayıtlar: `runs/sprint10/g39/`, `runs/sprint10/ctl39/`.
+
+| 34 sorunun toplamı | Eski kayıtlar | Kontrol (`7a37c7b`) | G-39 (`dc3fb95`) |
+|---|---|---|---|
+| Sayı eşleşmesi | 310/446 | 307/446 | 306/446 |
+| Ret | 10 | 6 | 8 |
+| Çağrısız tur | 0 | 0 | 2 |
+
+- **`split` bağımsız değişkenleri, önce → sonra:**
+  - H01: XU100 / SMA_200 → THYAO / SMA_200. Hisse artık kendi 200 günlük ortalamasına göre
+    ayrılıyor; H01 +4.
+  - H10: XU100 / SMA_200 → MPARK / SMA_20. Soru ayrım istemiyor; puan aynı.
+  - H06 ve T11: XU100 kaldı. Bu iki soru gerçekten piyasa rejimini soruyor.
+  - T01: kontrolde THYAO / SMA_50; G-39'da tarama çağrısı reddedildi.
+- **Kayıplar:**
+  - T11 −4: S1'in çağrısı ayrımı zaten içeriyordu. S2 ve S3 aynı çağrıyı tekrarladı ve bağlandı
+    (G-40). Bağlanan paragraflar "holds" grubunun h5 ve h20 sayılarını göstermedi. Bu, paylaşılan
+    bir çağrının ikinci alt soruda nasıl gösterildiğine dair ayrı bir zayıflık; düzeltilmedi.
+  - T01 −1: model geçersiz bir koşul yazdı (`BB_LOWER <= 0`), çağrı reddedildi, başka çağrı yok.
+  - H06: geçersiz koşul reddi ve çağrısız tur; puan aynı.
+- **Gürültü:** aynı kodla kontrol, eski kayıtlardan 3 puan aşağıda (N12 14 → 10, T06 2 → 3). Set 1–4
+  birleştirilmiş toplam 464 → **460/669**; bu 4 puanın 3'ü koşu gürültüsü, 1'i G-39.
+
+**Karar: kaldı.** Puan kontrolden 1 düştü, bu yüzden kabul kuralı gereği Burak'a soruldu. Burak
+tutmayı seçti, çünkü hedeflenen kopyalama hatası düzeldi. Kayıplar ayrımın kendisinden değil;
+paylaşılan çağrının gösterilmesinden ve tek bir geçersiz koşuldan geliyor. Set 7 X02 Görev 10'da
+görülecek.
+
 ## Belirlenimcilik: planlayıcı koşudan koşuya değişiyor
 
 G-38'de yargı alt sorusu sayısı 29'dan 28'e indi, oysa G-38 planlayıcıya dokunmuyor. Planları
