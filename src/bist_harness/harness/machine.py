@@ -891,10 +891,12 @@ def _plan_turn(question: str, client, intent: Intent, today: str) -> tuple[plann
 
 
 def _replan(plan: planning.Plan, question: str, intent: Intent, today: str) -> planning.Plan:
-    """The same model reply read again with the intent's ticker filled from the plan."""
+    """The same model reply read again with the intent's ticker filled from the plan; a
+    one-day period is read as of that day here too (G-46), as ``make_plan`` does."""
     if plan.failed:
         return planning.fallback_plan(question, intent, plan.raw)
-    return planning.read_plan(plan.raw, question, intent, today=today, data_end=_data_end())
+    again = planning.read_plan(plan.raw, question, intent, today=today, data_end=_data_end())
+    return planning.as_of_periods(again, intent)
 
 
 def _data_end() -> str | None:

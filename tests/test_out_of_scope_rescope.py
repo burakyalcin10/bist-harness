@@ -3,6 +3,8 @@ output (labels, gate status, evidence set) about study stocks runs on the planne
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from bist_harness.harness import machine
@@ -71,3 +73,40 @@ def test_a_rescoped_catch_up_question_without_a_stock_plans_instead_of_ranking_s
     with pytest.raises(AssertionError, match="more often than scripted"):
         _run(question, client, planned=True)
     assert client.requests[1]["messages"][0]["content"].startswith(PLAN_HEAD)
+
+
+def test_a_one_day_period_in_a_plan_that_fills_the_stock_is_read_as_of_that_day():
+    # G-46 through the machine: the plan that fills the stock is read again with that stock,
+    # and the sub-question the model gets must not carry a one-day period (start == end)
+    question = (
+        "15.06.2026 itibarıyla EREGL ve KRDMD için kanıt setini (E1, E2) ver. KRDMD için "
+        "POTENTIAL_CATCH_UP_CANDIDATE verilebilir mi?"
+    )
+    day = {"label": "15.06.2026", "start": "2026-06-15", "end": "2026-06-15"}
+    plan = json.dumps(
+        {
+            "subquestions": [
+                {
+                    "id": "S1",
+                    "ask": "KRDMD close",
+                    "kind": "LEVEL",
+                    "tickers": ["KRDMD"],
+                    "periods": [day],
+                },
+                {
+                    "id": "S2",
+                    "ask": "the label for KRDMD",
+                    "kind": "LABEL",
+                    "tickers": ["KRDMD"],
+                    "periods": [day],
+                },
+            ]
+        }
+    )
+    client = ScriptedClient(OUT, plan, plan)  # the second plan answers the G-16 feedback
+    with pytest.raises(AssertionError, match="more often than scripted"):
+        _run(question, client, planned=True)
+    sub = json.loads(client.requests[3]["messages"][-1]["content"].split("Sub-question: ", 1)[1])
+    assert sub["id"] == "S1"
+    # SECTOR_LAGGARD reads 180 days up to the day
+    assert sub["periods"] == [{"label": "15.06.2026", "start": "2025-12-17", "end": "2026-06-15"}]
