@@ -639,11 +639,13 @@ def run_analysis(
     problem = None if informational else check_intent(intent, today=today, question=question)
     plan: planning.Plan | None = None
     plan_extra: dict = {}
+    # a rescoped question names its stocks: the plan fills the stock, never a sector overview
+    stockless_rescope = rescoped is not None and not intent.ticker
     if (
         planned
-        and problem == "MISSING_TICKER"
+        and (problem == "MISSING_TICKER" or stockless_rescope)
         and intent.scenario in planned_states.PLANNED_SCENARIOS
-        and not _sector_overview(intent)
+        and (stockless_rescope or not _sector_overview(intent))
     ):
         # design §1: a stock the plan names fills the intent's missing ticker
         plan, plan_extra = _plan_turn(question, client, intent, today)

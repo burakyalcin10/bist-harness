@@ -58,3 +58,16 @@ def test_without_the_planned_path_an_out_of_scope_reading_stays_out_of_scope():
 def test_an_out_of_scope_question_without_output_words_stays_out_of_scope():
     analysis = _run("ASELS'in genel merkezi hangi şehirde?", ScriptedClient(OUT), planned=True)
     assert analysis.outcome == "OUT_OF_SCOPE"
+
+
+def test_a_rescoped_catch_up_question_without_a_stock_plans_instead_of_ranking_sectors():
+    # SECTOR_LAGGARD with no stock is a sector overview; a rescoped question names its stocks,
+    # so the plan turn fills the stock (the stock a LABEL sub-question asks about first)
+    question = (
+        "15.06.2026 itibarıyla EREGL ve KRDMD için kanıt setini (E1, E2) ver. KRDMD için "
+        "POTENTIAL_CATCH_UP_CANDIDATE verilebilir mi?"
+    )
+    client = ScriptedClient(OUT)
+    with pytest.raises(AssertionError, match="more often than scripted"):
+        _run(question, client, planned=True)
+    assert client.requests[1]["messages"][0]["content"].startswith(PLAN_HEAD)
