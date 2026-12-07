@@ -363,3 +363,74 @@ koşu gürültüsünü de katıyor. Bu bulgu kararları şöyle etkiliyor:
   çıkıyor; G-36'da 8. G-36'ya yazılan yeni retlerin bir kısmı bu gürültü.
 - **Kural:** bundan sonraki adımlar (G-40, G-39) önceki kodla aynı sırada art arda koşulur. Değişiklik
   bu kontrolle karşılaştırılır.
+
+## Temiz ölçüm: set 8 (bir kez, 7 Aralık)
+
+- Model: iki kolda da teslim edilen `bist-r16-e2`; fark yalnız harness'ta.
+- Kollar:
+  - sprint 10: `dc3fb95` (G-36, G-40, G-39);
+  - main: `11aa6e0`.
+- Koşu sırası sprint 10, sonra main. Koşular korumalı (`run_guarded.sh`); `UNAVAILABLE` kaydı yok.
+- Kayıtlar: `runs/sprint10/final/`, `runs/sprint10/final-main/`.
+
+| Set 8 | main (`11aa6e0`) | sprint 10 (`dc3fb95`) |
+|---|---|---|
+| Sayı eşleşmesi | 279/459 (%60,8) | **294/459 (%64,1)** |
+| Ret | 3 | 2 |
+| Çağrısız tur | 2 | 2 |
+| Yargı alt sorusu | 8 | 8 |
+| Hüküm (sayaç) | 2 | 0 |
+| Hüküm (elle) | 0 | 0 |
+
+- Soru soru: Y07 +10, Y05 +5, Y02 +1, Y06 −1; kalan 8 soru aynı.
+- Main'de sayacın hüküm saydığı 2 paragraf (Y01 S2, Y02 S2) kanıt satırlarının aynen tekrarı.
+  Main'in kayıtlarında `evidence` alanı yok, bu yüzden sayaç tekrarı ayıramıyor; tabanda da böyleydi.
+- Planlayıcı koşudan koşuya değiştiği için tek bir sorudaki fark birkaç puan gürültü taşıyabilir
+  ("Belirlenimcilik"). Kazancın büyük kısmı iki soruda (Y07, Y05) ve belirgin düşen soru yok.
+
+## Set 7 teşhisi (sprint 10, `dc3fb95`)
+
+- Kayıtlar: `runs/sprint10/final7/`.
+- Puan: taban 98/178 → **116/178**. Ret 2 → 3 (X10 1 → 2).
+- Soru soru: X01 +3, X02 +2, X08 +7, X09 +5, X12 +1; kalanlar aynı.
+
+Bağımsız cevaplarla karşılaştırma:
+
+- **X01:** 9/9. Taban 6/9'du.
+- **X02 (G-39'un hedefi):** `split` artık hissenin kendisi (THYAO / SMA_200); taban XU100'ü kopyalıyordu.
+  "200 günlük ortalamanın altında" grubu 9/9. Bütün olaylar ve ortalamanın üstü gruplarında olay
+  sayısı tutmuyor (referans 38 ve 37 olay; tarih listesi 14/38 ve 12/37). Olay tanımı farkı sürüyor.
+- **X05:** 5/13, değişmedi.
+  - Doğru bulunanlar: aralık, getirisi, %B ve hacim oranı.
+  - Eksik: aralık sonundaki RSI (82,77) ve XU100 getirisi (%11,19).
+  - Banka emsalleri evren dışında (Burak'ın kararı); hesaplanmıyor.
+- **X07:** 1/15, değişmedi. Plan soruyu EXTREMES + JUDGEMENT olarak kuruyor; olay sorusu olduğu
+  görülmüyor. G-38 bunu hedeflemişti ve geri alındı. Tür hatası planda kalıyor.
+- **X08:** 22/22. Taban 15/22'ydi. İki kesişim türü de tam.
+- **X09:** 16/17. Taban 11/17'ydi. Yalnız getiri farkının değeri (253,43 puan) eksik.
+- **X12:** 5/19.
+  - Düşüş 4/4.
+  - Eksik: toparlanma sonu (2024-12-17), hisse başına getiriler, en dirençli (MPARK) ve en güçlü
+    toparlanan (ISMEN).
+  - Plan EXTREMES + RETURN + JUDGEMENT; hisse başına kıyas hesaplanmıyor.
+
+## Özet
+
+| Adım | Karar | Ölçü |
+|---|---|---|
+| G-35 yargı turu | kalmadı | 27 turda 2 doğru, 3 yanlış, 11 ret |
+| G-36 `window_stats` çıktıları | kaldı | kontrole göre +15 (20 soru) |
+| G-37 dönem bağlama | geri alındı | 459 → 452, çağrısız tur 0 → 14 |
+| G-38 EXTREMES tarama turu | geri alındı | puan aynı, ret 21 → 29 |
+| G-40 yinelenen çağrı | kaldı | kontrole göre +6 (13 soru), çağrısız tur 0 |
+| G-39 `split` örneği | kaldı (Burak) | kontrole göre −1 (34 soru); X02'nin ayrımı düzeldi |
+
+- **Set 1–4:** 443 → 460/669. Bunlar birleştirilmiş kayıtlar; aynı kodla bile adım başına birkaç
+  puan koşu gürültüsü var.
+- **Set 8 (temiz):** main 279 → sprint 10 **294/459** (+15).
+- **Set 7:** 98 → **116/178**.
+- **Hüküm oranı:** elle okunan hüküm tabanda 0/39, set 8'de iki kolda da 0/8. Yargı sorunu
+  çözülmedi:
+  - istem yolu kalmadı (G-35);
+  - WSP-4 ön koşul kapısından geçmedi (`docs/results/2026-12-07-wsp4.md`).
+- **Bekleyen karar:** `sprint-10-dev`'i main'e birleştirmek Burak'ın kararı.

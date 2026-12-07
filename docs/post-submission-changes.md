@@ -73,3 +73,17 @@ koşular E-01..E-06 güncel kodda tekrar oynatıldığında hepsi `MATCH` (2 Ara
 Ölçüm sonuçları ve açık kalanlar: `docs/night-logs/2026-12-02-plan-first.md`; araç kapsamı
 genişletmesi (K-168), set 2 ölçümü ve araç boşlukları (K-170): `docs/night-logs/2026-12-02-tool-coverage.md`.
 Kalite incelemesi, G-30/G-31 ve set 4 ölçümü (K-171): `docs/night-logs/2026-12-05-quality-review.md`.
+
+## 6–7 Aralık — cevap kalitesi, sprint 10 (K-179, K-180; dal `sprint-10-dev`, main'e birleştirilmedi)
+
+| Commit | Değişiklik |
+|---|---|
+| `cdc1c7c` | Ölçüm araçları: etkilenen soruları seçme, kayıt birleştirme, yargı paragrafı sayacı; değerlendirme kaydı kanıt cümlelerini taşıyor. |
+| `1ab3895` | `window_stats`: her hisse için fazla getiri, zirveye dönüş tarihi ve oynaklık (G-36). |
+| `411c876`, `7a37c7b` | Koşul turunda başka bir alt sorunun çağrısını aynen tekrarlayan alt soru bir kez yeniden sorulur; başka geçerli çağrı gelmezse ilk çağrı kalır (G-40). |
+| `dc3fb95` | `scan_events` şemasında `split` örneği: taranan hissenin kendisi ya da XU100 (G-39). |
+
+Denenip geri alınanlar: yargı turu (G-35, `641cd10`), dönem bağlama (G-37, `d548247`), EXTREMES için
+tarama turu (G-38, `82acd99`). WSP-4 (hesaplanmış sıra-1 ağırlık düzenlemesi) ön koşul kapısından
+geçmedi; teslim modeli `bist-r16-e2` değişmedi. Ölçümler: `docs/results/2026-12-06-answer-quality.md`,
+`docs/results/2026-12-07-wsp4.md`.
