@@ -421,9 +421,8 @@ def test_a_whole_period_subquestion_sees_only_the_divergence_candidates():
     out = analysis.tool_calls[0].output
     plan = _plan(SubQuestion("S1", "adaylar?", "PATTERN", ("ASELS",), _whole(out)))
     evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
-    listed = {r["date"] for r in out["checked"]}  # the tool lists at most 40 pivots
-    candidates = {c["date"] for c in out["candidates"]} & listed
-    assert candidates and len(candidates) < len(listed)  # the data has both kinds
+    candidates = {c["date"] for c in out["candidates"]}
+    assert candidates and len(candidates) < out["checked_count"]  # the data has both kinds
     assert _div_dates(evidence, groups["S1"]) == candidates
     fields = {e.field for e in evidence if e.label in groups["S1"]}
     assert {"candidate_count", "definition"} <= fields
@@ -476,3 +475,25 @@ def test_the_cap_counts_a_call_shared_by_subquestions_once():
     lines = [e.label for e in evidence if e.result_id == call.result_id]
     assert len(lines) <= pe.MAX_LINES < 2 * len(lines)  # counted twice it would be cut
     assert groups["S1"] == groups["S2"] == lines
+
+
+def test_an_events_subquestion_with_a_divergence_list_drops_the_indicator_summary():
+    """The divergence lines carry each candidate's forward return; the indicator summary a
+    per-state turn linked to the sub-question adds nothing to "each candidate's return"."""
+    analysis = _analysis([CALLS[1], DIV_WIDE])
+    _link(analysis, {"S4": [1, 2]})
+    plan = _plan(SubQuestion("S4", "her adayın getirisi?", "EVENTS", ("ASELS",), ()))
+    evidence, groups = pe.planned_evidence(analysis, plan, language="tr")
+    by_label = {e.label: e for e in evidence}
+    assert {by_label[label].tool for label in groups["S4"]} == {"find_divergences"}
+
+
+def test_every_divergence_candidate_gets_a_line_beyond_the_listed_pivots():
+    analysis = _analysis([DIV_WIDE])
+    (call,) = analysis.tool_calls
+    listed = {r["date"] for r in call.output["checked"]}
+    unlisted = [c for c in call.output["candidates"] if c["date"] not in listed]
+    assert unlisted  # the tool lists 40 pivots; the synthetic data has candidates after them
+    texts = {key: text for key, _, text in pe.planned_items(call, "tr")}
+    for c in unlisted:
+        assert f"aday {c['date']}" in texts[f"checked[{c['date']}]"]

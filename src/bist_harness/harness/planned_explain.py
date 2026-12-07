@@ -73,7 +73,7 @@ LABEL_REST = {
     "tr": "Diğer {n} kontrol kanıtı satırı kayıtta: {labels}.",
     "en": "{n} more control evidence lines are in the record: {labels}.",
 }
-_CITES = re.compile(r"(\s*\[E\d+\][,;]?)+\s*$")
+_CITES = re.compile(r"(\s*\[E\d+(?:\s*,\s*E\d+)*\][,;]?)+\s*$")  # [E1] [E2] or [E1, E2]
 _CITE = re.compile(r"\[E\d+\]")
 
 
@@ -351,7 +351,6 @@ def planned_explanation(
     scenario = intent.get("scenario")
     evidence = list(evidence)
     eligible = list(eligible_actions(analysis, list(label_ev), gate))
-    paragraphs: list[str] = []
     problems: list[list[str]] = []
     attempts = 0
     sentence_of = {e.label: e.sentence for e in evidence}
@@ -362,25 +361,32 @@ def planned_explanation(
         return ", ".join(sorted(subs, key=lambda s: order.get(s, len(order))))
 
     label_subs = [s.id for s in plan.subquestions if s.kind == "LABEL" and not s.unanswerable]
-    for sub in plan.subquestions:
+    all_sentences = set(sentence_of.values())
+    by_id: dict[str, str] = {}
+    # The judgement turns come last (G-42): a judgement reads the other groups, so its copy of a
+    # line is only known for what it is once every data paragraph has shown its lines.
+    turns = [s for s in plan.subquestions if s.kind != "JUDGEMENT"] + [
+        s for s in plan.subquestions if s.kind == "JUDGEMENT"
+    ]
+    for sub in turns:
         if sub.unanswerable:
-            paragraphs.append(f"{sub.id}: {NOT_COMPUTED[language]} ({reason_text(sub, language)})")
+            by_id[sub.id] = f"{sub.id}: {NOT_COMPUTED[language]} ({reason_text(sub, language)})"
             continue
         if sub.id in label_subs:
-            paragraphs.append(sub.id)  # the label turn's text, filled in below
+            by_id[sub.id] = sub.id  # the label turn's text, filled in below
             continue
         if sub.kind == "JUDGEMENT":
             labels = _judgement_labels(plan, groups, sub)
         else:
             labels = groups.get(sub.id, [])
         if not labels:
-            paragraphs.append(f"{sub.id}: {NOT_COMPUTED[language]}")
+            by_id[sub.id] = f"{sub.id}: {NOT_COMPUTED[language]}"
             continue
         prefix = ""
         if sub.kind != "JUDGEMENT":  # a judgement asks for a reading, not the data again
             labels, earlier = _new_labels(labels, sentence_of, shown)
             if not labels:
-                paragraphs.append(f"{sub.id}: " + SAME_AS[language].format(sub=named(earlier)))
+                by_id[sub.id] = f"{sub.id}: " + SAME_AS[language].format(sub=named(earlier))
                 continue
             if earlier:
                 prefix = PART_SHOWN[language].format(sub=named(earlier)) + "\n"
@@ -403,6 +409,10 @@ def planned_explanation(
             elif text != NOT_COMPUTED[language]:
                 if sub.kind == "JUDGEMENT":
                     text, earlier = _drop_restated(text, shown)
+                    for line in text.splitlines():  # a copy no paragraph shows: shown here once
+                        sentence = _CITES.sub("", line).strip()
+                        if sentence in all_sentences:
+                            shown.setdefault(sentence, sub.id)
                     text = text or JUDGEMENT_COPIED[language].format(sub=named(earlier))
                 parts.append(text)
             else:
@@ -411,7 +421,8 @@ def planned_explanation(
                 for label in chunk:
                     shown.setdefault(sentence_of.get(label, label), sub.id)
         body = "\n".join(parts) or NOT_COMPUTED[language]
-        paragraphs.append(f"{sub.id}: " + (prefix + body if parts else body))
+        by_id[sub.id] = f"{sub.id}: " + (prefix + body if parts else body)
+    paragraphs = [by_id[s.id] for s in plan.subquestions]
     label = v.generate_explanation(analysis, client, list(label_ev), gate)
     attempts += label.attempts
     problems += [[f"LABEL: {p}" for p in rejected] for rejected in label.problems]

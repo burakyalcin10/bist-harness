@@ -411,3 +411,35 @@ def test_turn_without_judgement_is_unchanged():
     assert len(problems) == 1 and "disclaimer" in problems[0][0]
     assert client.seen[0][0]["content"] == px._sub_prompt(ELIGIBLE, "tr")
     assert client.kwargs[0]["response_format"] == v.explanation_schema(ELIGIBLE)
+
+
+# --- 7 Dec (G-42): a judgement paragraph copies no line that another paragraph shows -------
+def _by_ask(copy_for):
+    """A reply that copies ``copy_for[ask]`` for that sub-question, else cites its first line
+    (independent of the order of the turns)."""
+
+    def reply(messages):
+        ask = messages[1]["content"].split("\n", 1)[0].removeprefix("Question: ")
+        if ask in copy_for:
+            return _reply("\n".join(copy_for[ask]) + "\n" + DISCLAIMER["tr"])
+        return _cite_first(messages)
+
+    return reply
+
+
+def test_a_judgement_before_a_data_paragraph_does_not_copy_its_lines():
+    a, b = _lines("A", 2), _lines("B", 2, start=10)
+    copies = [f"{e.sentence} [{e.label}]" for e in b]
+    client = Script(*[_by_ask({"yorum?": copies})] * 3)
+    groups = {"S1": [e.label for e in a], "S4": [e.label for e in b]}
+    out = _explain(client, a + b, groups, Plan((S1, S3, S4)))
+    paragraphs = out.text.split("\n\n")
+    assert paragraphs[1] == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S4")
+    assert paragraphs[2].startswith("S4: ")
+
+
+def test_a_judgement_copy_with_joined_citations_is_recognised():
+    first = _lines("ASELS", 2)
+    client = Script(*[_by_ask({"yorum?": [f"{first[0].sentence} [E1, E2]"]})] * 2)
+    out = _explain(client, first, {"S1": [e.label for e in first]}, Plan((S1, S3)))
+    assert out.text.split("\n\n")[1] == "S3: " + px.JUDGEMENT_COPIED["tr"].format(sub="S1")

@@ -40,6 +40,8 @@ KIND_TOOLS: dict[str, tuple[str, ...]] = {
     "EXTREMES": ("window_stats", "return_distribution"),
     "LEVEL": ("indicator_values", "find_support_resistance"),
     "EVENTS": (
+        "find_divergences",
+        "find_squeezes",
         "scan_events",
         "laggard_catchup",
         "detect_reversal_events",
@@ -985,41 +987,44 @@ def _divergence_items(out: dict, lang: str) -> list[Item]:
         f"{out['start']} – {out['end']} ({out['checked_count']} pivots checked){stats}."
     )
     items.append(("candidate_count", out["candidate_count"], text))
-    for row in out.get("checked") or []:
+
+    def previous(row: dict) -> str:
         prev = row.get("previous")
-        prev_text = (
+        if not prev:
+            return ""
+        return (
+            f"önceki pivot {prev['date']} (fiyat {_num(prev['price'], lang)}, RSI "
+            f"{_num(prev['rsi'], lang)})"
+            if tr
+            else f"earlier pivot {prev['date']} (price {_num(prev['price'], lang)}, RSI "
+            f"{_num(prev['rsi'], lang)})"
+        )
+
+    def candidate(row: dict, fwd) -> str:
+        fwd_text = (
             (
-                f"önceki pivot {prev['date']} (fiyat {_num(prev['price'], lang)}, RSI "
-                f"{_num(prev['rsi'], lang)})"
+                f"; sonraki {fd} gün getirisi {_pct(fwd, lang)}"
                 if tr
-                else f"earlier pivot {prev['date']} (price {_num(prev['price'], lang)}, RSI "
-                f"{_num(prev['rsi'], lang)})"
+                else f"; {fd}-day return {_pct(fwd, lang)}"
             )
-            if prev
+            if fwd is not None
             else ""
         )
+        return (
+            f"{t} aday {row['date']}: fiyat {_num(row['price'], lang)}, RSI "
+            f"{_num(row['rsi'], lang)}; {previous(row)}{fwd_text}."
+            if tr
+            else f"{t} candidate {row['date']}: price {_num(row['price'], lang)}, RSI "
+            f"{_num(row['rsi'], lang)}; {previous(row)}{fwd_text}."
+        )
+
+    forward = {c["date"]: c.get("forward_pct") for c in out.get("candidates") or []}
+    for row in out.get("checked") or []:
         if row["reason"] == "CANDIDATE":
-            cand = next((c for c in out.get("candidates") or [] if c["date"] == row["date"]), {})
-            fwd = cand.get("forward_pct")
-            fwd_text = (
-                (
-                    f"; sonraki {fd} gün getirisi {_pct(fwd, lang)}"
-                    if tr
-                    else f"; {fd}-day return {_pct(fwd, lang)}"
-                )
-                if fwd is not None
-                else ""
-            )
-            text = (
-                f"{t} aday {row['date']}: fiyat {_num(row['price'], lang)}, RSI "
-                f"{_num(row['rsi'], lang)}; {prev_text}{fwd_text}."
-                if tr
-                else f"{t} candidate {row['date']}: price {_num(row['price'], lang)}, RSI "
-                f"{_num(row['rsi'], lang)}; {prev_text}{fwd_text}."
-            )
+            text = candidate(row, forward.get(row["date"]))
         else:
             reason = _w(row["reason"], lang)
-            tail = f"; {prev_text}" if prev_text else ""
+            tail = f"; {previous(row)}" if previous(row) else ""
             text = (
                 f"{t} pivot {row['date']} (fiyat {_num(row['price'], lang)}, RSI "
                 f"{_num(row['rsi'], lang)}) aday değil: {reason}{tail}."
@@ -1028,6 +1033,17 @@ def _divergence_items(out: dict, lang: str) -> list[Item]:
                 f"{_num(row['rsi'], lang)}) is not a candidate: {reason}{tail}."
             )
         items.append((f"checked[{row['date']}]", row["price"], text))
+    # The tool lists at most 40 pivots; a candidate after them still gets its line (G-42).
+    listed = {row["date"] for row in out.get("checked") or []}
+    for cand in out.get("candidates") or []:
+        if cand["date"] not in listed:
+            items.append(
+                (
+                    f"checked[{cand['date']}]",
+                    cand["price"],
+                    candidate(cand, cand.get("forward_pct")),
+                )
+            )
     return items
 
 
@@ -1191,6 +1207,12 @@ def _result_ids(analysis, seqs: Sequence[int]) -> list[str]:
     return found
 
 
+# An EVENTS group with a divergence or squeeze list leaves the indicator summary out (G-42):
+# those lists carry each event's forward return, and the summary a per-state turn linked to the
+# sub-question adds nothing to "each candidate's return" (7 Dec live test, PGSUS S4).
+EVENT_LISTS = ("find_divergences", "find_squeezes")
+
+
 def _ordered(items: list[Evidence], kind: str) -> list[Evidence]:
     """The group of a sub-question: the items of the tools that serve its kind, in that
     tool order; the other calls' items only when none of those tools ran (decision G-12:
@@ -1198,6 +1220,8 @@ def _ordered(items: list[Evidence], kind: str) -> list[Evidence]:
     copies every line it is given)."""
     primary = KIND_TOOLS.get(kind, ())
     own = [e for e in items if e.tool in primary]
+    if kind == "EVENTS" and any(e.tool in EVENT_LISTS for e in own):
+        own = [e for e in own if e.tool != "indicator_values"]
     return sorted(own or items, key=lambda e: primary.index(e.tool) if e.tool in primary else 99)
 
 
