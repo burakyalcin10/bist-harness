@@ -104,7 +104,7 @@ ML study), `docs/demo.md`.
 ```powershell
 # terminal CLI (docs/demo.md, "Terminal (bist)"); inside it: /help, /trace (tokens per model call
 # and per tool), /evidence, /chart, /open (the answer's offline page with clickable [E#] badges),
-# /review, /replay, /model, /benchmark, /examples, /export, /history
+# /review, /replay, /model, /benchmark, /examples, /export, /report (text + PDF to send), /history
 uv run bist --model bist-r16-e2 --today 2026-11-28
 uv run bist --ask "Test weekday effects in BIST 100 daily returns."   # one question, then exit
 

@@ -147,6 +147,7 @@ Boruyla deneme gerekiyorsa PowerShell 7 ya da Windows Terminal'de Git Bash kulla
 | `/benchmark` | son model benchmark tabloları |
 | `/examples [n]` | kayıtlı senaryo örnekleri; `n` ile birini kaydından gösterir (model çağrısı yok) |
 | `/export [yol]` | son iz kaydını JSON yazar (varsayılan `runs/cli-exports/<analysis_id>.trace.json`) |
+| `/report [analysis_id]` | son (ya da kayıtlı bir) cevabı yapıştırmaya hazır düz metin ve kısa PDF olarak yazar: `runs/reports/<analysis_id>.txt`, `.html`, `.pdf` (G-45) |
 | `/facts` | kayıtlı proje bilgileri |
 | `/history` | oturumdaki sorular ve sonuçları |
 | `/clear` | ekranı temizler |
@@ -156,6 +157,13 @@ Boruyla deneme gerekiyorsa PowerShell 7 ya da Windows Terminal'de Git Bash kulla
 Var olan bir dosyanın üzerine yazmaz; tek istisna `runs/cli-exports/` altındaki dosyalardır
 (aynı analizi yeniden dışa aktarmak onu değiştirebilir). Soru geçmişi (ok tuşları) `runs/cli-history`
 dosyasında tutulur; `runs/` git dışındadır.
+
+`/report` cevabı kayıttan okur ve kelimelerini değiştirmez; yalnız terminal çerçevesi, renk ve
+düzen gider. Yan yana rozetler tek atıf olarak yazılır (`[E5, E1]`). Kanıt bölümü her aracın
+verdiği etiketleri listeler (`window_stats: E20–E44`); cevapta aynen geçmeyen atıflı kanıt
+cümleleri ayrıca tablodadır. Cevabı harness yazdıysa bu da yazılır. PDF'i Edge (yoksa Chrome)
+pencere açmadan yazdırır; ikisi de yoksa metin ve HTML yazılır, HTML tarayıcıdan basılabilir.
+`bist --ask "<soru>" --report` aynı işi tek komutta yapar.
 
 Grafikler (`/chart`, K-157): analizin ana (fiyat) grafiği varsa cevabın içinde, cevap
 metninin hemen altında kendiliğinden çizilir; `/chart` yazmaya gerek yoktur, çıktı `/chart`
