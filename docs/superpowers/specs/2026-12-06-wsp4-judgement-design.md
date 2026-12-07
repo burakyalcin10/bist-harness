@@ -2,9 +2,10 @@
 
 CSE-481 Mühendislik Ekonomisi — yalnız eğitim amaçlıdır, yatırım tavsiyesi değildir.
 
-Durum: Burak onayladı (6 Aralık). Plan
-(`docs/superpowers/plans/2026-12-06-wsp4.md`) ve ön kayıt (`docs/wsp4-preregistration.md`)
-yazılır. Ön kayıt, set 8'in herhangi bir koşusundan önce commit'lenir.
+Durum: denendi, ön koşul kapısından geçmedi (7 Aralık, K-180; sonuç
+`docs/results/2026-12-07-wsp4.md`). Burak 6 Aralık'ta onaylamıştı; plan
+`docs/superpowers/plans/2026-12-06-wsp4.md`. Kollar dışa aktarılmadığı için ön kayıt yazılmadı ve
+teslim modeli değişmedi.
 
 ## Neden
 
