@@ -56,11 +56,32 @@ evidence label (`docs/decision-log.md`, K-001 – K-161). Added in the last spri
 
 ## Traces and versions
 
-The six example traces in `traces/` were recorded on 29 November 2026 with harness
-`2026-11-29-research`; `harness_version` in `submission.json` is the delivered harness
-(`2026-11-30-preregistered-model`). The later changes touch other question types; the
-examples' tool calls replay MATCH on the delivered code (every recorded call re-executed,
-result ids identical).
+The six example traces in `traces/` were recorded again on 7 December 2026 with the same
+model (`bist-r16-e2`) on the presented code (git commit `4edde6e`, working tree clean), on the
+**scenario path** (`BIST_PLANNED_PATH=0`); `traces/summary.md` names the commit and the path.
+Every recorded tool call replays MATCH (re-executed, result ids identical). The first set,
+recorded on 29 November 2026 with harness `2026-11-29-research`, was replaced.
+
+Why the scenario path: on these six questions the scenario path answers each question
+directly (6 of 6); the plan-first path, the CLI and UI default, answered 2 of 6 directly (E-01
+and E-05 report their first sub-question as not computable, E-02 and E-04 answer another
+question). Live questions run the default plan-first path, which is much stronger on
+multi-part free questions (held-out set 8: 294/459). Both paths use the same model, tools and
+validators; they differ only in how the question is split. Decision recorded by Burak on
+7 December 2026.
+
+## After submission: the presented system (8 December 2026)
+
+The model and the adapter are unchanged. The harness gained the plan-first path (design
+`docs/superpowers/specs/2026-12-02-plan-first-harness-design.md`): the model first writes a
+plan of sub-questions, each sub-question gets its own curated tools (`window_stats`,
+`indicator_values`, `scan_events`, `backtest_rule`, `find_squeezes`, `find_divergences`),
+evidence group and paragraph. Every change and its measurement is listed in
+`code/docs/post-submission-changes.md` and `code/docs/decision-log.md` (K-163 onward). On the
+sealed held-out set 8 the code before sprint 10 scored 279/459 and the presented code 294/459.
+Judgement sub-questions ("did it behave the same way?") still get no verdict; the prompt and
+weight-editing attempts are reported in `code/docs/results/2026-12-06-answer-quality.md` and
+`code/docs/results/2026-12-07-wsp4.md`.
 
 ## Known limitations
 
