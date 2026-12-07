@@ -1,5 +1,6 @@
 """The plan turn of the planned path (design 2026-12-02 §1)."""
 
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -215,3 +216,63 @@ def test_a_plan_date_the_question_does_not_write_day_first_is_kept():
         [_sub(periods=[{"label": "a", "start": "2026-01-01", "end": "2026-05-03"}])],
     )
     assert plan.subquestions[0].periods[0]["end"] == "2026-05-03"
+
+
+# --- a single-day period left after the model's last word is read "as of that day" ---------
+# The tools need start < end. G-16 asks the model once about one-day RETURN, EXTREMES and LABEL
+# periods; whatever one-day period its final plan still holds (or a LEVEL one, which gets no
+# feedback) runs over the scenario path's default period for that date, ending on it.
+def _level(start, end):
+    return [_sub(kind="LEVEL", periods=[{"label": "as of", "start": start, "end": end}])]
+
+
+def _final(question, *plans, intent=INTENT):
+    client = Replies(*plans)
+    plan = pl.make_plan(question, client, intent, today=TODAY, data_end=DATA_END)
+    return plan, client
+
+
+def test_a_one_day_level_period_runs_as_of_that_day_over_the_scenario_default_period():
+    plan, client = _final(
+        "2026-09-10 itibarıyla PGSUS göstergeleri", _level("2026-09-10", "2026-09-10")
+    )
+    assert len(client.seen) == 1  # LEVEL gets no feedback turn (G-16)
+    assert plan.subquestions[0].periods[0] == {
+        "label": "as of",
+        "start": "2025-09-10",  # TECHNICAL_REVERSAL: 365 days
+        "end": "2026-09-10",
+    }
+    assert plan.subquestions[0].unanswerable is None
+    assert any("2026-09-10" in note and "as of" in note for note in plan.notes)
+
+
+def test_a_one_day_period_the_model_keeps_after_feedback_runs_as_of_that_day():
+    plan, client = _final("soru", ONE_DAY, ONE_DAY)
+    assert len(client.seen) == 2  # the model was asked first; its reading stands
+    son = plan.subquestions[0].periods[1]
+    assert (son["label"], son["start"], son["end"]) == ("son", "2025-06-15", "2026-06-15")
+
+
+def test_a_one_day_period_of_a_sector_question_takes_180_days():
+    intent = dataclasses.replace(INTENT, scenario="SECTOR_LAGGARD")
+    plan, _ = _final("soru", _level("2026-09-10", "2026-09-10"), intent=intent)
+    assert plan.subquestions[0].periods[0]["start"] == "2026-03-14"
+
+
+def test_a_one_day_period_without_a_scenario_default_takes_a_year():
+    intent = dataclasses.replace(INTENT, scenario="OUT_OF_SCOPE")
+    plan, _ = _final("soru", _level("2026-09-10", "2026-09-10"), intent=intent)
+    assert plan.subquestions[0].periods[0]["start"] == "2025-09-10"
+
+
+def test_a_period_of_two_days_is_kept():
+    plan, _ = _final("soru", _level("2026-09-09", "2026-09-10"))
+    period = plan.subquestions[0].periods[0]
+    assert (period["start"], period["end"]) == ("2026-09-09", "2026-09-10")
+
+
+def test_a_swapped_one_day_as_of_date_is_read_day_first_then_as_of():
+    # "10.09.2026 itibarıyla": the plan wrote 2026-10-09 for both bounds
+    plan, _ = _final("10.09.2026 itibarıyla PGSUS", _level("2026-10-09", "2026-10-09"))
+    period = plan.subquestions[0].periods[0]
+    assert (period["start"], period["end"]) == ("2025-09-10", "2026-09-10")

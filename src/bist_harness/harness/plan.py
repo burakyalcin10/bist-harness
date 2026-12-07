@@ -19,9 +19,11 @@ import dataclasses
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 from bist_harness.data import snapshot
 from bist_harness.harness import session
+from bist_harness.harness.intent import DEFAULT_PERIOD_DAYS
 from bist_harness.universe import is_in_universe, normalize_ticker
 
 KINDS = ("RETURN", "EXTREMES", "LEVEL", "EVENTS", "BACKTEST", "PATTERN", "LABEL", "JUDGEMENT")
@@ -200,6 +202,18 @@ def normalise_period(
     return {"label": label, "start": start, "end": end}, None, notes
 
 
+AS_OF_DAYS = 365  # the as-of period of a single day when the scenario has no default period
+
+
+def _as_of(period: dict, intent) -> dict:
+    """A single-day period is the question's as-of date. The tools need start < end, so the
+    period runs over the default period the scenario path gives that date
+    (``intent.DEFAULT_PERIOD_DAYS``); the day the model wrote stays the end."""
+    days = DEFAULT_PERIOD_DAYS.get(getattr(intent, "scenario", None), AS_OF_DAYS)
+    start = (date.fromisoformat(period["end"]) - timedelta(days=days)).isoformat()
+    return {**period, "start": start}
+
+
 def _known(symbol: str) -> bool:
     return is_in_universe(symbol) or snapshot.is_index(symbol)
 
@@ -371,6 +385,27 @@ def plan_feedback(plan: Plan) -> list[str]:
     return found
 
 
+def as_of_periods(plan: Plan, intent) -> Plan:
+    """The final plan with every one-day period read as of that day (``_as_of``): no tool
+    runs on start == end. Applied after the model's last word (G-16 asks it first)."""
+    subquestions, notes = [], []
+    for sub in plan.subquestions:
+        periods = []
+        for period in sub.periods:
+            if period["start"] == period["end"]:
+                widened = _as_of(period, intent)
+                notes.append(
+                    f"{sub.id}: {period['label']}: one day {period['end']} read as of "
+                    f"{period['end']} ({widened['start']}..{widened['end']})"
+                )
+                period = widened
+            periods.append(period)
+        subquestions.append(dataclasses.replace(sub, periods=tuple(periods)))
+    if not notes:
+        return plan
+    return dataclasses.replace(plan, subquestions=tuple(subquestions), notes=(*plan.notes, *notes))
+
+
 def make_plan(question: str, client, intent, *, today: str, data_end: str | None = None) -> Plan:
     """The plan turn (a model server error propagates). A plan with ``plan_feedback`` gets
     one more turn with that feedback; the second plan stands, as the model gives it."""
@@ -391,7 +426,7 @@ def make_plan(question: str, client, intent, *, today: str, data_end: str | None
     content, plan = turn(messages)
     feedback = [] if plan.failed else plan_feedback(plan)
     if not feedback:
-        return plan
+        return as_of_periods(plan, intent)
     _, plan2 = turn(
         [
             *messages,
@@ -404,8 +439,10 @@ def make_plan(question: str, client, intent, *, today: str, data_end: str | None
         ]
     )
     if plan2.failed:
-        return dataclasses.replace(plan, notes=(*plan.notes, "replan unreadable; first plan kept"))
-    return dataclasses.replace(plan2, notes=(*plan2.notes, "replanned: " + " ".join(feedback)))
+        kept = dataclasses.replace(plan, notes=(*plan.notes, "replan unreadable; first plan kept"))
+        return as_of_periods(kept, intent)
+    replanned = dataclasses.replace(plan2, notes=(*plan2.notes, "replanned: " + " ".join(feedback)))
+    return as_of_periods(replanned, intent)
 
 
 def reason_text(sub: SubQuestion, language: str) -> str:
