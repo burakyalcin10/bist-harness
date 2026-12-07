@@ -155,3 +155,21 @@ def test_summary_and_readme_name_the_git_commit_and_dirty_flag(tmp_path):
 def test_code_state_reads_the_repo():
     state = _load().code_state()
     assert state["commit"] != "" and isinstance(state["dirty"], bool)
+
+
+def test_examples_take_the_planned_path_like_the_ui(monkeypatch):
+    """The examples must run the path the CLI and UI run (``demo.live_planned``)."""
+    module = _load()
+    seen = []
+
+    def spy(question, **kwargs):
+        seen.append(kwargs.get("planned"))
+        raise LLMUnavailableError("offline")
+
+    monkeypatch.setattr(module.demo, "run_question", spy)
+    monkeypatch.delenv(module.demo.PLANNED_PATH_ENV, raising=False)  # conftest sets "0"
+    row = QUESTIONS[0]
+    module._attempt(row, lambda: None, None, None, "2026-11-28")
+    monkeypatch.setenv(module.demo.PLANNED_PATH_ENV, "0")
+    module._attempt(row, lambda: None, None, None, "2026-11-28")
+    assert seen == [True, False]

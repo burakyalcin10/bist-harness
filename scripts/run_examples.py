@@ -91,7 +91,12 @@ def _attempt(row, make_client, conn, call_tool, today):
     start = time.monotonic()
     try:
         analysis = demo.run_question(
-            row["question"], client=client, conn=conn, call_tool=call_tool, today=today
+            row["question"],
+            client=client,
+            conn=conn,
+            call_tool=call_tool,
+            today=today,
+            planned=demo.live_planned(),  # the path the CLI and UI run
         )
         error = None
     except LLMUnavailableError as exc:
