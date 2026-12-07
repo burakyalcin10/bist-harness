@@ -275,6 +275,43 @@ def fallback_plan(question: str, intent, raw: str = "") -> Plan:
     return Plan((sub,), failed=True, raw=raw)
 
 
+_DAY_FIRST = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
+
+
+def _day_first_dates(question: str) -> set[str]:
+    """The ISO dates the question writes day first (10.09.2026 = 10 September)."""
+    dates = set()
+    for day, month, year in _DAY_FIRST.findall(question):
+        if _valid(int(year), int(month), int(day)):
+            dates.add(f"{year}-{int(month):02d}-{int(day):02d}")
+    return dates
+
+
+def _swapped(iso: str) -> str:
+    year, month, day = iso.split("-")
+    return f"{year}-{day}-{month}"
+
+
+def _read_day_first(item: dict, written: set[str], n: int) -> tuple[dict, list[str]]:
+    """A plan date that is a day-first date of the question with day and month swapped
+    (2026-10-09 for 10.09.2026) is read as the question writes it (G-44); a date the
+    question also writes the other way is left alone."""
+    swaps = {_swapped(d): d for d in written if _swapped(d) not in written}
+    notes: list[str] = []
+    periods = []
+    for period in item.get("periods") or []:
+        if isinstance(period, dict):
+            fixed = dict(period)
+            for bound in ("start", "end"):
+                value = fixed.get(bound)
+                if isinstance(value, str) and value in swaps:
+                    fixed[bound] = swaps[value]
+                    notes.append(f"S{n}: {bound} {value} read day first as {swaps[value]}")
+            period = fixed
+        periods.append(period)
+    return ({**item, "periods": periods} if notes else item), notes
+
+
 def read_plan(content: str, question: str, intent, *, today: str, data_end: str | None) -> Plan:
     """The normalised plan of a model reply (or the fallback plan)."""
     try:
@@ -287,9 +324,11 @@ def read_plan(content: str, question: str, intent, *, today: str, data_end: str 
         return fallback_plan(question, intent, content)
     subquestions, notes = [], []
     turned = 0
+    written = _day_first_dates(question)
     for n, item in enumerate(items, 1):
+        item, date_notes = _read_day_first(item, written, n)
         sub, sub_notes = _subquestion(item, n, intent, data_end=data_end, today=today)
-        notes += sub_notes
+        notes += date_notes + sub_notes
         if sub.unanswerable is None and sub.kind != "JUDGEMENT":
             turned += 1
             if turned > MAX_TOOL_SUBQ:

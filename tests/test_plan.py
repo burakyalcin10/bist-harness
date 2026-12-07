@@ -182,3 +182,36 @@ def test_a_one_day_label_period_gets_feedback():
     plan = _read(one_day)
     (found,) = pl.plan_feedback(plan)
     assert "S1" in found and "window" in found
+
+
+def _read_q(question, subquestions, intent=INTENT):
+    content = json.dumps({"subquestions": subquestions})
+    return pl.read_plan(content, question, intent, today=TODAY, data_end=DATA_END)
+
+
+def test_a_day_first_date_the_plan_swapped_is_read_day_first():
+    # the question writes 05.03.2026 (5 March); the plan wrote 2026-05-03 (day and month swapped)
+    plan = _read_q(
+        "05.03.2026 itibarıyla PGSUS nasıl?",
+        [_sub(periods=[{"label": "as of", "start": "2026-01-01", "end": "2026-05-03"}])],
+    )
+    period = plan.subquestions[0].periods[0]
+    assert (period["start"], period["end"]) == ("2026-01-01", "2026-03-05")
+    assert any("2026-05-03" in note and "2026-03-05" in note for note in plan.notes)
+
+
+def test_a_date_the_question_writes_both_ways_is_kept():
+    plan = _read_q(
+        "PGSUS 05.03.2026 ile 03.05.2026 arasında",
+        [_sub(periods=[{"label": "a", "start": "2026-03-05", "end": "2026-05-03"}])],
+    )
+    period = plan.subquestions[0].periods[0]
+    assert (period["start"], period["end"]) == ("2026-03-05", "2026-05-03")
+
+
+def test_a_plan_date_the_question_does_not_write_day_first_is_kept():
+    plan = _read_q(
+        "PGSUS 2026-05-03 tarihinde",
+        [_sub(periods=[{"label": "a", "start": "2026-01-01", "end": "2026-05-03"}])],
+    )
+    assert plan.subquestions[0].periods[0]["end"] == "2026-05-03"
