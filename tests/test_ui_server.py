@@ -245,7 +245,7 @@ def test_ask_validation(live):
         {"question": "   "},
         {"question": 5},
         {},
-        {"question": "x" * 501},
+        {"question": "x" * (server.MAX_QUESTION + 1)},
     ):
         assert lv.json("POST", "/api/ask", bad)[0] == 400, bad
     json_type = {"Content-Type": "application/json"}
@@ -256,7 +256,29 @@ def test_ask_validation(live):
     assert lv.request("POST", "/api/ask", raw=b'{"question": "x"}')[0] == 415
     big = b'{"question": "' + b"x" * 17000 + b'"}'
     assert lv.request("POST", "/api/ask", raw=big, headers=json_type)[0] == 413
-    assert lv.json("POST", "/api/ask", {"question": "x" * 500})[0] == 202
+    assert lv.json("POST", "/api/ask", {"question": "x" * server.MAX_QUESTION})[0] == 202
+
+
+def test_a_long_multi_part_question_is_accepted(live):
+    # a question with several numbered parts (periods, metrics, a comparison) runs past 500 characters
+    lv = live()
+    assert server.MAX_QUESTION >= 1500
+    assert lv.json("POST", "/api/ask", {"question": "x" * 1500})[0] == 202
+
+
+def test_a_turkish_question_at_the_limit_fits_the_body_limit(live):
+    # json.dumps escapes each non-ASCII letter to six bytes: the longest question must still pass MAX_BODY
+    lv = live()
+    assert lv.json("POST", "/api/ask", {"question": "ş" * server.MAX_QUESTION})[0] == 202
+
+
+def test_the_page_states_the_server_question_limit():
+    static = REPO_ROOT / "src" / "bist_harness" / "ui" / "static"
+    page = (static / "index.html").read_text(encoding="utf-8")
+    box = re.search(r'<input id="q"[^>]*>', page).group(0)
+    assert f'maxlength="{server.MAX_QUESTION}"' in box
+    script = (static / "app.js").read_text(encoding="utf-8")
+    assert f"at most {server.MAX_QUESTION} characters" in script
 
 
 def _echo(question, observer):

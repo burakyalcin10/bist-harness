@@ -35,7 +35,7 @@ from .models import ModelChoice
 _TRACE_ID = re.compile(r"AN-[0-9a-f]{12}")
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 16 * 1024
-MAX_QUESTION = 500
+MAX_QUESTION = 2000  # a multi-part question (periods, metrics, comparison) runs past 500
 PROBE_TTL = 20.0
 KEEPALIVE_S = 15.0
 MODEL_STATES = ("ready", "missing", "down", "unknown")

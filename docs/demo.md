@@ -127,8 +127,8 @@ Analiz sürerken:
 - Analiz sürerken yazılan tuşlar inceleme sorusundan önce atılır (Windows konsolunda yazılanlar
   zaten görünmez). Sonraki soruyu cevap ve inceleme bittikten sonra yazın.
 - İnceleme sorusunda boş Enter bir şey yapmaz; yalnız `a`, `m`, `r` ya da `s` tuşu karar verir.
-- Soru en çok 500 karakter olabilir (web sayfasıyla aynı sınır); daha uzun soru tek satırla
-  reddedilir.
+- Soru en çok 2000 karakter olabilir (web sayfasıyla aynı sınır; 7 Aralık'a kadar 500'dü, çok parçalı
+  sorular için yükseltildi, G-43); daha uzun soru tek satırla reddedilir.
 - Beklenmeyen bir hata tek satır olarak yazılır (adres içermez) ve oturum devam eder.
 
 Windows PowerShell 5.1: boruya verilen girdi ve çıktı OEM/ASCII kodlamasıyla gider; borudan verilen

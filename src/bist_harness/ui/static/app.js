@@ -66,7 +66,7 @@
   // server error codes (raw code shown when unknown)
   const ERROR_TR = {
     empty_question: "The question cannot be empty.",
-    question_too_long: "The question can have at most 500 characters.",
+    question_too_long: "The question can have at most 2000 characters.",
     bad_json: "The request could not be read.",
     json_only: "The request format is not supported.",
     bad_length: "The request length could not be read.",

@@ -770,6 +770,11 @@ def test_question_at_the_web_limit_runs(tmp_path):
     assert s.ask("q" * MAX_QUESTION) is not None
 
 
+def test_a_long_multi_part_question_runs(tmp_path):
+    s, _, _ = _session(tmp_path)
+    assert s.ask("q" * 1500) is not None
+
+
 def test_second_ctrl_c_while_warning_still_shows_the_answer(tmp_path):
     """M3: a Ctrl+C that lands while the 'still running' line is printed keeps waiting."""
     path = tmp_path / "store.sqlite"
