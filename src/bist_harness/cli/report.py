@@ -10,13 +10,16 @@ terminal frame, the colours and the layout go. Badges next to each other read as
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
+import json
 import re
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 FONTS = Path(__file__).resolve().parent.parent / "ui" / "static" / "fonts"
@@ -528,6 +531,7 @@ class ReportFiles:
     text: Path
     html: Path
     pdf: Path | None
+    trace: Path | None = None
 
 
 _AUTO = object()
@@ -538,15 +542,22 @@ def write(
     folder: Path,
     *,
     page_html: str | None = None,
+    trace_text: str | None = None,
     browser: object = _AUTO,
     run: Callable = subprocess.run,
 ) -> ReportFiles:
     """``<analysis_id>.txt``, ``.html`` and (when a browser prints it) ``.pdf`` in ``folder``.
 
     ``page_html`` is the page to keep and print (``/report`` gives the full answer page, so the
-    HTML and the PDF are one document, charts included); without it, the short print page."""
-    name = _SAFE_NAME.sub("_", str(view.get("analysis_id") or "")) or "report"
+    HTML and the PDF are one document, charts included); without it, the short print page.
+    ``trace_text`` (``trace_json``) is written as ``<analysis_id>.trace.json``, byte for byte,
+    so the SHA-256 the page prints is the file's."""
+    name = file_stem(view)
     folder.mkdir(parents=True, exist_ok=True)
+    trace_file = None
+    if trace_text is not None:
+        trace_file = folder / f"{name}.trace.json"
+        trace_file.write_bytes(trace_text.encode("utf-8"))
     text = folder / f"{name}.txt"
     page = folder / f"{name}.html"
     text.write_text(report_text(view), encoding="utf-8")
@@ -554,5 +565,200 @@ def write(
     chosen = find_browser() if browser is _AUTO else browser
     pdf = folder / f"{name}.pdf"
     if isinstance(chosen, Path) and print_pdf(page, pdf, browser=chosen, run=run):
-        return ReportFiles(text, page, pdf)
-    return ReportFiles(text, page, None)
+        return ReportFiles(text, page, pdf, trace_file)
+    return ReportFiles(text, page, None, trace_file)
+
+
+def file_stem(view: dict) -> str:
+    """The report files' name: the analysis id reduced to safe file-name characters."""
+    return _SAFE_NAME.sub("_", str(view.get("analysis_id") or "")) or "report"
+
+
+# --- the trace appendix of the printed page (/report) ---------------------------------------------
+_CUT = 240  # characters of one value in the summary; the trace file keeps all of it
+
+
+def trace_json(trace: dict) -> str:
+    """The trace file's text, as ``/export`` writes it."""
+    return json.dumps(trace, ensure_ascii=False, indent=2)
+
+
+def _short(value: object, limit: int = _CUT) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _output_summary(output: object) -> str:
+    """Scalars as they are, lists and objects by their size."""
+    if not isinstance(output, dict):
+        return _short(output)
+    parts = []
+    for key, value in output.items():
+        if isinstance(value, list):
+            parts.append(f"{key}: {len(value)} items")
+        elif isinstance(value, dict):
+            parts.append(f"{key}: {len(value)} fields")
+        else:
+            parts.append(f"{key}: {_short(value, 60)}")
+    return _short("; ".join(parts), 420)
+
+
+def _clock(stamp: object) -> str:
+    return stamp[11:19] if isinstance(stamp, str) and len(stamp) >= 19 else "—"
+
+
+def _seconds(start: object, end: object) -> str:
+    try:
+        took = datetime.fromisoformat(str(end)) - datetime.fromisoformat(str(start))
+    except ValueError:
+        return "—"
+    return f"{took.total_seconds():.1f}"
+
+
+def _returned(response: object) -> str:
+    """What one model call gave back: its tool calls, else its text."""
+    if not isinstance(response, dict):
+        return "—"
+    calls = [c for c in response.get("tool_calls") or [] if isinstance(c, dict)]
+    if calls:
+        return "; ".join(f"{c.get('name')} {_short(c.get('arguments'), 200)}" for c in calls)
+    content = str(response.get("content") or "")
+    return f"text, {len(content)} characters: {_short(content, 160)}"
+
+
+def _trace_table(head: list[str], rows: list[list[str]], code: set[int]) -> str:
+    th = "".join(f"<th>{_esc(h)}</th>" for h in head)
+    body = "".join(
+        "<tr>"
+        + "".join(
+            f'<td class="code">{_esc(cell)}</td>' if i in code else f"<td>{_esc(cell)}</td>"
+            for i, cell in enumerate(row)
+        )
+        + "</tr>"
+        for row in rows
+    )
+    return f'<table class="ttable"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>'
+
+
+def _facts(rows: list[tuple[str, object]]) -> str:
+    items = "".join(
+        f"<div><dt>{_esc(k)}</dt><dd>{_esc(v)}</dd></div>" for k, v in rows if v not in (None, "")
+    )
+    return f'<dl class="tfacts">{items}</dl>'
+
+
+def trace_section_html(trace: dict, *, file_name: str, sha256: str) -> str:
+    """The trace of one analysis (``trace_export.export_analysis``) as a page section: model,
+    sampling and times; system and user prompts; the plan; every model call and tool call
+    with its arguments; the states. Every value is copied from the trace and escaped; long
+    values are cut and tool outputs summarised, the full trace being ``file_name``."""
+    model = trace.get("model") if isinstance(trace.get("model"), dict) else {}
+    method = model.get("method") if isinstance(model.get("method"), dict) else {}
+    method_text = ", ".join(
+        [str(method.get("name") or "")] + [f"{k} {v}" for k, v in method.items() if k != "name"]
+    ).strip(", ")
+    base = model.get("base_model")
+    if base and model.get("base_revision"):
+        base = f"{base} @ {model['base_revision']}"
+    stamps = trace.get("timestamps") if isinstance(trace.get("timestamps"), dict) else {}
+    head = _facts(
+        [
+            ("Analysis", trace.get("analysis_id")),
+            ("Full trace", f"{file_name} · SHA-256 {sha256}"),
+            ("Model", model.get("tag")),
+            ("Base model", base),
+            ("Adapter SHA-256", model.get("adapter_sha256")),
+            ("Method", method_text),
+            ("Harness", trace.get("harness_version")),
+            ("Scenario", trace.get("question_scenario")),
+            ("Sampling", f"temperature {trace.get('temperature')} · seed {trace.get('seed')}"),
+            ("Reference date", trace.get("today")),
+            ("Snapshot", trace.get("snapshot_id")),
+            ("Started", stamps.get("analysis_start")),
+            ("Finished", stamps.get("analysis_end")),
+            ("Answer by", trace.get("answer_by")),
+            ("Outcome", trace.get("outcome")),
+            ("Label", trace.get("label")),
+        ]
+    )
+    prompts = [
+        [
+            str(i),
+            _short(str(p).split(chr(10), 1)[0], 160),
+            str(len(str(p))),
+            hashlib.sha256(str(p).encode("utf-8")).hexdigest(),
+        ]
+        for i, p in enumerate(trace.get("system_prompts") or [], start=1)
+    ]
+    plan = trace.get("plan") if isinstance(trace.get("plan"), dict) else {}
+    subs = [
+        [
+            str(q.get("id") or ""),
+            str(q.get("kind") or ""),
+            ", ".join(q.get("tickers") or []),
+            "; ".join(
+                f"{p.get('label')} {p.get('start')} – {p.get('end')}"
+                for p in q.get("periods") or []
+                if isinstance(p, dict)
+            ),
+            _short(str(q.get("ask") or ""), 200),
+        ]
+        for q in plan.get("subquestions") or []
+        if isinstance(q, dict)
+    ]
+    calls = [
+        [
+            str(i),
+            _clock(c.get("t_start")),
+            _seconds(c.get("t_start"), c.get("t_end")),
+            "{} / {}".format(
+                *(((c.get("tokens") or {}).get(k, "—")) for k in ("prompt", "completion"))
+            ),
+            _returned(c.get("response")),
+        ]
+        for i, c in enumerate(trace.get("calls") or [], start=1)
+        if isinstance(c, dict)
+    ]
+    tools = [
+        [
+            str(t.get("seq") or ""),
+            str(t.get("state") or ""),
+            str(t.get("tool") or ""),
+            _short(t.get("arguments"), 300),
+            str(t.get("source") or "") + ("" if t.get("allowed", True) else " · refused"),
+            _output_summary(t.get("output")),
+        ]
+        for t in trace.get("tool_calls") or []
+        if isinstance(t, dict)
+    ]
+    states = [
+        [str(i), str(r.get("state") or ""), str(r.get("status") or "")]
+        for i, r in enumerate(trace.get("trail") or [], start=1)
+        if isinstance(r, dict)
+    ]
+    answer = str(trace.get("final_answer") or "")
+    parts = [
+        '<section class="loose rtrace" aria-label="Trace">',
+        "<h2>Trace</h2>",
+        '<p class="lead">A summary of this analysis\'s full trace. Every value is copied from '
+        "the trace file; long values are cut (…) and tool outputs are summarised. The full "
+        f"trace is {_esc(file_name)} next to this page, SHA-256 {_esc(sha256)}.</p>",
+        head,
+        "<h3>System prompts</h3>",
+        _trace_table(["#", "First line", "Characters", "SHA-256"], prompts, {3}),
+        "<h3>User prompt</h3>",
+        f'<p class="tq">{_esc(trace.get("question") or "")}</p>',
+        "<h3>Plan</h3>",
+        _trace_table(["Sub-question", "Kind", "Tickers", "Periods", "Ask"], subs, {3}),
+        "<h3>Model calls</h3>",
+        _trace_table(["#", "Start (UTC)", "Seconds", "Tokens in / out", "Returned"], calls, {4}),
+        "<h3>Tool calls</h3>",
+        _trace_table(["#", "State", "Tool", "Arguments", "Source", "Output"], tools, {3, 5}),
+        "<h3>States</h3>",
+        _trace_table(["#", "State", "Status"], states, set()),
+        "<h3>Final answer</h3>",
+        f'<p class="tq">Stored word for word in the answer above and in the trace file '
+        f"({len(answer)} characters).</p>",
+        "</section>",
+    ]
+    return chr(10).join(parts)

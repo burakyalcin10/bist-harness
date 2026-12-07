@@ -28,6 +28,7 @@ The same code path draws the main chart under an answer (``chart_after_answer``,
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -437,10 +438,22 @@ def _report_cmd(session: CliSession, args: list[str]) -> None:
         series = _series(session, analysis)
     except Exception:  # noqa: BLE001 - the page is written without its price chart
         series = None
+    # the trace as /export writes it, and its summary below the answer with the file's SHA-256
+    trace = _export(session, analysis_id)
+    trace_text = report.trace_json(trace) if trace is not None else None
+    appendix = ""
+    if trace is not None and trace_text is not None:
+        digest = hashlib.sha256(trace_text.encode("utf-8")).hexdigest()
+        name = f"{report.file_stem(view)}.trace.json"
+        appendix = report.trace_section_html(trace, file_name=name, sha256=digest)
     # the full answer page ("Open the full answer"), so the HTML and the PDF are one document
-    page = answer_page.page_html(view, series, source=_page_source(series))
-    files = report.write(view, REPO_ROOT.joinpath(*REPORT_DIR), page_html=page)
+    page = answer_page.page_html(view, series, source=_page_source(series), appendix=appendix)
+    files = report.write(
+        view, REPO_ROOT.joinpath(*REPORT_DIR), page_html=page, trace_text=trace_text
+    )
     _say(session, f"Text written to {_shown_path(files.text)} (paste it as it is)", "ok")
+    if files.trace is not None:
+        _say(session, f"Trace written to {_shown_path(files.trace)}", "ok")
     if files.pdf is not None:
         _say(session, f"PDF written to {_shown_path(files.pdf)}", "ok")
     else:

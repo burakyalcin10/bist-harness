@@ -3,6 +3,7 @@ built from the stored view of one analysis without rewriting its text."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from bist_harness.cli import report
@@ -211,3 +212,115 @@ def test_a_given_page_is_written_as_the_report_page_and_printed_as_the_pdf(tmp_p
     assert seen[0][-1] == files.html.resolve().as_uri()  # the PDF is that page, printed
     assert files.pdf is not None
     assert files.text.read_text(encoding="utf-8") == report.report_text(VIEW)
+
+
+TRACE = {
+    "analysis_id": "AN-abc123",
+    "question": "ASELS <b>kanıt</b> sorusu",
+    "question_scenario": "PRICE_SUMMARY",
+    "harness_version": "2026-12-02-plan-first",
+    "model": {
+        "tag": "bist-r16-e2",
+        "base_model": "Qwen/Qwen3.5-9B",
+        "base_revision": "c2022362",
+        "adapter_sha256": "c7c88b42",
+        "method": {"name": "QLoRA", "rank": 16, "alpha": 32, "learning_rate": 0.0002, "epochs": 2},
+    },
+    "plan": {
+        "subquestions": [
+            {
+                "id": "S1",
+                "ask": "ASELS getirisi",
+                "kind": "RETURN",
+                "tickers": ["ASELS"],
+                "periods": [{"label": "p1", "start": "2026-01-02", "end": "2026-06-10"}],
+            }
+        ],
+        "failed": False,
+        "raw": "{}",
+        "notes": [],
+    },
+    "system_prompts": ["You turn one question into a JSON intent." + chr(10) + "More lines."],
+    "calls": [
+        {
+            "t_start": "2026-12-07T17:28:45.505+00:00",
+            "t_end": "2026-12-07T17:28:46.993+00:00",
+            "model": "bist-r16-e2",
+            "params": {"temperature": 0.0, "seed": 42},
+            "messages": [],
+            "tools": ["window_stats"],
+            "response": {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "name": "window_stats",
+                        "arguments": {
+                            "ticker": "ASELS",
+                            "start": "2026-01-02",
+                            "end": "2026-06-10",
+                        },
+                    }
+                ],
+            },
+            "tokens": {"prompt": 309, "completion": 68},
+        }
+    ],
+    "tool_calls": [
+        {
+            "seq": 1,
+            "state": "RUN_PLANNED",
+            "tool": "window_stats",
+            "arguments": {"ticker": "ASELS", "start": "2026-01-02", "end": "2026-06-10"},
+            "output": {"ticker": "ASELS", "return_pct": 12.5, "rows": [1, 2, 3]},
+            "allowed": True,
+            "source": "model",
+            "t": "2026-12-07T17:28:47.000+00:00",
+        }
+    ],
+    "trail": [{"state": "START", "status": "RAN", "detail": {}}],
+    "final_answer": "S1: ASELS getirisi %12,50 oldu. [E2]",
+    "answer_by": "model",
+    "outcome": "WATCH",
+    "timestamps": {
+        "analysis_start": "2026-12-07T17:28:45+00:00",
+        "analysis_end": "2026-12-07T17:31:01.117+00:00",
+    },
+    "temperature": 0.0,
+    "seed": 42,
+    "observed": {"temperature": [0.0], "seed": [42]},
+    "today": "2026-11-28",
+    "snapshot_id": "20261117-0722",
+    "label": "descriptive demonstration",
+}
+
+
+def test_the_trace_section_names_model_sampling_prompts_and_every_tool_call():
+    html = report.trace_section_html(TRACE, file_name="AN-abc123.trace.json", sha256="ab" * 32)
+    for piece in (
+        "bist-r16-e2",
+        "Qwen/Qwen3.5-9B",
+        "c7c88b42",
+        "QLoRA",
+        "20261117-0722",
+        "2026-12-02-plan-first",
+        "window_stats",
+        "2026-01-02",
+        "2026-06-10",
+        "AN-abc123.trace.json",
+        "ab" * 32,
+        "S1",
+        "START",
+        "309",
+    ):
+        assert piece in html
+    assert "temperature 0.0" in html and "seed 42" in html
+    assert "You turn one question into a JSON intent." in html  # the system prompt's first line
+    assert "<b>kanıt</b>" not in html and "&lt;b&gt;kanıt&lt;/b&gt;" in html  # text is escaped
+
+
+def test_the_trace_json_is_written_next_to_the_report_as_given(tmp_path):
+    text = report.trace_json(TRACE)
+    files = report.write(VIEW, tmp_path, trace_text=text, browser=None)
+    assert files.trace == tmp_path / "AN-abc123.trace.json"
+    assert files.trace.read_text(encoding="utf-8") == text
+    assert json.loads(text) == TRACE

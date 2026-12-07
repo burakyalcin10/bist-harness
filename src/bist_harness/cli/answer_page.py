@@ -46,9 +46,10 @@ def _safe(name: str, fallback: str) -> str:
     return _UNSAFE.sub("_", name) or fallback
 
 
-def page_html(view: dict, series: dict | None, *, source: str) -> str:
+def page_html(view: dict, series: dict | None, *, source: str, appendix: str = "") -> str:
     """The whole answer page for one view; ``series`` is the main price series or None,
-    ``source`` the plain-text source line at the foot of the page."""
+    ``source`` the plain-text source line at the foot of the page. ``appendix`` is ready,
+    escaped HTML placed below the answer (``/report`` puts the trace summary there)."""
     esc = html.escape
     question = str(view.get("question") or "")
     short = question[:80] + ("…" if len(question) > 80 else "")
@@ -72,6 +73,7 @@ def page_html(view: dict, series: dict | None, *, source: str) -> str:
 <span class="nav">Answer page · saved by bist, works offline</span></header>
 </div>
 <main id="app"></main>
+{appendix}
 <noscript><p class="foot">This page needs JavaScript to show the answer.</p></noscript>
 <p class="foot"><span class="srcline">{esc(source)}</span>{esc(DISCLAIMER)}</p>
 <script type="application/json" id="view-data">{_json(view)}</script>

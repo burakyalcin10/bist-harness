@@ -630,6 +630,29 @@ def test_report_page_is_the_full_answer_page_with_its_charts(tmp_path, repo, mon
     assert "Answer page" in page
 
 
+def test_report_adds_the_trace_its_json_file_and_the_file_digest(tmp_path, repo, monkeypatch):
+    import hashlib
+
+    from bist_harness import trace_export
+    from bist_harness.cli import report
+
+    monkeypatch.setattr(report, "find_browser", lambda: None)
+    s, console, path = _session(tmp_path)
+    analysis = _traced(s, path)
+    commands.dispatch(s, "/report")
+    folder = repo / "runs" / "reports"
+    raw = (folder / f"{analysis.analysis_id}.trace.json").read_bytes()
+    conn = s.store()
+    try:
+        exported = trace_export.export_analysis(conn, analysis.analysis_id)
+    finally:
+        conn.close()
+    assert json.loads(raw) == json.loads(json.dumps(exported))  # what /export writes
+    page = (folder / f"{analysis.analysis_id}.html").read_text(encoding="utf-8")
+    assert hashlib.sha256(raw).hexdigest() in page
+    assert f"{analysis.analysis_id}.trace.json" in _flat(_text(console))
+
+
 def test_report_names_the_date_the_data_runs_to(tmp_path, repo, monkeypatch):
     from bist_harness.cli import report
 

@@ -31,3 +31,20 @@
   .horizon, .trace, .fig, .loosebox, .notices { break-inside: avoid; }
   h2, .hcap, .hsub { break-after: avoid; }
 }
+/* the trace summary /report adds below the answer (cli/report.py trace_section_html) */
+.rtrace { padding-bottom: 8px; }
+.rtrace h3 { margin: 22px 0 8px; font-size: 15px; color: var(--navy); }
+.rtrace .tq { max-width: 60em; color: var(--navy); font-size: 14px; overflow-wrap: anywhere; }
+.tfacts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 18px; font-size: 13px; max-width: 60em; }
+.tfacts > div { display: contents; }
+.tfacts dt { color: var(--slate-ink); }
+.tfacts dd { color: var(--navy); overflow-wrap: anywhere; }
+.ttable { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ttable th { text-align: left; color: var(--slate-ink); font-weight: 500; border-bottom: 1px solid var(--border); padding: 4px 6px; }
+.ttable td { vertical-align: top; border-bottom: 1px solid var(--border); padding: 4px 6px; color: var(--navy); overflow-wrap: break-word; }
+.ttable td:first-child { white-space: nowrap; }
+.ttable td.code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; overflow-wrap: anywhere; }
+@media print {
+  .rtrace { break-before: page; }
+  .ttable tr, .tfacts > div { break-inside: avoid; }
+}

@@ -609,3 +609,13 @@ def test_in_print_the_main_chart_the_steps_and_each_card_stay_on_one_page():
     for selector in (".horizon", ".trace", ".fig"):
         assert selector in block
     assert "break-inside: avoid" in block
+
+
+def test_an_appendix_goes_below_the_answer_and_above_the_foot():
+    section = '<section id="x">T</section>'
+    page_ = answer_page.page_html({"analysis_id": "AN-1"}, None, source="s", appendix=section)
+    assert (
+        page_.index('<main id="app"></main>')
+        < page_.index(section)
+        < page_.index('<p class="foot">')
+    )
