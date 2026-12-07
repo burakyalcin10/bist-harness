@@ -83,6 +83,15 @@ Judgement sub-questions ("did it behave the same way?") still get no verdict; th
 weight-editing attempts are reported in `code/docs/results/2026-12-06-answer-quality.md` and
 `code/docs/results/2026-12-07-wsp4.md`.
 
+After the set-8 measurement four more harness changes were made on 7 December (evening),
+from a live test and from two instructor questions the model had not seen: evidence lines
+follow the sub-question's period and the line cap counts a shared line once (G-41); a
+judgement paragraph no longer copies another paragraph's lines (G-42); the question limit is
+2000 characters instead of 500 (G-43); and on the planned path a question the model reads as
+out of scope but that asks for the analysis output (labels, gate status, evidence set) about
+study stocks runs as an analysis, and a day-first date the plan swapped is read as written
+(G-44). They were checked with live runs and the test suite, not on a held-out set.
+
 ## Known limitations
 
 - The study universe is the 30 stocks of the assignment PDF (section 5); other BIST 100 stocks
@@ -95,3 +104,6 @@ weight-editing attempts are reported in `code/docs/results/2026-12-06-answer-qua
 - The weekday tool does not compute volatility; "why" questions, universe-wide event studies
   and top-N screens are not supported yet.
 - The fine-tuned model restates evidence sentences rather than writing free interpretation.
+- A user rule test (`backtest_rule`) reports trades, win rate, net return after costs and the
+  difference to buy-and-hold; the Sharpe ratio and the strategy's maximum drawdown exist only
+  for the pre-registered strategies (`run_backtest`).

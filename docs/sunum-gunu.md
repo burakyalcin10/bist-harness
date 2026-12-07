@@ -78,7 +78,23 @@ Hocaya baştan "bir cevap 1–2 dakika sürebilir" de.
   - Ağırlık düzenlemesi denendi; ön koşul kapısından geçmedi (WSP-4, K-180,
     `docs/results/2026-12-07-wsp4.md`).
 - **Evren** ödevdeki 30 hisse. Başka bir hisse sorulursa standart ret mesajı gelir.
-- **Uzunluk:** model, verilen her kanıt satırını kopyaladığı için cevaplar uzun.
+- **Uzunluk:** model, verilen her kanıt satırını kopyaladığı için cevaplar uzun. 7 Aralık
+  gece tekrarlanan satırlar azaltıldı (G-41, G-42; PGSUS uyumsuzluk sorusu 8.917 → 2.976
+  karakter).
+- **Kullanıcı kuralı testi** (`backtest_rule`) işlem sayısını, kazanma oranını, maliyet
+  sonrası getiriyi ve al-tut farkını verir. **Sharpe ve maksimum düşüş** yalnız ön kayıtlı
+  stratejilerde (`run_backtest`) var; kullanıcı kuralı için hesaplanmıyor.
+- **Model argümanları:** model kurala soruda olmayan bir en uzun tutma süresi koyabiliyor
+  (TUPRS denemesinde 20 gün) ya da çıkış koşulunu girişe ekleyebiliyor. Araç sayıları
+  modelin verdiği argümanlarla doğrudur; argümanlar iz kaydında görünür.
+- **Kapsam dışı:** model "rapor/çıktı üret" biçimli bir soruyu kapsam dışı sayabiliyor.
+  Soru evrenden hisse anıp sistemin çıktı dilini kullanıyorsa (etiket kodu, PASS/HARD_BLOCK,
+  E1/E2, kanıt seti, gözlenen bağlam) harness analizi planlı yoldan koşar (G-44); START
+  kaydında modelin ilk okuması (`model_scenario`) durur. Bu sözler olmadan sorulan bir soru
+  yine kapsam dışı dönerse, soruyu "X için … analizi yap" diye yeniden sor.
+- **Soru sınırı** 2000 karakter (G-43; önceden 500'dü).
+- **Tutulmuş sette ölçülmedi:** 7 Aralık gece yapılan G-41–G-44 değişiklikleri canlı
+  koşular ve test takımıyla denendi, set 8 ölçümünden sonra geldi.
 
 ## Arıza yedeği
 
