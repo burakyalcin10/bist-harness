@@ -189,3 +189,24 @@ def test_second_moment_counts_every_position(tiny_model):
     assert count == n1 + n2 and moment.shape == (32, 32)
     assert moment.dtype == torch.float64
     assert torch.allclose(moment, moment.T)
+
+
+def test_second_moment_sums_in_float64_over_every_position(tiny_model):
+    """The 9B's 12288-wide moment is summed on the CPU in float64: a float32 sum on the card
+    filled its memory (6 Dec). The result is the float64 sum of h h^T over every position."""
+    items = [(_prompt(), REPLY), (_prompt(user="baska soru"), '{"action": "Y", "explanation": "Hayir"}')]
+    tok = tiny_model.tokenizer
+    down = steer.layer_modules(tiny_model.model)[1][1]
+    rows = []
+
+    def take(_module, inputs):
+        rows.append(inputs[0][0].detach().to("cpu", torch.float64))
+        raise steer._Stop
+
+    for prompt, reply in items:
+        ids, _ = steer.answer_positions(tok, forward.render_prompt(prompt, tok), reply)
+        steer._forward(tiny_model, ids, [(down, "pre", take)])
+    h = torch.cat(rows)
+    moment, count = steer.second_moment(tiny_model, items, layer=1)
+    assert count == h.shape[0]
+    assert torch.allclose(moment, h.T @ h, rtol=1e-12, atol=1e-12)

@@ -265,17 +265,18 @@ def capture(model: Model, prompt: TurnPrompt, reply: str, layers: Sequence[int])
 
 def second_moment(model: Model, items: Sequence[tuple[TurnPrompt, str]], layer: int) -> tuple:
     """``(sum of h h^T, positions)`` over every position (prompt and reply) of the
-    ``down_proj`` input of ``layer``; summed in float32 on the model's device, returned
-    float64 on the CPU."""
+    ``down_proj`` input of ``layer``; summed in place on the CPU in float64 (the 9B's
+    12288-wide sum on the card filled its memory and spilled to system memory)."""
     import torch
 
     down = layer_modules(model.model)[layer][1]
     state: dict = {"sum": None, "count": 0}
 
     def accumulate(_module, inputs):
-        h = inputs[0][0].detach().float()
-        part = h.T @ h
-        state["sum"] = part if state["sum"] is None else state["sum"] + part
+        h = inputs[0][0].detach().to("cpu", torch.float64)
+        if state["sum"] is None:
+            state["sum"] = torch.zeros(h.shape[1], h.shape[1], dtype=torch.float64)
+        state["sum"].addmm_(h.T, h)
         state["count"] += h.shape[0]
         raise _Stop
 
@@ -284,4 +285,4 @@ def second_moment(model: Model, items: Sequence[tuple[TurnPrompt, str]], layer: 
         _forward(model, ids, [(down, "pre", accumulate)])
     if state["sum"] is None:
         raise ValueError("no items")
-    return state["sum"].to("cpu", torch.float64), state["count"]
+    return state["sum"], state["count"]
