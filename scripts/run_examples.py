@@ -50,14 +50,23 @@ def code_state(repo: Path = ROOT) -> dict:
         return done.stdout.strip() if done.returncode == 0 else ""
 
     commit = git("rev-parse", "--short", "HEAD") or "unknown"
-    return {"commit": commit, "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+    return {
+        "commit": commit,
+        "dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        "path": "plan-first" if demo.live_planned() else "scenario",
+    }
 
 
 def code_line(state: dict | None) -> str:
     if not state:
         return ""
     tree = "dirty" if state["dirty"] else "clean"
-    return f"Code: git commit {state['commit']}, working tree {tree}."
+    line = f"Code: git commit {state['commit']}, working tree {tree}."
+    path = {
+        "plan-first": "plan-first path (the CLI and UI default)",
+        "scenario": f"scenario path ({demo.PLANNED_PATH_ENV}=0)",
+    }.get(state.get("path"))
+    return f"{line} Harness path: {path}." if path else line
 
 
 def load_questions(path: Path = SCENARIOS) -> list[dict]:

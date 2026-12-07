@@ -173,3 +173,13 @@ def test_examples_take_the_planned_path_like_the_ui(monkeypatch):
     monkeypatch.setenv(module.demo.PLANNED_PATH_ENV, "0")
     module._attempt(row, lambda: None, None, None, "2026-11-28")
     assert seen == [True, False]
+
+
+def test_the_code_line_names_the_harness_path(monkeypatch):
+    mod = _load()
+    monkeypatch.setenv(mod.demo.PLANNED_PATH_ENV, "0")
+    assert "Harness path: scenario path (BIST_PLANNED_PATH=0)." in mod.code_line(mod.code_state())
+    monkeypatch.delenv(mod.demo.PLANNED_PATH_ENV)
+    line = mod.code_line(mod.code_state())
+    assert "Harness path: plan-first path (the CLI and UI default)." in line
+    assert "Harness path" not in mod.code_line({"commit": "abc1234", "dirty": False})
